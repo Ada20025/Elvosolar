@@ -22,7 +22,7 @@ if (!empty($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENC
 header('Content-Type: text/html; charset=utf-8');
 date_default_timezone_set('Europe/Bratislava');
 // Verzia webovej casti — vidno ju v pätičke dashboardu (WEB ...). Podľa nej sa dá overiť upload.
-if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29f');
+if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29g');
 ini_set('session.gc_maxlifetime', 31536000); // 1 rok — appka sa nikdy neodhlási
 session_set_cookie_params(['lifetime' => 31536000, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']);
 session_start();
@@ -1228,7 +1228,7 @@ if (!function_exists('get_json_input')) {
 // admin má úpravy zamknuté, kým nezadá kód (manažér upravuje bez kódu)
 // POZOR: bežné ovládanie zariadenia (Zap/Vyp/Smart AI, ON/OFF, model, min/max)
 // nesmie byť za týmto zámkom — inak klik v appke ticho zlyhá (403) a v DB sa nič nezmení.
-$elvo_routine_control = (bool)preg_match('#^/api/device/\d+/(meter|control|model|power-limits)$#', $path);
+$elvo_routine_control = (bool)preg_match('#^/api/device/\d+/(meter|control|model|power-limits|led|rename)$#', $path);
 if ($method !== 'GET' && (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') !== '1') && elvo_admin_edit_locked() && !$elvo_routine_control) {
     $elvoWritePaths = ['/api/device/', '/api/devices', '/api/system/', '/api/admin/', '/api/cm5/register', '/api/user/claim-device'];
     foreach ($elvoWritePaths as $elvoWp) {
