@@ -22,7 +22,7 @@ if (!empty($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENC
 header('Content-Type: text/html; charset=utf-8');
 date_default_timezone_set('Europe/Bratislava');
 // Verzia webovej casti — vidno ju v pätičke dashboardu (WEB ...). Podľa nej sa dá overiť upload.
-if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29d');
+if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29e');
 ini_set('session.gc_maxlifetime', 31536000); // 1 rok — appka sa nikdy neodhlási
 session_set_cookie_params(['lifetime' => 31536000, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']);
 session_start();
@@ -1255,7 +1255,7 @@ if (!function_exists('render_template')) {
             if ($view_name === 'dashboard.html') {
                 $elvo_patch = <<<'ELVOJS'
 <script>
-/* ELVO-WEB-PATCH 2026-11-29d — model je zablokovany len v rezime Vyp; inak funguje aj so starym dashboard.html */
+/* ELVO-WEB-PATCH 2026-11-29e — model je zablokovany len v rezime Vyp; inak funguje aj so starym dashboard.html */
 (function () {
   function metaEl() { return document.getElementById('php-metadata'); }
   function currentMode() {
@@ -1265,7 +1265,8 @@ if (!function_exists('render_template')) {
   function applyModelLock() {
     var g = document.querySelector('.ai-model-list');
     if (!g) return false;
-    var blocked = (currentMode() === 'PLUS');
+    var m0 = currentMode();
+    var blocked = (m0 === 'PLUS' || m0 === 'UNLIMITED');
     g.style.pointerEvents = blocked ? 'none' : 'auto';
     g.style.opacity = blocked ? '0.35' : '1';
     return blocked;
@@ -1289,7 +1290,7 @@ if (!function_exists('render_template')) {
   }
   window.setAiModel = function (id) {
     if (applyModelLock()) {
-      toast('\u2139\ufe0f Re\u017eim Vyp \u2014 model sa ned\u00e1 meni\u0165. Prepni na Zap alebo Smart AI.');
+      toast('\u2139\ufe0f Model sa d\u00e1 meni\u0165 len v re\u017eime Smart AI. Prepni re\u017eim a sk\u00fas znova.');
       return;
     }
     paint(id);
@@ -4754,19 +4755,18 @@ elseif (preg_match('#^/api/device/(\d+)/model$#', $path, $matches) && $method ==
     if (!in_array($model_id, ['1', '2', '3', '4', '5', 'AI'], true)) {
         send_json(['status' => 'error', 'error' => 'Neplatný model (1-5 alebo AI)'], 400);
     }
-    // V režime Vyp je zariadenie zastavené — model sa vtedy nedá meniť (rovnako ako predtým).
-    // V Zap aj Smart AI sa meniť dá; režim prevádzky pritom ostáva aký je.
+    // Model sa dá meniť len v režime Smart AI. V Zap (ON) aj Vyp (OFF) je zablokovaný.
     $curMode = '';
     try {
         $stM = $pdo->prepare("SELECT meter_control_mode FROM devices WHERE id = ? LIMIT 1");
         $stM->execute([$dev_id]);
         $curMode = strtoupper(trim((string)$stM->fetchColumn()));
     } catch (Throwable $e) { /* stara schema bez stlpca */ }
-    if ($curMode === 'PLUS') {
+    if ($curMode === 'PLUS' || $curMode === 'UNLIMITED') {
         send_json([
             'status' => 'error',
-            'error' => 'Režim Vyp — model sa nedá meniť. Prepni na Zap alebo Smart AI.',
-            'meter_control_mode' => 'PLUS',
+            'error' => 'Model sa dá meniť len v režime Smart AI. Prepni režim a skús znova.',
+            'meter_control_mode' => $curMode,
             'build' => ELVO_WEB_BUILD,
         ], 409);
     }

@@ -3295,10 +3295,10 @@
                 const descEl2 = document.getElementById('meterModeDesc');
                 if (descEl2 && descMap[mcm]) descEl2.innerHTML = descMap[mcm];
 
-                // Model je zablokovaný len v režime Vyp — rovnaké na PC aj mobile.
+                // Model je zablokovaný v Zap aj Vyp — rovnaké na PC aj mobile.
                 const modelsWrap = document.querySelector('.ai-model-list');
                 if (modelsWrap) {
-                    const modelsBlockedServer = (mcm === 'PLUS');
+                    const modelsBlockedServer = (mcm === 'PLUS' || mcm === 'UNLIMITED');
                     modelsWrap.style.opacity = modelsBlockedServer ? '0.35' : '1';
                     modelsWrap.style.pointerEvents = modelsBlockedServer ? 'none' : 'auto';
                 }
@@ -3434,10 +3434,10 @@
             const descEl = document.getElementById('meterModeDesc');
             if (descEl && descs[mode]) descEl.innerHTML = descs[mode];
 
-            // Vyp (OFF) blokuje modely, Zap a Smart AI nie — rovnako ako predtým.
+            // Modely sú zablokované v Zap (ON) aj Vyp (OFF); meniť sa dajú len v Smart AI.
             const modelsSection = document.querySelector('.ai-model-list');
             if (modelsSection) {
-                const modelsBlocked = (mode === 'PLUS');
+                const modelsBlocked = (mode === 'PLUS' || mode === 'UNLIMITED');
                 modelsSection.style.opacity = modelsBlocked ? '0.35' : '1';
                 modelsSection.style.pointerEvents = modelsBlocked ? 'none' : 'auto';
             }
@@ -3583,7 +3583,7 @@
         async function setAiModel(id) {
             const modelsGrid = document.querySelector('.ai-model-list');
             if (modelsGrid && modelsGrid.style.pointerEvents === 'none') {
-                if (typeof showToast === 'function') showToast('ℹ️ Režim Vyp — model sa nedá meniť. Prepni na Zap alebo Smart AI.');
+                if (typeof showToast === 'function') showToast('ℹ️ Model sa dá meniť len v režime Smart AI. Prepni režim a skús znova.');
                 return;
             }
             const devId = metaEl.getAttribute('data-device-id');
