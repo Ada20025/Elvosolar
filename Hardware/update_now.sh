@@ -62,13 +62,38 @@ echo "[1/6] Sťahujem ${BRANCH} — Hardware/ (raw súbory)..."
 
 # Raw odkazy na vetvu sú ~5 min cachované (max-age=300). Preto zistíme
 # presný commit SHA a ťaháme súbory pinuté naň — nikdy nepríde stará verzia.
-COMMIT=$(curl -fsSL --max-time 10 "https://api.github.com/repos/${REPO}/commits/${BRANCH}" 2>/dev/null \
-    | sed -n 's/^[[:space:]]*"sha": "\([0-9a-f]\{40\}\)".*/\1/p' | head -1)
+# API GitHubu býva na boxe ratelimitované / blokované (403), preto 3 spôsoby.
+resolve_commit() {
+    local sha=""
+    # 1) API GitHubu, hlavička vnd.github.sha = odpoveď je len SHA (malý prenos)
+    sha=$(curl -fsSL --max-time 10 -H "Accept: application/vnd.github.sha" \
+        "https://api.github.com/repos/${REPO}/commits/${BRANCH}" 2>/dev/null \
+        | tr -d '[:space:]')
+    echo "$sha" | grep -Eq '^[0-9a-f]{40}$' || sha=""
+    # 2) Atom feed vetvy — verejný, bez API limitu
+    if [ -z "$sha" ]; then
+        sha=$(curl -fsSL --max-time 10 "https://github.com/${REPO}/commits/${BRANCH}.atom" 2>/dev/null \
+            | grep -o 'Grit::Commit/[0-9a-f]\{40\}' | head -1 | cut -d/ -f2)
+        echo "$sha" | grep -Eq '^[0-9a-f]{40}$' || sha=""
+    fi
+    # 3) git ls-remote (ak je git nainštalovaný)
+    if [ -z "$sha" ] && command -v git > /dev/null 2>&1; then
+        sha=$(GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/${REPO}.git" \
+            "refs/heads/${BRANCH}" 2>/dev/null | awk '{print $1}' | head -1)
+        echo "$sha" | grep -Eq '^[0-9a-f]{40}$' || sha=""
+    fi
+    [ -n "$sha" ] && echo "$sha"
+    return 0
+}
+
+COMMIT=$(resolve_commit)
 if [ -n "$COMMIT" ]; then
     RAW_BASE="https://raw.githubusercontent.com/${REPO}/${COMMIT}/Hardware"
     echo "    Commit: $(echo "$COMMIT" | cut -c1-7)"
 else
     echo "    ⚠️  Commit sa nepodarilo zistiť — použijem vetvu ${BRANCH}"
+    echo "       (raw odkazy na vetvu môžu byť až 5 min staré: ak po update"
+    echo "        nesedí verzia súboru, spusti update ešte raz)"
 fi
 
 rm -rf "$DL_DIR"
