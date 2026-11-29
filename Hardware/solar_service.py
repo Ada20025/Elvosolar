@@ -984,6 +984,35 @@ class SolarBackgroundService:
         except Exception:
             return False, "interlock chyba"
 
+    def _configured_min_power_pct(self, device_id=None, slave_id=None):
+        """Min % vykonu nastavene v appke (Vyp = toto minimum, nie 0 %).
+        Zdroj: cloud control -> cloud_min_power_pct, inak lokalna DB devices.min_power_pct."""
+        try:
+            _pct = float(getattr(self, 'cloud_min_power_pct', 0) or 0)
+        except (TypeError, ValueError):
+            _pct = 0.0
+        if _pct > 0:
+            return max(0.0, min(100.0, _pct))
+        try:
+            _row = None
+            if device_id is not None:
+                _r = db_execute("SELECT min_power_pct FROM devices WHERE id = ?", (device_id,))
+                if _r:
+                    _row = _r[0]
+            if _row is None and slave_id not in (None, ''):
+                _r = db_execute("SELECT min_power_pct FROM devices WHERE slave_id = ?", (slave_id,))
+                if _r:
+                    _row = _r[0]
+            if _row is None:
+                _r = db_execute("SELECT MAX(min_power_pct) AS min_power_pct FROM devices")
+                if _r:
+                    _row = _r[0]
+            if _row is not None and _row.get('min_power_pct') is not None:
+                _pct = float(_row['min_power_pct'])
+        except Exception:
+            pass
+        return max(0.0, min(100.0, _pct))
+
     def write_command(self, slave_id: int, command: str) -> bool:
         with self.lock:
             rows = db_execute("SELECT * FROM devices WHERE slave_id = ?", (slave_id,))
@@ -1165,21 +1194,21 @@ class SolarBackgroundService:
                                 self.last_power_write = {'ok': False, 'pct': None,
                                                          'msg': 'SmartLogger IP nie je v DB/setup'}
                             else:
-                                # ON = max %, OFF = 0 % (skutocne vypnute), AUTO = AI rozhodne
+                                # ON = max %, OFF = min % nastavene v appke, AUTO = AI rozhodne
                                 # Huawei register 40428 (Active power adjustment %, gain 10, offset -1)
                                 _min_pct = max(0.0, min(100.0, float(getattr(self, 'cloud_min_power_pct', 0) or 0)))
                                 _max_pct = max(0.0, min(100.0, float(getattr(self, 'cloud_max_power_pct', 100) or 100)))
                                 if target_on:
                                     power_pct = _max_pct if _max_pct > 0 else 100.0
                                 else:
-                                    # Vyp = vzdy 0 %, nie min. limit (ten plati len pre AUTO)
-                                    power_pct = 0.0
+                                    # Vyp = minimalny vykon z appky (napr. min 5 % -> 5 %), nie 0 %
+                                    power_pct = self._configured_min_power_pct(_dev_id, slave_id)
                                 # === INTERLOCK: vypnutie (0%) len po overenom citani ===
                                 if not target_on:
                                     _allowed, _reason = self._write_allowed(slave_id, 0, _dev_id)
                                     if not _allowed:
                                         self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie SmartLogger (ID {_dev_label}) odmietnute: {_reason}")
-                                        self.last_power_write = {'ok': False, 'pct': 0.0, 'msg': _reason}
+                                        self.last_power_write = {'ok': False, 'pct': power_pct, 'msg': _reason}
                                         continue
                                 reg_val = max(-1000, min(1000, int(power_pct * 10))) & 0xFFFF
                                 # Register PRIAMO 40428 (bez offsetu) - presne ako overeny PC skript.
