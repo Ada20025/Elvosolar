@@ -6,7 +6,8 @@
 #  STIAHNE:  len súbory z Hardware/ (raw odkazy, žiadny zip celého repa)
 #  ZMAŽE:    staré .py / .sh / templates / __pycache__ v ~/Hardware
 #  ZACHOVÁ:  database.db (dáta + nastavenia), venv, *.db.backup-*
-#  Iná vetva: BRANCH=main bash ~/Hardware/update_now.sh
+# Iná vetva: BRANCH=main bash ~/Hardware/update_now.sh
+# Vynútený commit: FORCED_COMMIT=<40 znakov sha> bash ~/Hardware/update_now.sh
 # ============================================================
 
 APP_DIR="/home/pi/Hardware"
@@ -65,6 +66,11 @@ echo "[1/6] Sťahujem ${BRANCH} — Hardware/ (raw súbory)..."
 # API GitHubu býva na boxe ratelimitované / blokované (403), preto 3 spôsoby.
 resolve_commit() {
     local sha=""
+    # 0) Vynútený commit:  FORCED_COMMIT=<sha> bash update_now.sh
+    if echo "${FORCED_COMMIT:-}" | grep -Eq '^[0-9a-f]{40}$'; then
+        echo "$FORCED_COMMIT"
+        return 0
+    fi
     # 1) API GitHubu, hlavička vnd.github.sha = odpoveď je len SHA (malý prenos)
     sha=$(curl -fsSL --max-time 10 -H "Accept: application/vnd.github.sha" \
         "https://api.github.com/repos/${REPO}/commits/${BRANCH}" 2>/dev/null \
@@ -105,7 +111,7 @@ fetch() {
     local out="$DL_DIR/$f"
     mkdir -p "$(dirname "$out")"
     if command -v curl > /dev/null 2>&1; then
-        curl -fsSL --retry 3 --connect-timeout 10 -o "$out" "$RAW_BASE/$f" 2>/dev/null \
+        curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 -o "$out" "$RAW_BASE/$f" 2>/dev/null \
             && [ -s "$out" ] && return 0
     fi
     if command -v wget > /dev/null 2>&1; then
