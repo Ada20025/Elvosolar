@@ -408,7 +408,7 @@ def _ensure_smartlogger_route(ip):
 def execute_test_power(ip, port, unit_id, pct):
     """
     Testovací zápis výkonu priamo na SmartLogger (Modbus TCP) z CM5.
-    Register 40428 (dokumentácia) -> wire adresa 40427, gain 10, signed 16-bit.
+    Register 40428 (dokumentácia) -> adresuje sa PRIAMO 40428, gain 10, signed 16-bit.
     Vracia dict s výsledkom (ok, readback, chybová správa).
     """
     try:

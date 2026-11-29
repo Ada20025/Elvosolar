@@ -388,10 +388,17 @@ class SolarBackgroundService:
             resp = conn['sock'].recv(256)
             
             if len(resp) < 9:
+                # kratka/prazdna odpoved = spojenie je mrtve; dalsie citanie musi reconnectnut
+                try: conn['sock'].close()
+                except Exception: pass
+                conn['sock'] = None
                 return None
             
             fc = resp[7]
-            if fc == 0x83:  # Exception
+            if fc & 0x80:  # Exception - SmartLogger po chybe spojenie zatvara
+                try: conn['sock'].close()
+                except Exception: pass
+                conn['sock'] = None
                 return None
             
             if fc == 0x03:
@@ -413,43 +420,72 @@ class SolarBackgroundService:
             conn['sock'] = None
             return None
 
-    def tcp_write_register(self, device_id, slave_id, address, value, timeout=2.0):
-        """Zapis jedneho Hold Reg cez Modbus TCP (FC06). Pouziva sa pre nastavenie vykonu (40428)."""
-        key = str(device_id)
-        conn = self.tcp_connections.get(key)
-        if not conn or not conn.get('sock'):
-            return False
+    def _tcp_write_frame(self, device_id, slave_id, address, value, fc=0x10):
+        """Posle jeden zapisovy ramec (FC16 alebo FC06). Vrati (ok, exception_code, popis).
+        MBAP dlzka = 1 (unit id) + dlzka PDU. Predtym bola o 1 kratsia (8 namiesto 9),
+        takze SmartLogger ramec rozpoznal ako poskodeny a odpovedal exception 04."""
+        conn = self.tcp_connections.get(str(device_id)) or {}
+        sock = conn.get('sock')
+        if not sock:
+            return False, None, 'spojenie nie je otvorene'
         try:
             transaction_id = int(time.time() * 1000) & 0xFFFF
-            # FC16 Write Multiple Registers - SmartLogger prijima FC16 (FC06 odmieta exception_code=4)
-            # MBAP(7B): tid(2) pid(2) len(2) uid(1) | PDU(8B): fc(1) addr(2) qty(2) bc(1) val(2)
-            packet = struct.pack('>HHHBBHHBH',
-                transaction_id,
-                0,               # Protocol ID
-                8,               # Length (bajty za uid): fc(1)+addr(2)+qty(2)+bc(1)+val(2)
-                slave_id,        # Unit ID
-                0x10,            # FC16: Write Multiple Registers
-                address,         # Register address
-                1,               # Quantity (1 register)
-                2,               # Byte count
-                value & 0xFFFF   # Value (16-bit)
-            )
-            conn['sock'].sendall(packet)
-            resp = conn['sock'].recv(256)
-            if len(resp) >= 8 and resp[7] == 0x10:
+            if fc == 0x10:
+                # PDU: fc(1)+addr(2)+qty(2)+bc(1)+val(2) = 8 B
+                pdu = struct.pack('>BHHBH', 0x10, address, 1, 2, value & 0xFFFF)
+            else:
+                # PDU: fc(1)+addr(2)+val(2) = 5 B
+                pdu = struct.pack('>BHH', 0x06, address, value & 0xFFFF)
+            packet = struct.pack('>HHHB', transaction_id, 0, len(pdu) + 1, slave_id) + pdu
+            sock.sendall(packet)
+            resp = sock.recv(256)
+            if not resp:
+                return False, None, 'prazdna odpoved (spojenie zavrete)'
+            if len(resp) < 8:
+                return False, None, f'kratka odpoved ({len(resp)} B)'
+            rfc = resp[7]
+            if rfc & 0x80:
+                return False, (resp[8] if len(resp) > 8 else None), 'exception'
+            if rfc == fc:
                 conn['last_ok'] = time.time()
+                return True, None, ''
+            return False, None, f'neocakavana odpoved fc={rfc:#04x}'
+        except Exception as e:
+            return False, None, str(e)
+
+    def tcp_write_register(self, device_id, slave_id, address, value, timeout=2.0):
+        """Zapis jedneho Holding Registra cez Modbus TCP.
+        Register sa adresuje PRIAMO tak, ako ho uvadza dokumentacia (40428) - rovnako ako
+        overeny PC skript write_registers(address=40428, values=[490], device_id=0).
+        FC16 primarne, FC06 ako fallback; po chybe spojenia jeden reconnect a novy pokus."""
+        key = str(device_id)
+        for attempt in (1, 2):
+            conn = self.tcp_connections.get(key) or {}
+            if not conn.get('sock'):
+                ip = conn.get('ip')
+                if not ip:
+                    return False
+                if not self.tcp_connect(device_id, ip, int(conn.get('port', 502) or 502), timeout):
+                    return False
+                conn = self.tcp_connections.get(key) or {}
+            ok, exc, err = self._tcp_write_frame(device_id, slave_id, address, value, 0x10)
+            if ok:
                 self.log_to_terminal(f"[TCP WRITE] Zapis OK (FC16): slave={slave_id} reg={address} val={value}")
                 return True
-            elif len(resp) >= 8 and (resp[7] & 0x80):
-                self.log_to_terminal(f"[TCP WRITE] Exception: slave={slave_id} reg={address} fc={resp[7]:#04x} exc={resp[8] if len(resp)>8 else '?'}")
-                return False
-            return False
-        except Exception as e:
-            self.log_to_terminal(f"[TCP WRITE] Chyba zapisu na {conn.get('ip','?')}: {e}")
+            ok2, exc2, err2 = self._tcp_write_frame(device_id, slave_id, address, value, 0x06)
+            if ok2:
+                self.log_to_terminal(f"[TCP WRITE] Zapis OK (FC06): slave={slave_id} reg={address} val={value}")
+                return True
+            # Po chybe SmartLogger TCP spojenie zavrie - dalsi pokus musi ist nanovo
             try: conn['sock'].close()
-            except: pass
+            except Exception: pass
             conn['sock'] = None
-            return False
+            if exc is not None or exc2 is not None:
+                self.log_to_terminal(f"[TCP WRITE] Exception: slave={slave_id} reg={address} "
+                                     f"exc={exc if exc is not None else exc2}")
+                return False
+            self.log_to_terminal(f"[TCP WRITE] Chyba zapisu (pokus {attempt}/2, {conn.get('ip','?')}): {err or err2}")
+        return False
 
     def tcp_read_single(self, device_id, slave_id, register, fc=3):
         """Precita jednu hodnotu cez Modbus TCP."""
@@ -1141,16 +1177,24 @@ class SolarBackgroundService:
                                         self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie SmartLogger (ID {_dev_label}) odmietnute: {_reason}")
                                         continue
                                 reg_val = max(-1000, min(1000, int(power_pct * 10))) & 0xFFFF
-                                tcp_addr = int((cfg or {}).get('power_reg_offset', 40428)) - 1
-                                tcp_port = int((cfg or {}).get('port', 502) or 502)
+                                # Register PRIAMO 40428 (bez offsetu) - presne ako overeny PC skript.
+                                # Offset -1 posielal 40427 a SmartLogger vracal exception 04.
+                                tcp_addr = int((cfg or {}).get('power_reg_offset', 40428) or 40428)
+                                tcp_port = int((cfg or {}).get('tcp_port', 502) or (cfg or {}).get('port', 502) or 502)
                                 tcp_unit = int((cfg or {}).get('unit_id', 0) or 0)
                                 _did = dev.get('id', 1)
                                 if not self.tcp_connections.get(str(_did)) or not self.tcp_connections[str(_did)].get('sock'):
                                     self.tcp_connect(_did, tcp_ip, tcp_port)
                                 if self.tcp_write_register(_did, tcp_unit, tcp_addr, reg_val):
-                                    self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: vykon nastaveny na {power_pct}%")
+                                    # Spatne citanie: potvrdi, ze SmartLogger hodnotu naozaj prebral
+                                    _rb_txt = ''
+                                    _rb = self.tcp_read_holding_registers(_did, tcp_unit, tcp_addr, 1)
+                                    if _rb:
+                                        _v = _rb[0] - 65536 if _rb[0] > 32767 else _rb[0]
+                                        _rb_txt = f" (register: {_v / 10.0:+.1f}%)"
+                                    self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: vykon nastaveny na {power_pct}%{_rb_txt}")
                                 else:
-                                    self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: zapis zlyhal")
+                                    self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: zapis ZLYHAL (reg {tcp_addr}, unit {tcp_unit}, hodnota {reg_val})")
                     except Exception as e:
                         self.log_to_terminal(f"[TCP WRITE] Chyba zapisu pre ID {dev.get('slave_id')}: {e}")
             except Exception as e:
@@ -1400,7 +1444,7 @@ class SolarBackgroundService:
                             ser = self.get_serial_port(int(cfg.get('baud', 9600) or 9600))
                             if ser and ser.is_open:
                                 self.raw_write_register(ser, slave_id, on_reg, on_val, function_code=6)
-                        # SmartLogger TCP: 100% = 1000 (gain 10), register 40428 s offsetom -1
+                        # SmartLogger TCP: 100% = 1000 (gain 10), register PRIAMO 40428 (bez offsetu)
                         if _is_tcp:
                             tcp_ip = cfg.get('ip', '') or d_row.get('smartlogger_ip', '') or ''
                             if not tcp_ip:
@@ -1411,7 +1455,7 @@ class SolarBackgroundService:
                                 if not self.tcp_connections.get(str(dev_id)) or not self.tcp_connections[str(dev_id)].get('sock'):
                                     try: self.tcp_connect(dev_id, tcp_ip, int(cfg.get('port', 502) or 502))
                                     except Exception: pass
-                                tcp_addr = int(cfg.get('power_reg_offset', 40428)) - 1
+                                tcp_addr = int(cfg.get('power_reg_offset', 40428) or 40428)
                                 self.tcp_write_register(dev_id, int(cfg.get('unit_id', 0) or 0), tcp_addr, 1000)
                     except Exception as eD:
                         self.log_to_terminal(f"[FAIL-SAFE] Zápis 100% zlyhal pre {r['slave_id']}: {eD}")
