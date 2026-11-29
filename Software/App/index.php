@@ -1204,7 +1204,10 @@ if (!function_exists('get_json_input')) {
 }
 
 // admin má úpravy zamknuté, kým nezadá kód (manažér upravuje bez kódu)
-if ($method !== 'GET' && (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') !== '1') && elvo_admin_edit_locked()) {
+// POZOR: bežné ovládanie zariadenia (Zap/Vyp/Smart AI, ON/OFF, model, min/max)
+// nesmie byť za týmto zámkom — inak klik v appke ticho zlyhá (403) a v DB sa nič nezmení.
+$elvo_routine_control = (bool)preg_match('#^/api/device/\d+/(meter|control|model|power-limits)$#', $path);
+if ($method !== 'GET' && (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') !== '1') && elvo_admin_edit_locked() && !$elvo_routine_control) {
     $elvoWritePaths = ['/api/device/', '/api/devices', '/api/system/', '/api/admin/', '/api/cm5/register', '/api/user/claim-device'];
     foreach ($elvoWritePaths as $elvoWp) {
         if (strpos($path, $elvoWp) === 0) {
