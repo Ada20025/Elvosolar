@@ -4548,14 +4548,49 @@ elseif (preg_match('#^/api/device/(\d+)/control$#', $path, $matches) && $method 
     $dev_id = intval($matches[1]);
     $data = get_json_input();
     $action = trim($data['action'] ?? '');
-    $value = trim($data['value'] ?? 'AUTO');
+    $value = strtoupper(trim($data['value'] ?? 'AUTO'));
+    if (!in_array($value, ['ON', 'OFF', 'AUTO'])) $value = 'AUTO';
+    // ON/OFF/AUTO musi sediet aj v meter_control_mode a v manual_override
+    $modeMap = ['ON' => 'UNLIMITED', 'OFF' => 'PLUS', 'AUTO' => 'SMART'];
+    $mcm = $modeMap[$value] ?? 'SMART';
+    $override = $value;
+    $err = '';
+    if ($action === 'override') {
+        try {
+            if (!in_array('meter_control_mode', $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN))) {
+                $pdo->exec("ALTER TABLE devices ADD COLUMN meter_control_mode VARCHAR(20) DEFAULT 'SMART'");
+            }
+            $stmt = $pdo->prepare("UPDATE devices SET manual_override = ?, meter_control_mode = ? WHERE id = ?");
+            $stmt->execute([$override, $mcm, $dev_id]);
+            // admin_command na CM5, aby zariadenie zareagovalo hned
+            if (!in_array('admin_command', $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN))) {
+                $pdo->exec("ALTER TABLE devices ADD COLUMN admin_command TEXT NULL");
+            }
+            $modeCmd = json_encode([
+                'action' => 'set_mode',
+                'value' => $override,
+                'cmd_key' => 'mode_' . $dev_id . '_' . time(),
+            ]);
+            $pdo->prepare("UPDATE devices SET admin_command = ? WHERE id = ?")->execute([$modeCmd, $dev_id]);
+        } catch (Exception $e) {
+            $err = $e->getMessage();
+            try {
+                $stmt = $pdo->prepare("UPDATE devices SET manual_override = ? WHERE id = ?");
+                $stmt->execute([$override, $dev_id]);
+            } catch (Exception $e2) { /* ignore */ }
+        }
+    }
+    $read = ['manual_override' => $override, 'meter_control_mode' => $mcm];
     try {
-        if ($action === 'override') {
-            $stmt = $pdo->prepare("UPDATE devices SET manual_override = ? WHERE id = ?");
-            $stmt->execute([$value, $dev_id]);
+        $st = $pdo->prepare("SELECT manual_override, meter_control_mode FROM devices WHERE id = ?");
+        $st->execute([$dev_id]);
+        $r = $st->fetch();
+        if ($r) {
+            $read['manual_override'] = strtoupper(trim($r['manual_override'] ?? $override)) ?: $override;
+            $read['meter_control_mode'] = strtoupper(trim($r['meter_control_mode'] ?? $mcm)) ?: $mcm;
         }
     } catch (Exception $e) { /* ignore */ }
-    send_json(['status' => 'success']);
+    send_json(['status' => 'success', 'manual_override' => $read['manual_override'], 'meter_control_mode' => $read['meter_control_mode'], 'error' => $err]);
 }
 
 // --- DEVICE MODEL SELECTION ---
@@ -4601,8 +4636,15 @@ elseif (preg_match('#^/api/device/(\d+)/meter$#', $path, $matches) && $method ==
             $stmt->execute([$mode, $override, $dev_id]);
         } catch (Exception $eOvr) {
             // stara schema bez manual_override — aspon rezim prevadzky
-            $stmt = $pdo->prepare("UPDATE devices SET meter_control_mode = ? WHERE id = ?");
-            $stmt->execute([$mode, $dev_id]);
+            try {
+                $stmt = $pdo->prepare("UPDATE devices SET meter_control_mode = ? WHERE id = ?");
+                $stmt->execute([$mode, $dev_id]);
+            } catch (Exception $e2) {
+                try {
+                    $stmt = $pdo->prepare("UPDATE devices SET manual_override = ? WHERE id = ?");
+                    $stmt->execute([$override, $dev_id]);
+                } catch (Exception $e3) { /* ignore */ }
+            }
         }
         // Hneď príkaz na CM5 — zariadenie zareaguje okamžite, nie až pri ďalšej synchronizácii.
         if (!in_array('admin_command', $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN))) {
@@ -4615,7 +4657,18 @@ elseif (preg_match('#^/api/device/(\d+)/meter$#', $path, $matches) && $method ==
         ]);
         $pdo->prepare("UPDATE devices SET admin_command = ? WHERE id = ?")->execute([$modeCmd, $dev_id]);
     } catch (Exception $e) { /* ignore */ }
-    send_json(['status' => 'success', 'meter_control_mode' => $mode, 'manual_override' => $override]);
+    // readback z DB, aby appka ukazovala realny stav
+    $readMcm = $mode; $readOvr = $override;
+    try {
+        $st = $pdo->prepare("SELECT meter_control_mode, manual_override FROM devices WHERE id = ?");
+        $st->execute([$dev_id]);
+        $r = $st->fetch();
+        if ($r) {
+            $readMcm = strtoupper(trim($r['meter_control_mode'] ?? $mode)) ?: $mode;
+            $readOvr = strtoupper(trim($r['manual_override'] ?? $override)) ?: $override;
+        }
+    } catch (Exception $e) { /* ignore */ }
+    send_json(['status' => 'success', 'meter_control_mode' => $readMcm, 'manual_override' => $readOvr]);
 }
 
 // --- DEVICE RELAY CONTROL ---

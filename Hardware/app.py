@@ -216,6 +216,24 @@ def safe_apply_system_state(manual_override=None, active_model_id=None, night_sl
                 changes_detected.append(f"Prevádzkový stav: '{old_override}' ---> '{clean_override}'")
                 bg_service.manual_override = clean_override
 
+            # PERSIST: zapis do local DB, aby po reštarte ostal rovnaký stav (a DB sedela s appkou)
+            try:
+                db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('manual_override', ?)", (clean_override,))
+            except Exception:
+                pass
+            try:
+                db_execute("UPDATE devices SET manual_override = ?", (clean_override,))
+            except Exception:
+                pass
+            # Zap/Vyp/Smart AI musí sedieť s ON/OFF/AUTO
+            try:
+                _mcm = {'ON': 'UNLIMITED', 'OFF': 'PLUS', 'AUTO': 'SMART'}.get(clean_override, 'SMART')
+                if hasattr(bg_service, 'smart_meter'):
+                    bg_service.smart_meter.control_mode = _mcm
+                db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('meter_control_mode', ?)", (_mcm,))
+            except Exception:
+                pass
+
         if active_model_id is not None:
             clean_model = str(active_model_id).strip().upper()
             if clean_model and len(clean_model) <= 32:
@@ -225,6 +243,10 @@ def safe_apply_system_state(manual_override=None, active_model_id=None, night_sl
                     bg_service.active_model_id = clean_model
                     try:
                         db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('active_model', ?)", (clean_model,))
+                    except Exception:
+                        pass
+                    try:
+                        db_execute("UPDATE devices SET active_model_id = ?", (clean_model,))
                     except Exception:
                         pass
 
@@ -2363,6 +2385,10 @@ def execute_mqtt_action(action: str, params: dict) -> dict:
         # Ulož aj do DB — inak sa po reštarte vráti starý model
         try:
             db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('active_model', ?)", (val,))
+        except Exception:
+            pass
+        try:
+            db_execute("UPDATE devices SET active_model_id = ?", (val,))
         except Exception:
             pass
         try:

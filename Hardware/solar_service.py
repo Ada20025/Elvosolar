@@ -44,6 +44,29 @@ class SolarBackgroundService:
         self.ai_logs = self.ai_service.ai_logs
         self.smart_meter = get_smart_meter_service(self)
 
+        # Obnova uloženého stavu z local DB (aby po reštarte ostal manuálny režim a model)
+        try:
+            rows = db_execute("SELECT key, value FROM system_settings WHERE key IN ('manual_override','active_model','meter_control_mode')")
+            for r in rows:
+                k = r['key']; v = r['value']
+                if k == 'manual_override' and v in ('AUTO', 'ON', 'OFF'):
+                    self.manual_override = v
+                elif k == 'active_model' and v:
+                    self.active_model_id = v
+                elif k == 'meter_control_mode' and v:
+                    self.smart_meter.control_mode = v
+        except Exception:
+            pass
+        try:
+            drows = db_execute("SELECT manual_override, active_model_id FROM devices ORDER BY id LIMIT 1")
+            if drows:
+                if drows[0].get('manual_override') in ('AUTO', 'ON', 'OFF'):
+                    self.manual_override = drows[0]['manual_override']
+                if drows[0].get('active_model_id'):
+                    self.active_model_id = drows[0]['active_model_id']
+        except Exception:
+            pass
+
         self.cloud_queue = queue.Queue(maxsize=50)
         threading.Thread(target=self._cloud_sync_worker_loop, daemon=True).start()
 
@@ -819,6 +842,11 @@ class SolarBackgroundService:
                         mo = str(ctrl.get("manual_override") or "").strip().upper()
                         if mo in ["AUTO", "ON", "OFF"] and mo != str(getattr(self, 'manual_override', '')).strip().upper():
                             self.manual_override = mo
+                            try:
+                                db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('manual_override', ?)", (mo,))
+                                db_execute("UPDATE devices SET manual_override = ?", (mo,))
+                            except Exception:
+                                pass
                             self.log_to_terminal(f"☁️ Cloud príkaz: Prevádzkový stav -> {mo}")
 
                         # Zap/Vyp/SmartAI z dashboardu (meter_control_mode) -> smart_meter.control_mode
@@ -834,6 +862,11 @@ class SolarBackgroundService:
                         am = ctrl.get("active_model_id")
                         if am is not None and str(am) != str(getattr(self, 'active_model_id', '')):
                             self.active_model_id = str(am)
+                            try:
+                                db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('active_model', ?)", (str(am),))
+                                db_execute("UPDATE devices SET active_model_id = ?", (str(am),))
+                            except Exception:
+                                pass
                             self.log_to_terminal(f"☁️ Cloud príkaz: Aktívny model -> {am}")
 
                         ns = ctrl.get("night_sleep")
