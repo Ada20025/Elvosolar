@@ -95,8 +95,8 @@ STATE_TABLE = {
         meaning="Azúrová rýchlo bliká = WiFi hotspot pre nastavenie je aktívny.",
     ),
     "connecting": dict(
-        color=BLUE, effect="wipe", finish=GREEN, label="Pripájanie",
-        meaning="Modrá sa rozsvecuje LED po LED = pripája sa zbernica / cloud mimo DB; na konci zelené prebliknutie.",
+        color=GREEN, effect="solid", label="Pripájanie",
+        meaning="Zelená ticho svieti = systém sa pripája (žiadne modré preblikávanie).",
     ),
     "cloud": dict(
         color=AZURE, effect="solid", label="Cloud",

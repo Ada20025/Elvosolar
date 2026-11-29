@@ -22,7 +22,7 @@ if (!empty($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENC
 header('Content-Type: text/html; charset=utf-8');
 date_default_timezone_set('Europe/Bratislava');
 // Verzia webovej casti — vidno ju v pätičke dashboardu (WEB ...). Podľa nej sa dá overiť upload.
-if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29g');
+if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29h');
 ini_set('session.gc_maxlifetime', 31536000); // 1 rok — appka sa nikdy neodhlási
 session_set_cookie_params(['lifetime' => 31536000, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']);
 session_start();
@@ -2132,11 +2132,29 @@ if (preg_match('#\.(png|jpg|jpeg|gif)$#i', $path)) {
 }
 
 // --- OKTE SPOT CENY ---
+if (!function_exists('elvo_okte_cache_dir')) {
+    // OKTE cache patri do priecinka cache/okte — nie ako volne subory v koreni webu.
+    function elvo_okte_cache_dir() {
+        static $dir = null;
+        if ($dir !== null) return $dir;
+        $dir = __DIR__ . '/cache/okte';
+        if (!is_dir($dir)) @mkdir($dir, 0755, true);
+        if (!is_dir($dir) || !is_writable($dir)) { $dir = ''; return $dir; }
+        // Presun starsich volnych cache suborov z korena do priecinka
+        foreach ((array)@glob(__DIR__ . '/cache_okte_*.json') as $old) {
+            $target = $dir . '/' . basename($old);
+            if (!file_exists($target)) @rename($old, $target); else @unlink($old);
+        }
+        return $dir;
+    }
+}
+
 function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '') {
     if (!$date_from) $date_from = date('Y-m-d');
     if (!$date_to) $date_to = date('Y-m-d');
-    
-    $cache_file = __DIR__ . '/cache_okte_' . $date_from . '_' . $date_to . '.json';
+
+    $okte_dir = elvo_okte_cache_dir();
+    $cache_file = ($okte_dir !== '' ? $okte_dir : __DIR__) . '/cache_okte_' . $date_from . '_' . $date_to . '.json';
     // cache 15 min alebo po zverejnení OKTE
     if (file_exists($cache_file)) {
         $publish_boundary = strtotime(date('Y-m-d') . ' 13:00');
@@ -3372,7 +3390,8 @@ elseif ($path === '/api/okte/prices' && $method === 'GET') {
         $to = date('Y-m-d');
         $range = '24h';
     }
-    $cache_file_check = __DIR__ . '/cache_okte_' . $from . '_' . $to . '.json';
+    $okte_dir_check = elvo_okte_cache_dir();
+    $cache_file_check = ($okte_dir_check !== '' ? $okte_dir_check : __DIR__) . '/cache_okte_' . $from . '_' . $to . '.json';
     if (file_exists($cache_file_check) && filemtime($cache_file_check) < strtotime($is_after_publish ? 'today 13:00' : 'today 00:00')) {
         @unlink($cache_file_check); // stary cache - vynut fresh fetch
     }

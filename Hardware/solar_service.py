@@ -39,6 +39,17 @@ class SolarBackgroundService:
         # Modbus TCP spojenia (SmartLogger)
         self.tcp_connections = {}  # {device_id: {ip, port, sock, last_ok}}
 
+        # Oprava zastaranej adresy SmartLoggera: stary default bol 192.168.8.10,
+        # spravna adresa je 192.168.0.10. Prepiseme ju aj v DB, aby ju videla appka.
+        try:
+            for _tbl in ("devices",):
+                db_execute("UPDATE %s SET smartlogger_ip = '192.168.0.10' "
+                           "WHERE smartlogger_ip = '192.168.8.10'" % _tbl)
+            db_execute("UPDATE system_settings SET value = '192.168.0.10' "
+                       "WHERE key = 'smartlogger_ip' AND value = '192.168.8.10'")
+        except Exception:
+            pass
+
         self.terminal_logs = []
         self.ai_service = AiService.get_instance()
         self.ai_logs = self.ai_service.ai_logs

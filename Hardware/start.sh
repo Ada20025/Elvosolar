@@ -60,6 +60,8 @@ if command -v sqlite3 >/dev/null 2>&1; then
     if [ -z "$SMARTLOGGER_IP" ]; then
         SMARTLOGGER_IP=$(sqlite3 /home/pi/Hardware/database.db "SELECT value FROM system_settings WHERE key='smartlogger_ip'" 2>/dev/null)
     fi
+    # Stara nespravna adresa 192.168.8.10 -> spravna 192.168.0.10
+    SMARTLOGGER_IP=$(echo "$SMARTLOGGER_IP" | sed 's/^192\.168\.8\.10$/192.168.0.10/')
     if [ -n "$SMARTLOGGER_IP" ]; then
         # 1) eth0 MUSI mat adresu v sieti SmartLoggera (napr. 192.168.8.20/24) - inak TCP komunikacia nefunguje
         SL_NET=$(echo "$SMARTLOGGER_IP" | cut -d. -f1-3)
