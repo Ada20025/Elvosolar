@@ -82,6 +82,7 @@ class SolarBackgroundService:
         # OFF/0% zapis je povoleny IBA ak z daneho zariadenia nedavno prislo uspesne CITANIE.
         # ON/100% zapis je vzdy povoleny (bezpecny smer - zvecsuje vyrobu).
         self.read_verified = {}                # slave_id(str) -> ts posledneho uspesneho citania
+        self.last_power_write = None           # vysledok posledneho zapisu vykonu na SmartLogger
         self.read_verified_window = 900        # citanie max 15 min stare
 
         try:
@@ -1132,13 +1133,14 @@ class SolarBackgroundService:
 
                         if reg is not None and local_ser and local_ser.is_open:
                             # === INTERLOCK: OFF/0% len po overenom citani z tohto zariadenia ===
+                            # POZOR: odmietnuty RS485 zapis nesmie preskocit TCP zapis nizsie
+                            # (predtym tu bolo 'continue' a Vyp sa na SmartLogger nikdy nedostal).
                             allowed, reason = self._write_allowed(slave_id, 100 if target_on else 0, _dev_id)
                             if not allowed:
                                 self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie ID {_dev_label} odmietnute: {reason}")
-                                continue
-                            success = self.raw_write_register(local_ser, slave_id, reg, val, function_code=6)
-                            if not success:
-                                success = self.raw_write_register(local_ser, slave_id, reg, val, function_code=16)
+                            else:
+                                if not self.raw_write_register(local_ser, slave_id, reg, val, function_code=6):
+                                    self.raw_write_register(local_ser, slave_id, reg, val, function_code=16)
 
                         # SmartLogger TCP: zapis vykonu na register 40428 pre TOTO zariadenie.
                         # (Predtym to bolo mimo cyklu a bez configu, takze Vyp sa nikdy neposlal.)
@@ -1160,6 +1162,8 @@ class SolarBackgroundService:
                                     tcp_ip = _ipr[0]['value']
                             if not tcp_ip:
                                 self.log_to_terminal("[TCP WRITE] SmartLogger: chyba IP - režim sa neposlal")
+                                self.last_power_write = {'ok': False, 'pct': None,
+                                                         'msg': 'SmartLogger IP nie je v DB/setup'}
                             else:
                                 # ON = max %, OFF = 0 % (skutocne vypnute), AUTO = AI rozhodne
                                 # Huawei register 40428 (Active power adjustment %, gain 10, offset -1)
@@ -1175,6 +1179,7 @@ class SolarBackgroundService:
                                     _allowed, _reason = self._write_allowed(slave_id, 0, _dev_id)
                                     if not _allowed:
                                         self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie SmartLogger (ID {_dev_label}) odmietnute: {_reason}")
+                                        self.last_power_write = {'ok': False, 'pct': 0.0, 'msg': _reason}
                                         continue
                                 reg_val = max(-1000, min(1000, int(power_pct * 10))) & 0xFFFF
                                 # Register PRIAMO 40428 (bez offsetu) - presne ako overeny PC skript.
@@ -1193,8 +1198,12 @@ class SolarBackgroundService:
                                         _v = _rb[0] - 65536 if _rb[0] > 32767 else _rb[0]
                                         _rb_txt = f" (register: {_v / 10.0:+.1f}%)"
                                     self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: vykon nastaveny na {power_pct}%{_rb_txt}")
+                                    self.last_power_write = {'ok': True, 'pct': power_pct,
+                                                             'msg': f"{tcp_ip}: {power_pct}%{_rb_txt}"}
                                 else:
                                     self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: zapis ZLYHAL (reg {tcp_addr}, unit {tcp_unit}, hodnota {reg_val})")
+                                    self.last_power_write = {'ok': False, 'pct': power_pct,
+                                                             'msg': f"{tcp_ip}: zapis ZLYHAL (reg {tcp_addr}, unit {tcp_unit})"}
                     except Exception as e:
                         self.log_to_terminal(f"[TCP WRITE] Chyba zapisu pre ID {dev.get('slave_id')}: {e}")
             except Exception as e:

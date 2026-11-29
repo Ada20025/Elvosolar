@@ -1096,6 +1096,11 @@ def set_manual_power(data: InverterPowerRequest):
     try:
         success = safe_apply_system_state(manual_override=data.power_status)
         if success:
+            # Aj ked sa rezim nezmenil, zapis vykonu na SmartLogger sa musi poslat.
+            try:
+                bg_service.process_control_commands()
+            except Exception:
+                pass
             return {"status": "success", "message": f"Režim meniča zmenený na {bg_service.manual_override}."}
         raise HTTPException(status_code=500, detail="Zlyhalo uloženie režimu.")
     except Exception as e:
@@ -2372,9 +2377,29 @@ def execute_mqtt_action(action: str, params: dict) -> dict:
         val = str(params.get("value", "")).strip().upper()
         if val not in ("ON", "OFF", "AUTO"):
             return {"status": "error", "message": "Neplatný režim (ON/OFF/AUTO)"}
+        # VZDY posli pozadovany vykon na SmartLogger — aj ked sa rezim nezmenil.
+        # Predtym sa zapis spustil len pri zmene stavu, takze opakovany Vyp
+        # (DB uz mala OFF) menic vobec nevypol a appka dostala falošny success.
+        bg_service.last_power_write = None
         if not safe_apply_system_state(manual_override=val):
             return {"status": "error", "message": "Zápis režimu zlyhal"}
-        return {"status": "success", "message": f"Režim meniča: {val}"}
+        # Ak zapis nespustila uz safe_apply_system_state (stav sa nezmenil), spust ho tu.
+        if getattr(bg_service, 'last_power_write', None) is None:
+            try:
+                bg_service.process_control_commands()
+            except Exception as e_pc:
+                log_message(f"[CLOUD SYNC] process_control_commands zlyhal: {e_pc}")
+        _w = getattr(bg_service, 'last_power_write', None) or {}
+        if val in ("ON", "OFF"):
+            if not _w:
+                return {"status": "error",
+                        "message": f"Režim {val} uložený, ale zápis na SmartLogger sa nespustil "
+                                   f"(žiadne TCP zariadenie v DB)"}
+            if not _w.get('ok'):
+                return {"status": "error",
+                        "message": f"Režim {val} uložený, ale SmartLogger zápis zlyhal: {_w.get('msg')}"}
+        _extra = f" — SmartLogger {_w.get('msg')}" if _w.get('msg') else ""
+        return {"status": "success", "message": f"Režim meniča: {val}{_extra}"}
 
     if action == "SET_MODEL":
         val = str(params.get("value", "")).strip().upper()
