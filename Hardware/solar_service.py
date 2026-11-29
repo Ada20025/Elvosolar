@@ -976,16 +976,21 @@ class SolarBackgroundService:
             devices_list = [dict(r) for r in db_execute("SELECT * FROM devices")]
             if not devices_list:
                 return
+            # Doplnit konfiguraciu modelu (IP/port/registre) — bez nej sa zapis na
+            # SmartLogger cez TCP preskocil a Vyp sa na menic vobec nedostal.
+            for _d in devices_list:
+                _d['config'] = (DEVICE_DB.get(_d.get('brand_id', ''), {})
+                                .get('kategorie', {}).get(_d.get('category_id', ''), {})
+                                .get('modely', {}).get(_d.get('model_id', '')))
 
+            # Seriovy port nie je podmienka: SmartLogger sa riadi cez TCP (LAN),
+            # takze Vyp/Zap sa musi poslat aj bez otvoreneho RS485 portu.
             local_ser = ser if ser else self.ser
             if not local_ser or not local_ser.is_open:
                 try:
                     local_ser = self.get_serial_port(9600)
                 except Exception:
-                    return
-
-            if not local_ser or not local_ser.is_open:
-                return
+                    local_ser = None
 
             try:
                 target_on = True
@@ -1050,13 +1055,16 @@ class SolarBackgroundService:
                         model_id = dev['model_id']
                         slave_id = dev['slave_id']
                         
-                        cfg = DEVICE_DB.get(brand_id, {}).get('kategorie', {}).get(category_id, {}).get('modely', {}).get(model_id)
-                        if not cfg: continue
+                        cfg = DEVICE_DB.get(brand_id, {}).get('kategorie', {}).get(category_id, {}).get('modely', {}).get(model_id) or {}
+                        # Zariadenie nemusi byt v DEVICE_DB (SmartLogger z setupu) —
+                        # take sa stale musia vypnut cez TCP, preto netreba preskakovat.
+                        if not cfg and not self.is_tcp_device(cfg):
+                            continue
 
                         reg = cfg.get('off') if not target_on else cfg.get('on')
                         val = cfg.get('val_off', 0) if not target_on else cfg.get('val_on', 100)
 
-                        if reg is not None:
+                        if reg is not None and local_ser and local_ser.is_open:
                             # === INTERLOCK: OFF/0% len po overenom citani z tohto zariadenia ===
                             allowed, reason = self._write_allowed(slave_id, 100 if target_on else 0)
                             if not allowed:
@@ -1065,48 +1073,55 @@ class SolarBackgroundService:
                             success = self.raw_write_register(local_ser, slave_id, reg, val, function_code=6)
                             if not success:
                                 success = self.raw_write_register(local_ser, slave_id, reg, val, function_code=16)
-                    except Exception:
-                        pass
-                
-                # SmartLogger TCP: zapis vykonu na register 40428
-                if self.is_tcp_device(dev.get('config', {})):
-                    try:
-                        cfg = dev.get('config', {})
-                        dev_id = dev.get('id', 1)
-                        tcp_ip = cfg.get('ip', '')
-                        tcp_port = int(cfg.get('port', 502))
-                        tcp_unit = int(cfg.get('unit_id', 0))
-                        
-                        if tcp_ip:
-                            # Nastav vykon: ON=100%, OFF=0%, AUTO=AI rozhodne
-                            # Huawei register 40428 (Active power adjustment %, gain 10, offset -1 => wire adresa 40427)
-                            # LIMITY z cloudu (DB): min/max % sa aplikuju na cielovy vykon
-                            _min_pct = max(0.0, min(100.0, float(getattr(self, 'cloud_min_power_pct', 0) or 0)))
-                            _max_pct = max(0.0, min(100.0, float(getattr(self, 'cloud_max_power_pct', 100) or 100)))
-                            if target_on:
-                                power_pct = _max_pct if _max_pct > 0 else 100.0
+
+                        # SmartLogger TCP: zapis vykonu na register 40428 pre TOTO zariadenie.
+                        # (Predtym to bolo mimo cyklu a bez configu, takze Vyp sa nikdy neposlal.)
+                        if self.is_tcp_device(cfg or {}):
+                            tcp_ip = (cfg or {}).get('ip', '') or (cfg or {}).get('tcp_ip', '')
+                            if not tcp_ip:
+                                _ipr = db_execute("SELECT value FROM system_settings WHERE key = ?",
+                                                  ('tcp_ip_%s' % dev.get('id', 0),))
+                                if _ipr:
+                                    tcp_ip = _ipr[0]['value']
+                            if not tcp_ip:
+                                _ipr = db_execute("SELECT smartlogger_ip FROM devices WHERE smartlogger_ip IS NOT NULL AND smartlogger_ip != '' LIMIT 1")
+                                if _ipr:
+                                    tcp_ip = _ipr[0]['smartlogger_ip']
+                            if not tcp_ip:
+                                _ipr = db_execute("SELECT value FROM system_settings WHERE key = 'smartlogger_ip'")
+                                if _ipr:
+                                    tcp_ip = _ipr[0]['value']
+                            if not tcp_ip:
+                                self.log_to_terminal("[TCP WRITE] SmartLogger: chyba IP - režim sa neposlal")
                             else:
-                                power_pct = max(_min_pct, 0.0)  # vypnute = min (0 = skutocne vypnute)
-                            # === INTERLOCK: vypnutie (0%) len po overenom citani ===
-                            if not target_on:
-                                allowed, reason = self._write_allowed(dev.get('slave_id', 1), 0)
-                                if not allowed:
-                                    self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie SmartLogger odmietnute: {reason}")
-                                    return
-                            reg_val = max(-1000, min(1000, int(power_pct * 10))) & 0xFFFF  # gain 10, -100..100%
-                            tcp_addr = int(cfg.get('power_reg_offset', 40428)) - 1
-                            
-                            # Uisti ze je pripojeny
-                            if not self.tcp_connections.get(str(dev_id)) or not self.tcp_connections[str(dev_id)].get('sock'):
-                                self.tcp_connect(dev_id, tcp_ip, tcp_port)
-                            
-                            ok = self.tcp_write_register(dev_id, tcp_unit, tcp_addr, reg_val)
-                            if ok:
-                                self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: vykon nastaveny na {power_pct}%")
-                            else:
-                                self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: zapis zlyhal")
+                                # ON = max %, OFF = 0 % (skutocne vypnute), AUTO = AI rozhodne
+                                # Huawei register 40428 (Active power adjustment %, gain 10, offset -1)
+                                _min_pct = max(0.0, min(100.0, float(getattr(self, 'cloud_min_power_pct', 0) or 0)))
+                                _max_pct = max(0.0, min(100.0, float(getattr(self, 'cloud_max_power_pct', 100) or 100)))
+                                if target_on:
+                                    power_pct = _max_pct if _max_pct > 0 else 100.0
+                                else:
+                                    # Vyp = vzdy 0 %, nie min. limit (ten plati len pre AUTO)
+                                    power_pct = 0.0
+                                # === INTERLOCK: vypnutie (0%) len po overenom citani ===
+                                if not target_on:
+                                    _allowed, _reason = self._write_allowed(slave_id, 0)
+                                    if not _allowed:
+                                        self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie SmartLogger odmietnute: {_reason}")
+                                        continue
+                                reg_val = max(-1000, min(1000, int(power_pct * 10))) & 0xFFFF
+                                tcp_addr = int((cfg or {}).get('power_reg_offset', 40428)) - 1
+                                tcp_port = int((cfg or {}).get('port', 502) or 502)
+                                tcp_unit = int((cfg or {}).get('unit_id', 0) or 0)
+                                _did = dev.get('id', 1)
+                                if not self.tcp_connections.get(str(_did)) or not self.tcp_connections[str(_did)].get('sock'):
+                                    self.tcp_connect(_did, tcp_ip, tcp_port)
+                                if self.tcp_write_register(_did, tcp_unit, tcp_addr, reg_val):
+                                    self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: vykon nastaveny na {power_pct}%")
+                                else:
+                                    self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: zapis zlyhal")
                     except Exception as e:
-                        self.log_to_terminal(f"[TCP WRITE] SmartLogger chyba: {e}")
+                        self.log_to_terminal(f"[TCP WRITE] Chyba zapisu pre ID {dev.get('slave_id')}: {e}")
             except Exception as e:
                 self.log_to_terminal(f"Chyba pri vykonávaní riadiacich príkazov: {e}")
 
