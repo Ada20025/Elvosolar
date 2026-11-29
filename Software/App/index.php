@@ -21,6 +21,8 @@ if (!empty($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENC
 
 header('Content-Type: text/html; charset=utf-8');
 date_default_timezone_set('Europe/Bratislava');
+// Verzia webovej casti — vidno ju v pätičke dashboardu (WEB ...). Podľa nej sa dá overiť upload.
+if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29');
 ini_set('session.gc_maxlifetime', 31536000); // 1 rok — appka sa nikdy neodhlási
 session_set_cookie_params(['lifetime' => 31536000, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']);
 session_start();
@@ -1100,6 +1102,84 @@ if ($apply_timeout && isset($_SESSION['user_id'])) {
         exit;
     }
     $_SESSION['last_activity'] = time();
+}
+
+// === RIADENIE: kanonický zápis stavu zariadenia ===
+if (!function_exists('elvo_device_columns')) {
+    // Zoznam stĺpcov tabuľky devices (cachovaný na jeden request).
+    function elvo_device_columns($pdo) {
+        static $cols = null;
+        if ($cols !== null) return $cols;
+        $cols = [];
+        try {
+            if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                foreach ($pdo->query("PRAGMA table_info(devices)")->fetchAll() as $r) $cols[] = $r['name'];
+            } else {
+                $cols = $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN);
+            }
+        } catch (Throwable $e) {
+            $cols = [];
+        }
+        return $cols;
+    }
+}
+
+if (!function_exists('elvo_write_device_state')) {
+    /**
+     * Zapíše stav riadenia do devices. Každý stĺpec zvlášť — jeden chýbajúci alebo
+     * odmietnutý stĺpec tak nezablokuje ostatné (presne to sa dialo pri ON/OFF:
+     * UPDATE dvoch stĺpcov naraz zlyhal a potichu sa uložil len meter_control_mode).
+     * Vracia [prečítaný riadok z DB, zoznam chýb].
+     */
+    function elvo_write_device_state($pdo, $dev_id, array $state) {
+        $dev_id = intval($dev_id);
+        $cols = elvo_device_columns($pdo);
+        $errors = [];
+        foreach ($state as $col => $val) {
+            if (!in_array($col, $cols, true)) { $errors[] = 'chýba stĺpec ' . $col; continue; }
+            try {
+                $ok = $pdo->prepare("UPDATE devices SET `" . $col . "` = ? WHERE id = ?")->execute([$val, $dev_id]);
+                if ($ok === false) {
+                    $info = $pdo->errorInfo();
+                    $errors[] = $col . ': ' . ($info[2] ?? 'zápis zlyhal');
+                }
+            } catch (Throwable $e) {
+                $errors[] = $col . ': ' . $e->getMessage();
+            }
+        }
+        $read = [];
+        try {
+            $want = ['id', 'manual_override', 'meter_control_mode', 'active_model_id'];
+            $sel = array_values(array_filter($want, function ($c) use ($cols) { return in_array($c, $cols, true); }));
+            if ($sel) {
+                $st = $pdo->prepare("SELECT `" . implode('`,`', $sel) . "` FROM devices WHERE id = ?");
+                $st->execute([$dev_id]);
+                $row = $st->fetch();
+                if ($row) $read = $row;
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'readback: ' . $e->getMessage();
+        }
+        return [$read, array_values(array_unique($errors))];
+    }
+}
+
+if (!function_exists('elvo_queue_cm5_command')) {
+    // Jednorazový príkaz pre CM5 (vyzdvihne ho /api/cm5/poll) — zariadenie reaguje hneď.
+    function elvo_queue_cm5_command($pdo, $dev_id, array $cmd) {
+        $errors = [];
+        try {
+            if (!in_array('admin_command', elvo_device_columns($pdo), true)) {
+                try { $pdo->exec("ALTER TABLE devices ADD COLUMN admin_command TEXT NULL"); }
+                catch (Throwable $e) { $errors[] = 'admin_command: ' . $e->getMessage(); }
+            }
+            $pdo->prepare("UPDATE devices SET admin_command = ? WHERE id = ?")
+                ->execute([json_encode($cmd, JSON_UNESCAPED_UNICODE), intval($dev_id)]);
+        } catch (Throwable $e) {
+            $errors[] = 'admin_command: ' . $e->getMessage();
+        }
+        return $errors;
+    }
 }
 
 // --- HELPER FUNKCIE ---
@@ -3058,6 +3138,7 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         })(),
         'history' => $history,
         'manual_override' => $device['manual_override'] ?? 'AUTO',
+        'app_build' => ELVO_WEB_BUILD,
         'meter_control_mode' => $device['meter_control_mode'] ?? 'SMART',
         // Aktívny model z DB — jediný zdroj pravdy pre PC aj mobil
         'active_model_id' => ($device['active_model_id'] ?? 'AI') ?: 'AI',
@@ -4549,126 +4630,95 @@ elseif (preg_match('#^/api/device/(\d+)/control$#', $path, $matches) && $method 
     $data = get_json_input();
     $action = trim($data['action'] ?? '');
     $value = strtoupper(trim($data['value'] ?? 'AUTO'));
-    if (!in_array($value, ['ON', 'OFF', 'AUTO'])) $value = 'AUTO';
-    // ON/OFF/AUTO musi sediet aj v meter_control_mode a v manual_override
-    $modeMap = ['ON' => 'UNLIMITED', 'OFF' => 'PLUS', 'AUTO' => 'SMART'];
-    $mcm = $modeMap[$value] ?? 'SMART';
-    $override = $value;
-    $err = '';
-    if ($action === 'override') {
-        try {
-            if (!in_array('meter_control_mode', $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN))) {
-                $pdo->exec("ALTER TABLE devices ADD COLUMN meter_control_mode VARCHAR(20) DEFAULT 'SMART'");
-            }
-            $stmt = $pdo->prepare("UPDATE devices SET manual_override = ?, meter_control_mode = ? WHERE id = ?");
-            $stmt->execute([$override, $mcm, $dev_id]);
-            // admin_command na CM5, aby zariadenie zareagovalo hned
-            if (!in_array('admin_command', $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN))) {
-                $pdo->exec("ALTER TABLE devices ADD COLUMN admin_command TEXT NULL");
-            }
-            $modeCmd = json_encode([
-                'action' => 'set_mode',
-                'value' => $override,
-                'cmd_key' => 'mode_' . $dev_id . '_' . time(),
-            ]);
-            $pdo->prepare("UPDATE devices SET admin_command = ? WHERE id = ?")->execute([$modeCmd, $dev_id]);
-        } catch (Exception $e) {
-            $err = $e->getMessage();
-            try {
-                $stmt = $pdo->prepare("UPDATE devices SET manual_override = ? WHERE id = ?");
-                $stmt->execute([$override, $dev_id]);
-            } catch (Exception $e2) { /* ignore */ }
-        }
+    if ($action !== 'override') send_json(['status' => 'error', 'error' => 'Neznáma akcia'], 400);
+    if (!in_array($value, ['ON', 'OFF', 'AUTO'], true)) {
+        send_json(['status' => 'error', 'error' => 'Neplatná hodnota (ON/OFF/AUTO)'], 400);
     }
-    $read = ['manual_override' => $override, 'meter_control_mode' => $mcm];
-    try {
-        $st = $pdo->prepare("SELECT manual_override, meter_control_mode FROM devices WHERE id = ?");
-        $st->execute([$dev_id]);
-        $r = $st->fetch();
-        if ($r) {
-            $read['manual_override'] = strtoupper(trim($r['manual_override'] ?? $override)) ?: $override;
-            $read['meter_control_mode'] = strtoupper(trim($r['meter_control_mode'] ?? $mcm)) ?: $mcm;
-        }
-    } catch (Exception $e) { /* ignore */ }
-    send_json(['status' => 'success', 'manual_override' => $read['manual_override'], 'meter_control_mode' => $read['meter_control_mode'], 'error' => $err]);
+    // ON/OFF/AUTO a Zap/Vyp/Smart AI sú jeden a ten istý stav — držíme ich v oboch stĺpcoch.
+    $modeMap = ['ON' => 'UNLIMITED', 'OFF' => 'PLUS', 'AUTO' => 'SMART'];
+    $mcm = $modeMap[$value];
+    list($read, $errs) = elvo_write_device_state($pdo, $dev_id, [
+        'manual_override' => $value,
+        'meter_control_mode' => $mcm,
+    ]);
+    $errs = array_merge($errs, elvo_queue_cm5_command($pdo, $dev_id, [
+        'action' => 'set_mode', 'value' => $value, 'cmd_key' => 'mode_' . $dev_id . '_' . time(),
+    ]));
+    $realOvr = strtoupper(trim((string)($read['manual_override'] ?? '')));
+    $realMcm = strtoupper(trim((string)($read['meter_control_mode'] ?? '')));
+    $ok = ($realOvr === $value);
+    send_json([
+        'status' => $ok ? 'success' : 'error',
+        'error' => $ok ? null : ('DB neuložila ON/OFF/AUTO' . ($errs ? ': ' . implode(' | ', $errs) : '')),
+        'manual_override' => $realOvr ?: $value,
+        'meter_control_mode' => $realMcm ?: $mcm,
+        'device_id' => $dev_id,
+        'build' => ELVO_WEB_BUILD,
+    ], $ok ? 200 : 500);
 }
 
 // --- DEVICE MODEL SELECTION ---
 elseif (preg_match('#^/api/device/(\d+)/model$#', $path, $matches) && $method === 'POST') {
     $dev_id = intval($matches[1]);
     $data = get_json_input();
-    $model_id = strtoupper(trim($data['model_id'] ?? '1'));
-    if (!in_array($model_id, ['1', '2', '3', '4', '5', 'AI'])) $model_id = '1';
-    try {
-        $stmt = $pdo->prepare("UPDATE devices SET active_model_id = ? WHERE id = ?");
-        $stmt->execute([$model_id, $dev_id]);
-        // Zmenu musí dostať aj CM5 — inak ostane visieť len v cloud DB a zariadenie ju nevykoná.
-        if (!in_array('admin_command', $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN))) {
-            $pdo->exec("ALTER TABLE devices ADD COLUMN admin_command TEXT NULL");
-        }
-        $modelCmd = json_encode([
-            'action' => 'set_model',
-            'value' => strtoupper($model_id),
-            'cmd_key' => 'model_' . $dev_id . '_' . time(),
-        ]);
-        $pdo->prepare("UPDATE devices SET admin_command = ? WHERE id = ?")->execute([$modelCmd, $dev_id]);
-    } catch (Exception $e) { /* ignore */ }
-    send_json(['status' => 'success']);
+    $model_id = strtoupper(trim((string)($data['model_id'] ?? '1')));
+    if (!in_array($model_id, ['1', '2', '3', '4', '5', 'AI'], true)) {
+        send_json(['status' => 'error', 'error' => 'Neplatný model (1-5 alebo AI)'], 400);
+    }
+    $state = ['active_model_id' => $model_id];
+    // Model 1-5 je stratégia Smart AI. Ak je zapnutý Vyp/Zap, prepneme na Smart AI —
+    // inak by sa model len uložil a zariadenie by ho nikdy nepoužilo.
+    if ($model_id !== 'AI') {
+        $state['meter_control_mode'] = 'SMART';
+        $state['manual_override'] = 'AUTO';
+    }
+    list($read, $errs) = elvo_write_device_state($pdo, $dev_id, $state);
+    $errs = array_merge($errs, elvo_queue_cm5_command($pdo, $dev_id, [
+        'action' => 'set_model', 'value' => $model_id, 'cmd_key' => 'model_' . $dev_id . '_' . time(),
+    ]));
+    $realModel = strtoupper(trim((string)($read['active_model_id'] ?? '')));
+    $ok = ($realModel === $model_id);
+    send_json([
+        'status' => $ok ? 'success' : 'error',
+        'error' => $ok ? null : ('DB neuložila model' . ($errs ? ': ' . implode(' | ', $errs) : '')),
+        'active_model_id' => $realModel ?: $model_id,
+        'meter_control_mode' => strtoupper(trim((string)($read['meter_control_mode'] ?? ''))),
+        'manual_override' => strtoupper(trim((string)($read['manual_override'] ?? ''))),
+        'device_id' => $dev_id,
+        'build' => ELVO_WEB_BUILD,
+    ], $ok ? 200 : 500);
 }
 
 // --- DEVICE METER MODE (Zap/Vyp/Smart AI) ---
 elseif (preg_match('#^/api/device/(\d+)/meter$#', $path, $matches) && $method === 'POST') {
     $dev_id = intval($matches[1]);
     $data = get_json_input();
-    $mode = trim($data['control_mode'] ?? 'SMART');
-    if (!in_array($mode, ['UNLIMITED', 'PLUS', 'SMART'])) $mode = 'SMART';
+    $mode = strtoupper(trim((string)($data['control_mode'] ?? 'SMART')));
+    if (!in_array($mode, ['UNLIMITED', 'PLUS', 'SMART'], true)) {
+        send_json(['status' => 'error', 'error' => 'Neplatný režim (UNLIMITED/PLUS/SMART)'], 400);
+    }
     // Zap/Vyp/Smart AI musí sedieť aj v manual_override, inak DB ostane 'AUTO'
-    // (a CM5 by podľa nej ďalej bežal v automatike).
+    // a CM5 by podľa nej ďalej bežal v automatike.
     $overrideMap = ['UNLIMITED' => 'ON', 'PLUS' => 'OFF', 'SMART' => 'AUTO'];
-    $override = $overrideMap[$mode] ?? 'AUTO';
-    try {
-        // Self-healing: stlpec moze neexistovat v starej scheme
-        if (!in_array('meter_control_mode', $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN))) {
-            $pdo->exec("ALTER TABLE devices ADD COLUMN meter_control_mode VARCHAR(20) DEFAULT 'SMART'");
-        }
-        try {
-            $stmt = $pdo->prepare("UPDATE devices SET meter_control_mode = ?, manual_override = ? WHERE id = ?");
-            $stmt->execute([$mode, $override, $dev_id]);
-        } catch (Exception $eOvr) {
-            // stara schema bez manual_override — aspon rezim prevadzky
-            try {
-                $stmt = $pdo->prepare("UPDATE devices SET meter_control_mode = ? WHERE id = ?");
-                $stmt->execute([$mode, $dev_id]);
-            } catch (Exception $e2) {
-                try {
-                    $stmt = $pdo->prepare("UPDATE devices SET manual_override = ? WHERE id = ?");
-                    $stmt->execute([$override, $dev_id]);
-                } catch (Exception $e3) { /* ignore */ }
-            }
-        }
-        // Hneď príkaz na CM5 — zariadenie zareaguje okamžite, nie až pri ďalšej synchronizácii.
-        if (!in_array('admin_command', $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN))) {
-            $pdo->exec("ALTER TABLE devices ADD COLUMN admin_command TEXT NULL");
-        }
-        $modeCmd = json_encode([
-            'action' => 'set_mode',
-            'value' => $override,
-            'cmd_key' => 'mode_' . $dev_id . '_' . time(),
-        ]);
-        $pdo->prepare("UPDATE devices SET admin_command = ? WHERE id = ?")->execute([$modeCmd, $dev_id]);
-    } catch (Exception $e) { /* ignore */ }
-    // readback z DB, aby appka ukazovala realny stav
-    $readMcm = $mode; $readOvr = $override;
-    try {
-        $st = $pdo->prepare("SELECT meter_control_mode, manual_override FROM devices WHERE id = ?");
-        $st->execute([$dev_id]);
-        $r = $st->fetch();
-        if ($r) {
-            $readMcm = strtoupper(trim($r['meter_control_mode'] ?? $mode)) ?: $mode;
-            $readOvr = strtoupper(trim($r['manual_override'] ?? $override)) ?: $override;
-        }
-    } catch (Exception $e) { /* ignore */ }
-    send_json(['status' => 'success', 'meter_control_mode' => $readMcm, 'manual_override' => $readOvr]);
+    $override = $overrideMap[$mode];
+    list($read, $errs) = elvo_write_device_state($pdo, $dev_id, [
+        'meter_control_mode' => $mode,
+        'manual_override' => $override,
+    ]);
+    $errs = array_merge($errs, elvo_queue_cm5_command($pdo, $dev_id, [
+        'action' => 'set_mode', 'value' => $override, 'cmd_key' => 'mode_' . $dev_id . '_' . time(),
+    ]));
+    $realMcm = strtoupper(trim((string)($read['meter_control_mode'] ?? '')));
+    $realOvr = strtoupper(trim((string)($read['manual_override'] ?? '')));
+    $ok = ($realMcm === $mode && $realOvr === $override);
+    send_json([
+        'status' => $ok ? 'success' : 'error',
+        'error' => $ok ? null : ('DB neuložila režim' . ($errs ? ': ' . implode(' | ', $errs) : '')),
+        'meter_control_mode' => $realMcm ?: $mode,
+        'manual_override' => $realOvr ?: $override,
+        'device_id' => $dev_id,
+        'build' => ELVO_WEB_BUILD,
+    ], $ok ? 200 : 500);
 }
 
 // --- DEVICE RELAY CONTROL ---

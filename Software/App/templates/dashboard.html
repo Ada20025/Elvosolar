@@ -2338,6 +2338,8 @@
                 </div>
             </div>
             <div style="display:flex;align-items:center;gap:16px;font-size:10px;color:var(--text-muted);">
+                <span id="webBuildTag">WEB …</span>
+                <span>·</span>
                 <span>FIRMWARE: B-CM5-v4.0</span>
                 <span>·</span>
                 <span>© 2011–2026 ElvoControll s.r.o.</span>
@@ -3306,6 +3308,13 @@
                     });
                 }
 
+                // Verzia webovej casti (index.php) — ak chyba, na hostingu je stary subor
+                const wbTag = document.getElementById('webBuildTag');
+                if (wbTag) {
+                    if (data.app_build) { wbTag.textContent = 'WEB ' + data.app_build; wbTag.style.color = ''; }
+                    else { wbTag.textContent = 'WEB: starý index.php'; wbTag.style.color = '#f59e0b'; }
+                }
+
                 const connectionTypeIcon = document.getElementById('connectionTypeIcon');
                 const connectionTypeText = document.getElementById('connectionTypeText');
                 const wifiBarsEl = document.getElementById('wifiBars');
@@ -3403,6 +3412,8 @@
         }
 
         async function setMeterMode(mode) {
+            const devId = metaEl.getAttribute('data-device-id');
+            // Okamžitá odozva, ale konečný stav berieme z DB (readback + fetchTelemetry nižšie).
             document.querySelectorAll('#meterModeGrid .mode-card').forEach(btn => btn.classList.remove('active'));
             const btn = document.querySelector('#meterModeGrid .mode-card[data-mode="' + mode + '"]');
             if (btn) btn.classList.add('active');
@@ -3415,26 +3426,22 @@
             const descEl = document.getElementById('meterModeDesc');
             if (descEl && descs[mode]) descEl.innerHTML = descs[mode];
 
-            // Zap/Vyp blokuje OKTE modely
+            // Zap/Vyp už neblokuje modely: výber modelu vždy prepne na Smart AI s tým modelom.
             const modelsSection = document.querySelector('.ai-model-list');
-            const modelsCards = document.querySelectorAll('.ai-model-card');
-            const isBlocked = (mode === 'UNLIMITED' || mode === 'PLUS');
             if (modelsSection) {
-                modelsSection.style.opacity = isBlocked ? '0.35' : '1';
-                modelsSection.style.pointerEvents = isBlocked ? 'none' : 'auto';
+                modelsSection.style.opacity = '1';
+                modelsSection.style.pointerEvents = 'auto';
             }
-            modelsCards.forEach(card => {
-                if (isBlocked) card.classList.remove('active');
-            });
 
-            try {
-                const devId = metaEl.getAttribute('data-device-id');
-                await fetch(`${basePath}/api/device/${devId}/meter`, {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({control_mode: mode})
-                });
-            } catch(e) {}
+            const res = await safeJson(`${basePath}/api/device/${devId}/meter`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({control_mode: mode})
+            });
+            if (res.status !== 'success' || res.error) {
+                if (typeof showToast === 'function') showToast('❌ Režim sa neuložil: ' + (res.error || res.message || 'neznáma chyba'));
+            }
+            await fetchTelemetry();
         }
 
         async function setManualOverride(mode) {
@@ -3447,14 +3454,16 @@
             const btn = document.getElementById(activeBtnId);
             if (btn) btn.classList.add('active');
 
-            try {
-                const devId = metaEl.getAttribute('data-device-id');
-                await fetch(`${basePath}/api/device/${devId}/control`, {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({action: 'override', value: mode})
-                });
-            } catch(e) {}
+            const devId = metaEl.getAttribute('data-device-id');
+            const res = await safeJson(`${basePath}/api/device/${devId}/control`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({action: 'override', value: mode})
+            });
+            if (res.status !== 'success' || res.error) {
+                if (typeof showToast === 'function') showToast('❌ Stav sa neuložil: ' + (res.error || res.message || 'neznáma chyba'));
+            }
+            await fetchTelemetry();
         }
 
         // Gear wheel arrow rotation: -90deg (min) to +90deg (max)
@@ -3563,26 +3572,26 @@
         }
 
         async function setAiModel(id) {
-            if (document.querySelector('.ai-model-list') && document.querySelector('.ai-model-list').style.pointerEvents === 'none') return;
-            document.querySelectorAll('.ai-model-card').forEach((card, idx) => {
-                card.classList.remove('active');
-                const check = document.getElementById('aiModelCheck' + (idx + 1));
-                if (check) check.classList.add('hidden');
-            });
+            const devId = metaEl.getAttribute('data-device-id');
+            document.querySelectorAll('.ai-model-card').forEach(card => card.classList.remove('active'));
+            document.querySelectorAll('[id^=aiModelCheck]').forEach(check => check.classList.add('hidden'));
 
             const activeCard = document.getElementById('aiModel' + id);
             if (activeCard) activeCard.classList.add('active');
             const activeCheck = document.getElementById('aiModelCheck' + id);
             if (activeCheck) activeCheck.classList.remove('hidden');
 
-            try {
-                const devId = metaEl.getAttribute('data-device-id');
-                await fetch(`${basePath}/api/device/${devId}/model`, {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({model_id: id})
-                });
-            } catch(e) {}
+            // Model 1-5 je stratégia Smart AI — server pri ňom prepne režim na Smart AI,
+            // takže sa naozaj začne používať (aj keď bol predtým Vyp/Zap).
+            const res = await safeJson(`${basePath}/api/device/${devId}/model`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({model_id: String(id)})
+            });
+            if (res.status !== 'success' || res.error) {
+                if (typeof showToast === 'function') showToast('❌ Model sa neuložil: ' + (res.error || res.message || 'neznáma chyba'));
+            }
+            await fetchTelemetry();
         }
 
         function updateRelayVisibility() {
