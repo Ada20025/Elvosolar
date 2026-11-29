@@ -1923,10 +1923,10 @@
                                 <label style="font-size:10px;font-weight:800;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.5px;">Min OKTE cena</label>
                                 <span id="gearModalOkteVal" style="font-size:16px;font-weight:900;font-family:'JetBrains Mono';color:var(--accent-solar);">0 €/MWh</span>
                             </div>
-                            <input type="range" id="gearModalOkte" min="0" max="200" step="5" value="0" oninput="updateGearModal('okte',this.value)" style="width:100%;">
+                            <input type="range" id="gearModalOkte" min="0" max="400" step="5" value="0" oninput="updateGearModal('okte',this.value)" style="width:100%;">
                             <div style="display:flex;justify-content:space-between;margin-top:6px;">
                                 <span style="font-size:10px;color:var(--text-muted);font-family:'JetBrains Mono';">0 €</span>
-                                <span style="font-size:10px;color:var(--text-muted);font-family:'JetBrains Mono';">200 €</span>
+                                <span style="font-size:10px;color:var(--text-muted);font-family:'JetBrains Mono';">400 €</span>
                             </div>
                             <div style="font-size:9px;color:var(--text-muted);margin-top:6px;">Ak je cena OKTE pod touto hodnotou, FVE sa nepredáva do siete (iba spotreba/domácnosť).</div>
                         </div>
@@ -3521,7 +3521,7 @@
             const okteSlider = document.getElementById('gearModalOkte');
             if (okteSlider) {
                 const okteVal = parseInt(okteSlider.value) || 0;
-                okteSlider.style.setProperty('--fill', (okteVal / 200 * 100) + '%');
+                okteSlider.style.setProperty('--fill', (okteVal / 400 * 100) + '%');
             }
             document.getElementById('gearScreenMinVal').textContent = minVal;
             document.getElementById('gearScreenMaxVal').textContent = maxVal;
@@ -3547,7 +3547,7 @@
                 const v = document.getElementById('gearModalOkteVal');
                 if (v) v.textContent = value + ' €/MWh';
                 const sl = document.getElementById('gearModalOkte');
-                if (sl) sl.style.setProperty('--fill', (value / 200 * 100) + '%');
+                if (sl) sl.style.setProperty('--fill', (value / 400 * 100) + '%');
                 return;
             }
             // progress fill pre min/max slidry (rozsah 0..100)
