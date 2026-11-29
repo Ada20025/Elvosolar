@@ -1,4 +1,4 @@
-const CACHE_NAME = 'elvosolar-v10';
+const CACHE_NAME = 'elvosolar-v11';
 
 // OFFLINE OBRAZOVKA — servisuje sa ked navigacia zlyha bez siete.
 // Logo je vlozene ako base64 + pozadie je cisty CSS → funguje uplne bez siete.

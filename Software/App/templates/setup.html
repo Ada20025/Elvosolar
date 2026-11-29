@@ -223,26 +223,41 @@
                         <div id="wiringGuide" class="text-xs text-slate-400"></div>
                         </div>
 
-                        <!-- REZIM B: SmartLogger (LAN only - ziaden RS485!) -->
+                        <!-- REZIM B: SmartLogger (LAN only, PRIAMY kábel box -> SmartLogger, ziaden RS485) -->
                         <div id="smartloggerLanContent" class="hidden space-y-4">
                             <div class="p-3 bg-purple-950/30 border border-purple-800/40 rounded-xl text-xs text-purple-300 leading-relaxed">
-                                <strong>SmartLogger sa pripája IBA cez LAN (RJ45) — žiadny RS485 kábel!</strong> CM5 a SmartLogger musia byť v rovnakej sieti (switch / router).
+                                <strong>SmartLogger sa pripája IBA cez LAN (RJ45) — žiadny RS485 kábel!</strong>
+                                Kábel ide <strong class="text-white">priamo z boxu CM5 (LAN port) do SmartLoggera (LAN port)</strong> — bez switchu a bez routera medzi nimi.
                             </div>
                             <div class="bg-slate-950/50 p-4 rounded-xl border border-slate-850">
                                 <div class="flex items-center justify-between gap-2 text-[10px] font-bold text-white">
-                                    <div class="flex flex-col items-center gap-1"><div class="w-10 h-10 rounded-lg bg-cyan-900/60 border border-cyan-700 flex items-center justify-center text-lg">📦</div><span class="text-cyan-400">CM5</span></div>
-                                    <div class="flex-1 h-0.5 bg-gradient-to-r from-cyan-500 to-purple-500 rounded"></div>
-                                    <div class="flex flex-col items-center gap-1"><div class="w-10 h-10 rounded-lg bg-slate-800 border border-slate-600 flex items-center justify-center text-lg">🔀</div><span class="text-slate-400">Switch</span></div>
-                                    <div class="flex-1 h-0.5 bg-gradient-to-r from-slate-500 to-purple-500 rounded"></div>
+                                    <div class="flex flex-col items-center gap-1"><div class="w-10 h-10 rounded-lg bg-cyan-900/60 border border-cyan-700 flex items-center justify-center text-lg">📦</div><span class="text-cyan-400">CM5 (box)</span></div>
+                                    <div class="flex-1 flex flex-col items-center gap-1"><div class="h-0.5 w-full bg-gradient-to-r from-cyan-500 to-purple-500 rounded"></div><span class="text-emerald-400">RJ45 priamo</span></div>
                                     <div class="flex flex-col items-center gap-1"><div class="w-10 h-10 rounded-lg bg-purple-900/60 border border-purple-700 flex items-center justify-center text-lg">📡</div><span class="text-purple-400">SmartLogger</span></div>
                                 </div>
                             </div>
                             <div class="space-y-2 text-xs text-slate-300">
-                                <div class="flex gap-2"><span class="text-emerald-400 font-bold">1.</span><span>Zapojte CM5 RJ45 káblom do switchu / routera.</span></div>
-                                <div class="flex gap-2"><span class="text-emerald-400 font-bold">2.</span><span>Zapojte SmartLogger RJ45 káblom do rovnakého switchu / routera.</span></div>
-                                <div class="flex gap-2"><span class="text-emerald-400 font-bold">3.</span><span>Zapnite Modbus TCP v SmartLoggere (Comm. Param.) — IP, port 502, Unit ID 0.</span></div>
-                                <div class="flex gap-2"><span class="text-emerald-400 font-bold">4.</span><span>IP adresu SmartLoggera zadáte v <strong class="text-cyan-400">kroku 5</strong> (predvyplnené 192.168.8.10).</span></div>
+                                <div class="flex gap-2"><span class="text-emerald-400 font-bold">1.</span><span>Zapojte RJ45 kábel <strong class="text-white">priamo</strong> z CM5 (LAN port) do SmartLoggera (LAN port). <strong class="text-rose-300">Nie cez switch ani router</strong> — s tým to nefunguje.</span></div>
+                                <div class="flex gap-2"><span class="text-emerald-400 font-bold">2.</span><span>Zapnite Modbus TCP v SmartLoggere (Settings → Comm. Param. → Modbus TCP): Link setting = Enable (Unlimited), Logger address = 0, port 502, Unit ID 0.</span></div>
+                                <div class="flex gap-2"><span class="text-emerald-400 font-bold">3.</span><span>IP adresu SmartLoggera zadajte v <strong class="text-cyan-400">kroku 5</strong> (predvyplnené 192.168.0.10). Adresu do siete SmartLoggera si CM5 nastaví sám.</span></div>
                             </div>
+
+                            <!-- FOTO NAVOD: skutocne obrazovky SmartLoggera -->
+                            <div class="space-y-2">
+                                <div class="text-[10px] font-bold uppercase tracking-wider text-purple-300">📷 Foto: nastavenie SmartLoggera</div>
+                                <div class="bg-slate-950/40 rounded-xl border border-slate-800 overflow-hidden">
+                                    <img src="/templates/smartlogger_img/1home.asp.png" alt="SmartLogger — prihlasovacia obrazovka" class="w-full h-auto" loading="lazy" onerror="this.style.display='none'">
+                                    <div class="px-3 py-2 text-[9px] text-slate-400 font-mono">1) Prihlásenie do SmartLoggera (zadajte jeho IP v prehliadači: 192.168.0.10)</div>
+                                </div>
+                                <div class="bg-slate-950/40 rounded-xl border border-slate-800 overflow-hidden">
+                                    <img src="/templates/smartlogger_img/3home.asp.png" alt="SmartLogger — Modbus TCP nastavenia" class="w-full h-auto" loading="lazy" onerror="this.style.display='none'">
+                                    <div class="px-3 py-2 text-[9px] text-slate-400 font-mono">2) Settings → Comm. Param. → Modbus TCP: Enable (Unlimited), Logger address 0, LAN port Enable, Submit</div>
+                                </div>
+                            </div>
+
+                            <button type="button" onclick="toggleSmartLoggerGuide()" class="w-full bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 font-bold text-[11px] py-3 rounded-xl transition border border-purple-500/20">
+                                📖 Otvoriť celý návod (foto + SUN2000)
+                            </button>
                             <div class="p-3 bg-slate-950/30 rounded-xl border border-slate-850 text-xs text-slate-400 leading-relaxed">
                                 💡 Wi-Fi pre CM5 a účet nastavíte v ďalších krokoch (3 a 4) — rovnako ako pri striedači.
                             </div>
@@ -444,7 +459,7 @@
                                 <div class="grid grid-cols-3 gap-2">
                                     <div class="col-span-2">
                                         <label class="text-[9px] font-bold text-slate-400">IP adresa SmartLoggera / Striedača</label>
-                                        <input id="smartloggerIpInput" type="text" value="192.168.8.10" placeholder="192.168.8.10" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2.5 outline-none font-mono focus:border-cyan-500 transition">
+                                        <input id="smartloggerIpInput" type="text" value="192.168.0.10" placeholder="192.168.0.10" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2.5 outline-none font-mono focus:border-cyan-500 transition">
                                     </div>
                                     <div>
                                         <label class="text-[9px] font-bold text-slate-400">Port</label>
@@ -492,7 +507,7 @@
                                     <button type="button" onclick="confirmPowerTest(false)" class="py-3 rounded-xl bg-rose-700 hover:bg-rose-600 text-white font-extrabold text-xs cursor-pointer transition">✖ NIE</button>
                                 </div>
                                 <div id="restoreRow" class="hidden">
-                                    <p class="text-[9px] text-slate-500 text-center">↩ Po potvrdení ANO sa výkon automaticky vráti na pôvodnú hodnotu (ktorá bola pred testom).</p>
+                                    <p class="text-[9px] text-slate-500 text-center">↩ Výkon sa vráti na pôvodnú hodnotu až po potvrdení ANO v skúške 2/2 (počas testov ostáva zadaná hodnota).</p>
                                 </div>
                             </div>
                         </div>
@@ -511,7 +526,7 @@
                             <!-- Odporucanie -->
                             <div class="p-3 bg-emerald-950/30 border border-emerald-700/30 rounded-xl">
                                 <div class="text-[11px] font-bold text-emerald-400 mb-1">⭐ Odporúčame: SmartLogger (Modbus TCP cez LAN)</div>
-                                <div class="text-[10px] text-slate-400">SmartLogger ponúka plnú komunikáciu cez sieť — žiadne káble navyše. Priame pripojenie cez Ethernet/Wi-Fi.</div>
+                                <div class="text-[10px] text-slate-400">SmartLogger ponúka plnú komunikáciu cez sieť — stačí jeden RJ45 kábel priamo z boxu CM5 do SmartLoggera (bez switchu, bez routera).</div>
                             </div>
 
                             <!-- TABS: SmartLogger vs SUN2000 -->
@@ -526,7 +541,7 @@
                                     <span class="w-5 h-5 rounded-full bg-purple-600 text-white text-[10px] font-black flex items-center justify-center flex-shrink-0">1</span>
                                     <span class="text-[11px] font-extrabold text-white">Prihláste sa do SmartLoggera</span>
                                 </div>
-                                <p class="text-[10px] text-slate-400 mb-2 ml-7">Do prehliadača zadajte IP adresu SmartLoggera (nájdete ju v routery). Otvorí sa prihlasovacia obrazovka:</p>
+                                <p class="text-[10px] text-slate-400 mb-2 ml-7">Pripojte sa k SmartLoggeru (priamy kábel z CM5) a do prehliadača zadajte jeho IP — predvolená je <strong class="text-white">192.168.0.10</strong>. Otvorí sa prihlasovacia obrazovka:</p>
                                 <div class="ml-7 rounded-lg overflow-hidden border border-slate-700">
                                     <img src="/templates/smartlogger_img/1home.asp.png" alt="SmartLogger prihlasenie" class="w-full h-auto rounded-lg" loading="lazy" onerror="this.style.display='none'">
                                 </div>
@@ -1123,7 +1138,7 @@
                 return;
             }
 
-            const ip = document.getElementById('smartloggerIpInput')?.value?.trim() || '192.168.8.10';
+            const ip = document.getElementById('smartloggerIpInput')?.value?.trim() || '192.168.0.10';
             const port = parseInt(document.getElementById('smartloggerPortInput')?.value || 502);
             const unitId = parseInt(document.getElementById('smartloggerUnitIdInput')?.value || 0);
 
@@ -1192,6 +1207,7 @@
             if ((typeof currentDeviceId !== 'undefined' && currentDeviceId) || window._setupDeviceId) {
                 return (typeof currentDeviceId !== 'undefined' && currentDeviceId) ? currentDeviceId : window._setupDeviceId;
             }
+            window._claimError = '';
             try {
                 const meRes = await fetch('/api/user/me', {credentials: 'same-origin'});
                 const meData = await meRes.json();
@@ -1204,7 +1220,7 @@
                 const name = (document.getElementById('ownerEmail')?.value || '').trim().split('@')[0] || 'Moje zariadenie';
                 const r = await fetch('/api/user/claim-device', {
                     method: 'POST', credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', 'X-Elvo-Setup': '1' },
                     body: JSON.stringify({
                         name: name, brand_id: brand_id, category_id: cat_id, model_id: model_id,
                         slave_id: 1, has_battery: document.getElementById('wizardHasBattery')?.checked ?? true,
@@ -1215,12 +1231,15 @@
                 if (d.status === 'success') {
                     window._setupDeviceId = d.device_id || d.id || null;
                     window._cloudDeviceEnsured = true;
-                    console.log('Setup: zariadenie zapisane do cloud DB, id=' + window._setupDeviceId + ', user_id=' + d.user_id);
+                    // serial z DB — setup bez kábla nemá odkiaľ ho vziať (CM5 sa registruje samo)
+                    if (d.device_serial) window._cm5Serial = d.device_serial;
+                    console.log('Setup: zariadenie zapisane do cloud DB, id=' + window._setupDeviceId + ', user_id=' + d.user_id + ', serial=' + (window._cm5Serial || '(neznámy)'));
                     return window._setupDeviceId;
                 }
-                console.warn('Setup: claim zlyhal:', d.message);
+                window._claimError = (d && d.message) ? d.message : ('HTTP ' + r.status);
+                console.warn('Setup: claim zlyhal (HTTP ' + r.status + '):', window._claimError);
                 return null;
-            } catch (e) { console.warn('Setup: claim chyba:', e); return null; }
+            } catch (e) { window._claimError = e.message; console.warn('Setup: claim chyba:', e); return null; }
         }
 
         async function removeCloudDevice(reason) {
@@ -1229,13 +1248,34 @@
             try {
                 await fetch('/api/device/' + devId + '/remove', {
                     method: 'POST', credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', 'X-Elvo-Setup': '1' },
                     body: JSON.stringify({ reason: reason })
                 });
                 window._setupDeviceId = null;
                 window._cloudDeviceEnsured = false;
                 console.log('Setup: zariadenie odstranene z cloud DB — ' + reason);
             } catch (e) { /* best-effort */ }
+        }
+
+        // Keď setup beží bez kábla, serial CM5 nie je známy — skús ho nájsť v cloud DB
+        // (CM5 sa po zapnutí samo zaregistruje svojím serialom)
+        async function discoverCm5Serial(devId) {
+            if (window._cm5Serial) return window._cm5Serial;
+            for (let i = 0; i < 6; i++) {
+                try {
+                    const r = await fetch('/api/user/devices', {credentials: 'same-origin'});
+                    const d = await r.json();
+                    if (d.status === 'success' && Array.isArray(d.devices)) {
+                        const mine = d.devices.find(x => String(x.id) === String(devId) && x.serial_number);
+                        if (mine && mine.serial_number) {
+                            window._cm5Serial = mine.serial_number;
+                            return window._cm5Serial;
+                        }
+                    }
+                } catch (e) { /* retry */ }
+                await new Promise(r => setTimeout(r, 2000));
+            }
+            return '';
         }
 
         async function runWebPowerTest() {
@@ -1247,6 +1287,8 @@
             const serial = window._cm5Serial || '';
             // Zariadenie sa ZAPÍŠE do cloud DB TERAZ (pred skúškou 2) — musí existovať, aby vedelo prijať príkaz cez WiFi
             const devId = await ensureCloudDevice();
+            // bez kábla: doplň serial CM5 z cloudu, aby príkaz trafil správny riadok
+            if (devId && !window._cm5Serial) { await discoverCm5Serial(devId); }
 
             if (isNaN(pct) || pct < 0 || pct > 100) {
                 resultBox.classList.remove('hidden');
@@ -1258,6 +1300,7 @@
                 resultBox.classList.remove('hidden');
                 resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300 space-y-1';
                 resultBox.innerHTML = '✗ Nepodarilo sa zapísať zariadenie do databázy — skúška 2 nemôže bežať.' +
+                    (window._claimError ? '<div class="text-[10px] mt-1">Dôvod: ' + window._claimError + '</div>' : '') +
                     '<div class="text-[10px] mt-1">Skontroluj internet a prihlásenie, potom skús znova. (Detaily v konzole F12)</div>';
                 return;
             }
@@ -1270,7 +1313,7 @@
             try {
                 const r = await fetch('/api/device/' + devId + '/set-power', {
                     method: 'POST', credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', 'X-Elvo-Setup': '1' },
                     body: JSON.stringify({ pct: pct, serial: window._cm5Serial || '' })
                 });
                 const d = await r.json();
@@ -1350,7 +1393,25 @@
                     } else {
                         resultBox.className = 'text-xs rounded-xl p-3 bg-amber-950/40 border border-amber-500/40 text-amber-300 space-y-1';
                         resultBox.innerHTML = '⚠ Potvrdenie od CM5 nedorazilo do 30 s.' +
-                            '<div class="text-[10px] mt-1">Buď CM5 nemá WiFi, alebo poll nemal internet. Ak sa hodnota v Enspire ZMENILA, klikni ANO.</div>';
+                            '<div class="text-[10px] mt-1">Buď CM5 nemá WiFi, alebo poll nemal internet. Ak sa hodnota v Enspire ZMENILA, klikni ANO.</div>' +
+                            '<div id="cm5diag" class="text-[10px] text-slate-400 mt-1"></div>';
+                        // DIAGNOSTIKA: ozvalo sa CM5 cloudu? akym serialom? caka prikaz?
+                        fetch('/api/device/' + devId + '/cm5-status', {credentials: 'same-origin'})
+                            .then(r => r.json())
+                            .then(s => {
+                                const el = document.getElementById('cm5diag');
+                                if (!el || s.status !== 'success') return;
+                                const lp = s.last_poll || {};
+                                const at = lp.at ? new Date(lp.at).getTime() : 0;
+                                const ago = at ? Math.round((Date.now() - at) / 1000) : null;
+                                el.innerHTML =
+                                    'Diagnostika: CM5 sa cloudu ozvalo ' +
+                                    (ago === null ? 'zatiaľ NIKDY' : 'naposledy pred ' + ago + ' s') +
+                                    (lp.serial ? ' so serialom „' + lp.serial + '“ (' + (lp.result || '?') + ')' : '') +
+                                    ' · riadok v DB má serial „' + (s.device_serial || '(prázdny)') + '“' +
+                                    ' · čakajúci príkaz: ' + (s.pending_command ? 'áno' : 'NIE');
+                            })
+                            .catch(() => {});
                     }
                     confirmRow.classList.remove('hidden');
                     // Restore tlačidlo aj po skúške 2 (ak poznáme pôvodnú hodnotu)
@@ -1374,7 +1435,8 @@
             const orig = window._origPct;
             const devId = (typeof currentDeviceId !== 'undefined' && currentDeviceId) ? currentDeviceId : (window._setupDeviceId || null);
             const resultBox = document.getElementById('verifyResult');
-            const btn = document.getElementById('btnRestorePower');
+            // Restore beží automaticky — tlačidlo v HTML nemusí existovať (inak tu padalo na null.disabled)
+            const btn = document.getElementById('btnRestorePower') || { disabled: false, innerHTML: '' };
             if (orig === null || orig === undefined) {
                 if (resultBox && !resultBox.classList.contains('hidden')) {
                     resultBox.innerHTML += '<div class="text-[10px] text-amber-300 mt-1">Pôvodná hodnota nie je známa (CM5 ju nemohol prečítať pred testom). Nastav ju ručne v Enspire alebo dashboarde.</div>';
@@ -1408,7 +1470,7 @@
                     btn.disabled = true; btn.innerHTML = '⏳ VRACIAM CEZ WEB...';
                     const r = await fetch('/api/device/' + devId + '/set-power', {
                         method: 'POST', credentials: 'same-origin',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', 'X-Elvo-Setup': '1' },
                         body: JSON.stringify({ pct: orig, restore: true, serial: window._cm5Serial || '' })
                     });
                     const d = await r.json();
@@ -1478,21 +1540,23 @@
             }
 
             confirmRow.classList.add('hidden');
-            // HNEĎ PO POTVRDENÍ ANO sa automaticky vráti pôvodná hodnota (žiadne extra tlačidlo)
-            restoreOriginalPower();
+            // POZOR: pôvodná hodnota sa NEvracia po skúške 1 — hodnota ostáva
+            // zapísaná (aby skúška 2 overila to isté číslo). Vráti sa až po ANO v skúške 2.
             if (testAttempt === 1) {
                 // SKÚŠKA 1 OK → SKÚŠKA 2 (web, bez kábla)
                 firstTestVal = pct;
                 testAttempt = 2;
-                const nextVal = (pct === 50 ? 30 : 50);
+                // hodnotu NEMENÍME — používateľ zadal konkrétne číslo a práve to sa má zapísať
+                const nextVal = pct;
                 document.getElementById('testAttemptLabel').innerText = 'SKÚŠKA 2/2 (cez web — odpoj kábel)';
-                document.getElementById('testPowerInput').value = nextVal;
+                document.getElementById('testPowerInput').value = pct;
                 const origTxt = window._origPct !== null && window._origPct !== undefined
                     ? 'Pôvodná hodnota pred testom: ' + window._origPct + ' % (tú vráť späť na konci).'
                     : 'Zapamätaj si, aká hodnota bola v Enspire pred testom.';
                 resultBox.className = 'text-xs rounded-xl p-3 bg-cyan-950/40 border border-cyan-500/40 text-cyan-300 space-y-1';
                 resultBox.innerHTML = '✓ SKÚŠKA 1/2 potvrdená (' + pct + ' %).' +
                     '<div class="text-[10px] mt-1">Teraz SKÚŠKA 2/2 — cez WEB APP (bez kábla):</div>' +
+                    '<div class="text-[10px] text-emerald-300 mt-1">Hodnota ' + pct + ' % ostáva v SmartLoggere — vráti sa až po potvrdení skúšky 2/2.</div>' +
                     '<div class="text-[10px] text-slate-300 mt-1 space-y-0.5">' +
                     '<div>1. Odpoj USB kábel od PC</div>' +
                     '<div>2. CM5 musí mať WiFi (zadanú v kroku 3) — ide cez ňu</div>' +
@@ -1504,9 +1568,9 @@
                 // SKÚŠKA 2 OK → HOTOVO + návrat pôvodnej hodnoty
                 resultBox.className = 'text-xs rounded-xl p-3.5 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-1';
                 resultBox.innerHTML = '<div class="font-bold text-emerald-400 text-sm">🎉 SMARTLOGGER OVERENÝ (2/2 skúšky)</div>' +
-                    '<div class="text-[10px] text-slate-400 mt-1">Vráť výkon späť na pôvodnú hodnotu' +
+                    '<div class="text-[10px] text-slate-400 mt-1">Výkon sa teraz automaticky vracia na pôvodnú hodnotu' +
                     (window._origPct !== null && window._origPct !== undefined ? ' (' + window._origPct + ' %)' : '') +
-                    ' — tlačidlom dole, alebo v dashboarde po dokončení setupu.</div>' +
+                    '.</div>' +
                     '<div class="text-[10px] text-cyan-400 mt-1">💡 Po dokončení nastav v dashboarde tvoj bežný režim — CM5 bude riadiť výkon sám.</div>';
                 scanStatus.className = 'p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-xl text-xs text-center font-bold text-emerald-300';
                 scanStatus.innerHTML = '🎉 SmartLogger komunikuje káblom AJ webom! Môžete dokončiť nastavenie.';
@@ -1517,6 +1581,8 @@
                 }
                 const fb = document.getElementById('finishBtn');
                 if (fb) fb.classList.remove('hidden');
+                // AŽ TERAZ (obe skúšky potvrdené ANO) vráť pôvodnú hodnotu
+                restoreOriginalPower();
             }
         }
 
@@ -1811,7 +1877,7 @@
                 if (rs485Box) rs485Box.classList.add('hidden');
                 if (slBox) slBox.classList.remove('hidden');
                 if (title) title.innerText = 'Pripojenie SmartLoggera (LAN)';
-                if (desc) desc.innerText = 'SmartLogger sa pripája výhradne cez sieť — RJ45 kábel do switchu. Žiadny RS485.';
+                if (desc) desc.innerText = 'RJ45 kábel priamo z boxu CM5 do SmartLoggera (bez switchu). Žiadny RS485.';
                 if (nextBtn) nextBtn.innerText = 'LAN PRIPOJENÝ ➔';
                 // Force TCP na kroku 5 (SmartLogger nikdy neide cez RS485)
                 if (typeof switchSmartConnType === 'function') { try { switchSmartConnType('tcp'); } catch(e) {} }
@@ -2012,7 +2078,7 @@ const cat = document.getElementById('categorySelect');
 
                 const claimRes = await fetch('/api/user/claim-device', {
                     method: 'POST', credentials: 'same-origin',
-                    headers: {'Content-Type': 'application/json'},
+                    headers: {'Content-Type': 'application/json', 'X-Elvo-Setup': '1'},
                     body: JSON.stringify({
                         name: claimName,
                         brand_id: brand_id,
