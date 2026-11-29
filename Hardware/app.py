@@ -2377,6 +2377,14 @@ def execute_mqtt_action(action: str, params: dict) -> dict:
         val = str(params.get("value", "")).strip().upper()
         if val not in ("ON", "OFF", "AUTO"):
             return {"status": "error", "message": "Neplatný režim (ON/OFF/AUTO)"}
+        # Min/Max % posiela appka priamo v príkaze — Vyp tak zapíše aktuálne
+        # minimum nastavené v appke (napr. 55 %), nie zastaranú hodnotu z telemetrie.
+        _pmin = _num("min_power_pct")
+        if _pmin is not None:
+            bg_service.cloud_min_power_pct = max(0.0, min(100.0, _pmin))
+        _pmax = _num("max_power_pct")
+        if _pmax is not None:
+            bg_service.cloud_max_power_pct = max(0.0, min(100.0, _pmax))
         # VZDY posli pozadovany vykon na SmartLogger — aj ked sa rezim nezmenil.
         # Predtym sa zapis spustil len pri zmene stavu, takze opakovany Vyp
         # (DB uz mala OFF) menic vobec nevypol a appka dostala falošny success.

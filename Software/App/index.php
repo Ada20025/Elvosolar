@@ -22,7 +22,7 @@ if (!empty($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENC
 header('Content-Type: text/html; charset=utf-8');
 date_default_timezone_set('Europe/Bratislava');
 // Verzia webovej casti — vidno ju v pätičke dashboardu (WEB ...). Podľa nej sa dá overiť upload.
-if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29e');
+if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29f');
 ini_set('session.gc_maxlifetime', 31536000); // 1 rok — appka sa nikdy neodhlási
 session_set_cookie_params(['lifetime' => 31536000, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']);
 session_start();
@@ -1179,6 +1179,28 @@ if (!function_exists('elvo_queue_cm5_command')) {
             $errors[] = 'admin_command: ' . $e->getMessage();
         }
         return $errors;
+    }
+}
+
+if (!function_exists('elvo_mode_command_payload')) {
+    // set_mode príkaz pre CM5 vrátane min/max % z DB.
+    // Vyp musí zapísať min výkon nastavený v appke (napr. 55 %), nie 0 %.
+    function elvo_mode_command_payload($pdo, $dev_id, $value) {
+        $cmd = ['action' => 'set_mode', 'value' => $value, 'cmd_key' => 'mode_' . intval($dev_id) . '_' . time()];
+        try {
+            $st = $pdo->prepare("SELECT min_power_pct, max_power_pct FROM devices WHERE id = ? LIMIT 1");
+            $st->execute([intval($dev_id)]);
+            $row = $st->fetch();
+            if ($row) {
+                if (array_key_exists('min_power_pct', $row)) {
+                    $cmd['min_power_pct'] = max(0, min(100, floatval($row['min_power_pct'] ?? 0)));
+                }
+                if (array_key_exists('max_power_pct', $row)) {
+                    $cmd['max_power_pct'] = max(0, min(100, floatval($row['max_power_pct'] ?? 100)));
+                }
+            }
+        } catch (Throwable $e) { /* stársia schéma bez týchto stĺpcov */ }
+        return $cmd;
     }
 }
 
@@ -4731,9 +4753,7 @@ elseif (preg_match('#^/api/device/(\d+)/control$#', $path, $matches) && $method 
         'manual_override' => $value,
         'meter_control_mode' => $mcm,
     ]);
-    $errs = array_merge($errs, elvo_queue_cm5_command($pdo, $dev_id, [
-        'action' => 'set_mode', 'value' => $value, 'cmd_key' => 'mode_' . $dev_id . '_' . time(),
-    ]));
+    $errs = array_merge($errs, elvo_queue_cm5_command($pdo, $dev_id, elvo_mode_command_payload($pdo, $dev_id, $value)));
     $realOvr = strtoupper(trim((string)($read['manual_override'] ?? '')));
     $realMcm = strtoupper(trim((string)($read['meter_control_mode'] ?? '')));
     $ok = ($realOvr === $value);
@@ -4804,9 +4824,7 @@ elseif (preg_match('#^/api/device/(\d+)/meter$#', $path, $matches) && $method ==
         'meter_control_mode' => $mode,
         'manual_override' => $override,
     ]);
-    $errs = array_merge($errs, elvo_queue_cm5_command($pdo, $dev_id, [
-        'action' => 'set_mode', 'value' => $override, 'cmd_key' => 'mode_' . $dev_id . '_' . time(),
-    ]));
+    $errs = array_merge($errs, elvo_queue_cm5_command($pdo, $dev_id, elvo_mode_command_payload($pdo, $dev_id, $override)));
     $realMcm = strtoupper(trim((string)($read['meter_control_mode'] ?? '')));
     $realOvr = strtoupper(trim((string)($read['manual_override'] ?? '')));
     $ok = ($realMcm === $mode && $realOvr === $override);
