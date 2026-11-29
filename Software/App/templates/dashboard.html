@@ -3295,6 +3295,14 @@
                 const descEl2 = document.getElementById('meterModeDesc');
                 if (descEl2 && descMap[mcm]) descEl2.innerHTML = descMap[mcm];
 
+                // Model je zablokovaný len v režime Vyp — rovnaké na PC aj mobile.
+                const modelsWrap = document.querySelector('.ai-model-list');
+                if (modelsWrap) {
+                    const modelsBlockedServer = (mcm === 'PLUS');
+                    modelsWrap.style.opacity = modelsBlockedServer ? '0.35' : '1';
+                    modelsWrap.style.pointerEvents = modelsBlockedServer ? 'none' : 'auto';
+                }
+
                 // Aktivny model z DB — rovnaky model na PC aj mobile (nie posledne kliknutie).
                 // 'AI' = ziaden z modelov 1-5, vtedy ostane oznacenie na rezime prevadzky.
                 const amServer = String(data.active_model_id || '').trim().toUpperCase();
@@ -3426,11 +3434,12 @@
             const descEl = document.getElementById('meterModeDesc');
             if (descEl && descs[mode]) descEl.innerHTML = descs[mode];
 
-            // Zap/Vyp už neblokuje modely: výber modelu vždy prepne na Smart AI s tým modelom.
+            // Vyp (OFF) blokuje modely, Zap a Smart AI nie — rovnako ako predtým.
             const modelsSection = document.querySelector('.ai-model-list');
             if (modelsSection) {
-                modelsSection.style.opacity = '1';
-                modelsSection.style.pointerEvents = 'auto';
+                const modelsBlocked = (mode === 'PLUS');
+                modelsSection.style.opacity = modelsBlocked ? '0.35' : '1';
+                modelsSection.style.pointerEvents = modelsBlocked ? 'none' : 'auto';
             }
 
             const res = await safeJson(`${basePath}/api/device/${devId}/meter`, {
@@ -3572,6 +3581,11 @@
         }
 
         async function setAiModel(id) {
+            const modelsGrid = document.querySelector('.ai-model-list');
+            if (modelsGrid && modelsGrid.style.pointerEvents === 'none') {
+                if (typeof showToast === 'function') showToast('ℹ️ Režim Vyp — model sa nedá meniť. Prepni na Zap alebo Smart AI.');
+                return;
+            }
             const devId = metaEl.getAttribute('data-device-id');
             document.querySelectorAll('.ai-model-card').forEach(card => card.classList.remove('active'));
             document.querySelectorAll('[id^=aiModelCheck]').forEach(check => check.classList.add('hidden'));
@@ -3581,8 +3595,7 @@
             const activeCheck = document.getElementById('aiModelCheck' + id);
             if (activeCheck) activeCheck.classList.remove('hidden');
 
-            // Model 1-5 je stratégia Smart AI — server pri ňom prepne režim na Smart AI,
-            // takže sa naozaj začne používať (aj keď bol predtým Vyp/Zap).
+            // Model sa uloží a režim prevádzky ostane aký je (Zap ostane Zap, Smart AI ostane Smart AI).
             const res = await safeJson(`${basePath}/api/device/${devId}/model`, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},

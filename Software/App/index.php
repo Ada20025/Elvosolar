@@ -22,7 +22,7 @@ if (!empty($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENC
 header('Content-Type: text/html; charset=utf-8');
 date_default_timezone_set('Europe/Bratislava');
 // Verzia webovej casti — vidno ju v pätičke dashboardu (WEB ...). Podľa nej sa dá overiť upload.
-if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29c');
+if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29d');
 ini_set('session.gc_maxlifetime', 31536000); // 1 rok — appka sa nikdy neodhlási
 session_set_cookie_params(['lifetime' => 31536000, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']);
 session_start();
@@ -1255,12 +1255,20 @@ if (!function_exists('render_template')) {
             if ($view_name === 'dashboard.html') {
                 $elvo_patch = <<<'ELVOJS'
 <script>
-/* ELVO-WEB-PATCH 2026-11-29c — oprava vyberu modelu, plati aj pre starsi dashboard.html */
+/* ELVO-WEB-PATCH 2026-11-29d — model je zablokovany len v rezime Vyp; inak funguje aj so starym dashboard.html */
 (function () {
   function metaEl() { return document.getElementById('php-metadata'); }
-  function unlockModels() {
+  function currentMode() {
+    var a = document.querySelector('#meterModeGrid .mode-card.active');
+    return a ? String(a.getAttribute('data-mode') || '') : '';
+  }
+  function applyModelLock() {
     var g = document.querySelector('.ai-model-list');
-    if (g) { g.style.pointerEvents = 'auto'; g.style.opacity = '1'; }
+    if (!g) return false;
+    var blocked = (currentMode() === 'PLUS');
+    g.style.pointerEvents = blocked ? 'none' : 'auto';
+    g.style.opacity = blocked ? '0.35' : '1';
+    return blocked;
   }
   function paint(id) {
     var cards = document.querySelectorAll('.ai-model-card');
@@ -1280,7 +1288,10 @@ if (!function_exists('render_template')) {
     return '';
   }
   window.setAiModel = function (id) {
-    unlockModels();
+    if (applyModelLock()) {
+      toast('\u2139\ufe0f Re\u017eim Vyp \u2014 model sa ned\u00e1 meni\u0165. Prepni na Zap alebo Smart AI.');
+      return;
+    }
     paint(id);
     var m = metaEl();
     var devId = m ? m.getAttribute('data-device-id') : null;
@@ -1300,11 +1311,10 @@ if (!function_exists('render_template')) {
       toast('\u274c Model sa neulo\u017eil \u2014 spojenie zlyhalo');
     });
   };
-  unlockModels();
-  document.addEventListener('DOMContentLoaded', unlockModels);
-  setInterval(unlockModels, 1200);
+  applyModelLock();
+  document.addEventListener('DOMContentLoaded', applyModelLock);
+  setInterval(applyModelLock, 1200);
   setTimeout(function () {
-    // stary dashboard.html nema v päticke verziu webu — upozorni na to
     if (!document.getElementById('webBuildTag')) {
       var b = document.createElement('div');
       b.textContent = 'WEB: star\u00fd dashboard.html';
@@ -4744,13 +4754,23 @@ elseif (preg_match('#^/api/device/(\d+)/model$#', $path, $matches) && $method ==
     if (!in_array($model_id, ['1', '2', '3', '4', '5', 'AI'], true)) {
         send_json(['status' => 'error', 'error' => 'Neplatný model (1-5 alebo AI)'], 400);
     }
-    $state = ['active_model_id' => $model_id];
-    // Model 1-5 je stratégia Smart AI. Ak je zapnutý Vyp/Zap, prepneme na Smart AI —
-    // inak by sa model len uložil a zariadenie by ho nikdy nepoužilo.
-    if ($model_id !== 'AI') {
-        $state['meter_control_mode'] = 'SMART';
-        $state['manual_override'] = 'AUTO';
+    // V režime Vyp je zariadenie zastavené — model sa vtedy nedá meniť (rovnako ako predtým).
+    // V Zap aj Smart AI sa meniť dá; režim prevádzky pritom ostáva aký je.
+    $curMode = '';
+    try {
+        $stM = $pdo->prepare("SELECT meter_control_mode FROM devices WHERE id = ? LIMIT 1");
+        $stM->execute([$dev_id]);
+        $curMode = strtoupper(trim((string)$stM->fetchColumn()));
+    } catch (Throwable $e) { /* stara schema bez stlpca */ }
+    if ($curMode === 'PLUS') {
+        send_json([
+            'status' => 'error',
+            'error' => 'Režim Vyp — model sa nedá meniť. Prepni na Zap alebo Smart AI.',
+            'meter_control_mode' => 'PLUS',
+            'build' => ELVO_WEB_BUILD,
+        ], 409);
     }
+    $state = ['active_model_id' => $model_id];
     list($read, $errs) = elvo_write_device_state($pdo, $dev_id, $state);
     $errs = array_merge($errs, elvo_queue_cm5_command($pdo, $dev_id, [
         'action' => 'set_model', 'value' => $model_id, 'cmd_key' => 'model_' . $dev_id . '_' . time(),
