@@ -486,18 +486,17 @@ class SolarBackgroundService:
             try: conn['sock'].close()
             except: pass
 
-    def is_tcp_device(self, dev_config):
+    def is_tcp_device(self, dev_config, dev=None):
         """Zisti ci je zariadenie TCP (SmartLogger) alebo RS485 (striedac).
-        PRIORITA: connection_type ulozeny v devices (zo setupu) > DEVICE_DB typ."""
-        # 1) Zo zariadenia v DB (ulozene v setupu) - najsilnejsia priorita
+        PRIORITA: connection_type TOHTO zariadenia (zo setupu) > DEVICE_DB typ.
+        dev = riadok z devices; bez neho sa pouzije len config modelu."""
+        # 1) connection_type priamo z tohto zariadenia v DB (setup)
         try:
-            rows = db_execute("SELECT connection_type FROM devices LIMIT 1")
-            if rows and rows[0]['connection_type']:
-                ct = str(rows[0]['connection_type']).lower()
-                if 'tcp' in ct or 'lan' in ct:
-                    return True
-                if 'rtu' in ct or 'rs485' in ct:
-                    return False
+            ct = str((dev or {}).get('connection_type') or '').lower()
+            if 'tcp' in ct or 'lan' in ct:
+                return True
+            if 'rtu' in ct or 'rs485' in ct:
+                return False
         except Exception:
             pass
         # 2) Z configu modelu (DEVICE_DB)
@@ -516,15 +515,28 @@ class SolarBackgroundService:
     def read_tcp_device(self, dev, dev_config):
         """Precita data z SmartLoggera cez Modbus TCP."""
         device_id = dev.get('id', 0)
-        slave_id = dev.get('slave_id', 1)
+        dev_config = dev_config or {}
+        # Unit ID: z DB (setup). NULL/0 = default 0 (rovnako ako zapis na 40428),
+        # inak by struct.pack selhal a citanie (a tym odistenie OFF) nikdy nepreslo.
+        slave_id = dev.get('slave_id')
+        try:
+            if slave_id is None or str(slave_id).strip() == '':
+                slave_id = int(dev_config.get('unit_id', 0) or 0)
+            else:
+                slave_id = int(slave_id)
+        except Exception:
+            slave_id = 0
         
-        # Zisti IP SmartLoggera z DB
-        tcp_ip = None
-        tcp_port = dev_config.get('tcp_port', 502)
+        # Zisti IP SmartLoggera z DB (najprv priamo zo zariadenia zo setupu)
+        tcp_ip = dev.get('smartlogger_ip') or None
+        try:
+            tcp_port = int(dev_config.get('tcp_port', 502) or 502)
+        except Exception:
+            tcp_port = 502
         
         # Hladaj v system_settings alebo v devices
         row = db_execute(f"SELECT value FROM system_settings WHERE key = 'tcp_ip_{device_id}'")
-        if row:
+        if not tcp_ip and row:
             tcp_ip = row[0]['value']
         
         # Fallback 1: IP ulozena v devices tabulke (z setupu kablom)
@@ -907,17 +919,31 @@ class SolarBackgroundService:
         except Exception:
             pass
 
-    def _write_allowed(self, slave_id, power_pct):
+    def _verify_key(self, slave_id, device_id=None):
+        """Kluc pre interlock: slave_id, alebo ID zariadenia, ked slave_id chyba (NULL)."""
+        if slave_id is None or str(slave_id).strip() == '':
+            return "dev:%s" % (device_id if device_id is not None else '?')
+        return str(slave_id)
+
+    def _write_allowed(self, slave_id, power_pct, device_id=None):
         """BEZPECNOSTNY INTERLOCK: vrat (bool, dovod).
         ON/100% = vzdy povoleny (bezpecny smer). OFF/0% = len ak nedavno prislo uspesne citanie
         z tohto zariadenia (chyba v konfigu/linka sa nesmie slepo vypnut elektraren!)."""
         try:
             if power_pct and power_pct > 0:
                 return True, "ON - bezpecny smer"
-            ts = self.read_verified.get(str(slave_id), 0)
+            ts = self.read_verified.get(self._verify_key(slave_id, device_id), 0)
             if time.time() - ts < self.read_verified_window:
                 return True, "citanie overene"
-            return False, f"OFF blokovany - ziadne uspesne citanie z ID {slave_id} za poslednych {self.read_verified_window // 60} min"
+            # TCP: cerstva uspesna komunikacia s tymto zariadenim (aj zapis) je tiez dokaz,
+            # ze adresujeme spravne — inak by OFF blokoval pri dlhsom poll intervale.
+            if device_id is not None:
+                _conn = (self.tcp_connections or {}).get(str(device_id)) or {}
+                _last_ok = float(_conn.get('last_ok') or 0)
+                if _last_ok and time.time() - _last_ok < self.read_verified_window:
+                    return True, "TCP komunikacia overena"
+            _label = slave_id if slave_id not in (None, '') else device_id
+            return False, f"OFF blokovany - ziadne uspesne citanie z ID {_label} za poslednych {self.read_verified_window // 60} min"
         except Exception:
             return False, "interlock chyba"
 
@@ -1058,17 +1084,21 @@ class SolarBackgroundService:
                         cfg = DEVICE_DB.get(brand_id, {}).get('kategorie', {}).get(category_id, {}).get('modely', {}).get(model_id) or {}
                         # Zariadenie nemusi byt v DEVICE_DB (SmartLogger z setupu) —
                         # take sa stale musia vypnut cez TCP, preto netreba preskakovat.
-                        if not cfg and not self.is_tcp_device(cfg):
+                        if not cfg and not self.is_tcp_device(cfg, dev):
                             continue
 
                         reg = cfg.get('off') if not target_on else cfg.get('on')
                         val = cfg.get('val_off', 0) if not target_on else cfg.get('val_on', 100)
 
+                        # Zariadenie zo setupu moze mat slave_id = NULL
+                        _dev_id = dev.get('id')
+                        _dev_label = slave_id if slave_id not in (None, '') else _dev_id
+
                         if reg is not None and local_ser and local_ser.is_open:
                             # === INTERLOCK: OFF/0% len po overenom citani z tohto zariadenia ===
-                            allowed, reason = self._write_allowed(slave_id, 100 if target_on else 0)
+                            allowed, reason = self._write_allowed(slave_id, 100 if target_on else 0, _dev_id)
                             if not allowed:
-                                self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie ID {slave_id} odmietnute: {reason}")
+                                self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie ID {_dev_label} odmietnute: {reason}")
                                 continue
                             success = self.raw_write_register(local_ser, slave_id, reg, val, function_code=6)
                             if not success:
@@ -1076,8 +1106,9 @@ class SolarBackgroundService:
 
                         # SmartLogger TCP: zapis vykonu na register 40428 pre TOTO zariadenie.
                         # (Predtym to bolo mimo cyklu a bez configu, takze Vyp sa nikdy neposlal.)
-                        if self.is_tcp_device(cfg or {}):
-                            tcp_ip = (cfg or {}).get('ip', '') or (cfg or {}).get('tcp_ip', '')
+                        if self.is_tcp_device(cfg or {}, dev):
+                            tcp_ip = ((cfg or {}).get('ip', '') or (cfg or {}).get('tcp_ip', '')
+                                      or dev.get('smartlogger_ip', '') or '')
                             if not tcp_ip:
                                 _ipr = db_execute("SELECT value FROM system_settings WHERE key = ?",
                                                   ('tcp_ip_%s' % dev.get('id', 0),))
@@ -1105,9 +1136,9 @@ class SolarBackgroundService:
                                     power_pct = 0.0
                                 # === INTERLOCK: vypnutie (0%) len po overenom citani ===
                                 if not target_on:
-                                    _allowed, _reason = self._write_allowed(slave_id, 0)
+                                    _allowed, _reason = self._write_allowed(slave_id, 0, _dev_id)
                                     if not _allowed:
-                                        self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie SmartLogger odmietnute: {_reason}")
+                                        self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie SmartLogger (ID {_dev_label}) odmietnute: {_reason}")
                                         continue
                                 reg_val = max(-1000, min(1000, int(power_pct * 10))) & 0xFFFF
                                 tcp_addr = int((cfg or {}).get('power_reg_offset', 40428)) - 1
@@ -1127,13 +1158,16 @@ class SolarBackgroundService:
 
     def read_and_sync_devices(self, devices_list):
         try:
-            # Oddel TCP zariadenia (SmartLogger) od RS485 (striedace)
-            tcp_devices = [d for d in devices_list if d['config'] and self.is_tcp_device(d['config'])]
-            rs485_devices = [d for d in devices_list if not (d['config'] and self.is_tcp_device(d['config']))]
+            # Oddel TCP zariadenia (SmartLogger) od RS485 (striedace).
+            # POZOR: SmartLogger zo setupu casto nema model v DEVICE_DB (config = None),
+            # ale je TCP. Predtym sa taketo zariadenie zaradilo do RS485 vetvy,
+            # citanie zlyhalo a interlock potom blokol Vyp ("ziadne citanie z ID None").
+            tcp_devices = [d for d in devices_list if self.is_tcp_device(d.get('config') or {}, d)]
+            rs485_devices = [d for d in devices_list if not self.is_tcp_device(d.get('config') or {}, d)]
             
             # --- TCP zariadenia (SmartLogger) ---
             for dev in tcp_devices:
-                cfg = dev['config']
+                cfg = dev.get('config') or {}
                 slave_id = dev['slave_id']
                 
                 tcp_result = self.read_tcp_device(dev, cfg)
@@ -1145,7 +1179,7 @@ class SolarBackgroundService:
                     freq_val = tcp_result['freq']
                     status_msg = tcp_result['status_msg']
                     # === INTERLOCK: uspesne citanie = odistenie zapisu pre toto zariadenie ===
-                    self.read_verified[str(slave_id)] = time.time()
+                    self.read_verified[self._verify_key(slave_id, dev.get('id'))] = time.time()
                     
                     # SmartLogger moze mat pripojene striedace
                     inverters = tcp_result.get('inverters_via_tcp', [])
@@ -1243,7 +1277,7 @@ class SolarBackgroundService:
                             status_msg = "Aktívne pripojenie"
                             LedService.blink_start_led(4)
                             # === INTERLOCK: uspesne citanie = odistenie zapisu ===
-                            self.read_verified[str(slave_id)] = time.time()
+                            self.read_verified[self._verify_key(slave_id, dev.get('id'))] = time.time()
                             
                         if read_soc:
                             soc_val = float(read_soc[0])
@@ -1309,7 +1343,7 @@ class SolarBackgroundService:
     def _failsafe_watchdog(self):
         try:
             now_ts = time.time()
-            devices_rows = db_execute("SELECT slave_id, brand_id, category_id, model_id FROM devices")
+            devices_rows = db_execute("SELECT id, slave_id, brand_id, category_id, model_id, connection_type FROM devices")
             any_device = len(devices_rows) > 0
             comm_ok_any = False
             # Komunikacia OK = aspon jedno zariadenie ma cerstve live data so spravou o uspechu
@@ -1351,10 +1385,15 @@ class SolarBackgroundService:
                 self.log_to_terminal("[FAIL-SAFE] Opakovaný zápis 100% výkonu (porucha trvá)")
                 for r in devices_rows:
                     try:
-                        brand = r['brand_id']; cat = r['category_id']; model = r['model_id']
-                        cfg = DEVICE_DB.get(brand, {}).get('kategorie', {}).get(cat, {}).get('modely', {}).get(model)
-                        slave_id = r['slave_id']
-                        if not cfg: continue
+                        d_row = dict(r)
+                        brand = d_row.get('brand_id'); cat = d_row.get('category_id'); model = d_row.get('model_id')
+                        cfg = DEVICE_DB.get(brand, {}).get('kategorie', {}).get(cat, {}).get('modely', {}).get(model) or {}
+                        slave_id = d_row.get('slave_id')
+                        # SmartLogger zo setupu nema model v DEVICE_DB, ale je TCP —
+                        # take zariadenie sa nesmie preskocit (inak ostane vypnute/nedojde 100 %).
+                        _is_tcp = self.is_tcp_device(cfg, d_row)
+                        if not cfg and not _is_tcp:
+                            continue
                         on_reg = cfg.get('on')
                         on_val = cfg.get('val_on', 100)
                         if on_reg is not None:
@@ -1362,15 +1401,15 @@ class SolarBackgroundService:
                             if ser and ser.is_open:
                                 self.raw_write_register(ser, slave_id, on_reg, on_val, function_code=6)
                         # SmartLogger TCP: 100% = 1000 (gain 10), register 40428 s offsetom -1
-                        if self.is_tcp_device(cfg):
-                            tcp_ip = cfg.get('ip', '')
+                        if _is_tcp:
+                            tcp_ip = cfg.get('ip', '') or d_row.get('smartlogger_ip', '') or ''
                             if not tcp_ip:
                                 ip_rows = db_execute("SELECT value FROM system_settings WHERE key = 'smartlogger_ip'")
                                 if ip_rows: tcp_ip = ip_rows[0]['value']
                             if tcp_ip:
-                                dev_id = r['id'] if 'id' in r.keys() else 1
+                                dev_id = d_row.get('id', 1)
                                 if not self.tcp_connections.get(str(dev_id)) or not self.tcp_connections[str(dev_id)].get('sock'):
-                                    try: self.tcp_connect(dev_id, tcp_ip, int(cfg.get('port', 502)))
+                                    try: self.tcp_connect(dev_id, tcp_ip, int(cfg.get('port', 502) or 502))
                                     except Exception: pass
                                 tcp_addr = int(cfg.get('power_reg_offset', 40428)) - 1
                                 self.tcp_write_register(dev_id, int(cfg.get('unit_id', 0) or 0), tcp_addr, 1000)
