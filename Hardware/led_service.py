@@ -111,9 +111,8 @@ STATE_TABLE = {
         meaning="Modrá prechádza po LED = komunikácia so SmartLoggerom / striedačom (Modbus).",
     ),
     "app": dict(
-        color=GREEN, effect="blink", blink=(1, 0.15, 0.15, 0.35),
-        label="App / DB",
-        meaning="Zelená krátko blikne = komunikácia s aplikáciou alebo databázou.",
+        color=GREEN, effect="solid", label="App / DB",
+        meaning="Zelená ticho svieti = komunikácia s aplikáciou alebo databázou.",
     ),
     "ok": dict(
         color=GREEN, effect="solid", label="OK",
@@ -445,8 +444,9 @@ class LedService:
         self._error_state = None
         self._last_auto_state = "boot"
         self._manual_color = WHITE
-        # Informačné stavy (bus/app) sa dajú v nastaveniach vypnúť — LED potom ticho svieti.
-        self._info_enabled = True
+        # Informačné stavy (bus/app) sú defaultne vypnuté — LED ticho svieti zelenou,
+        # nebliká pri každej komunikácii. Zapnúť sa dajú v appke.
+        self._info_enabled = False
         self._driver = None
         self._driver_error = ""
         self._render_thread = None

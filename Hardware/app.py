@@ -593,7 +593,8 @@ def _modbus_tcp_read(ip, port, unit_id, reg_addr, count=2, timeout=2.0):
     sock.settimeout(timeout)
     sock.connect((ip, port))
     trans_id = int(time.time() * 1000) & 0xFFFF
-    packet = struct.pack('>HHBBHH', trans_id, 0, 6, unit_id, 3, reg_addr, count)
+    # 7 policok (2+2+1+1+2+2+2) — so 6 struct.pack vzdy spadol ("expected 6 items")
+    packet = struct.pack('>HHBBHHH', trans_id, 0, 6, unit_id, 3, reg_addr, count)
     sock.sendall(packet)
     resp = sock.recv(256)
     sock.close()
@@ -2058,8 +2059,9 @@ led = LedService()
 # Nastavenie z appky: informacne blikanie (modra = SmartLogger, zelena = app/DB) zap/vyp
 try:
     _led_info_rows = db_execute("SELECT value FROM system_settings WHERE key = 'led_info_enabled'")
-    if _led_info_rows and str(_led_info_rows[0]['value']) == '0':
-        led.set_info_enabled(False)
+    # Dolezite: informacne blikanie je DEFAULTNE VYPNUTE — LED ma ticho svietit
+    # zelenou (stav OK), nie blikat pri kazdej komunikacii. Zapnut sa da v appke.
+    led.set_info_enabled(bool(_led_info_rows and str(_led_info_rows[0]['value']) == '1'))
 except Exception:
     pass
 led.anim_boot()  # cervena - system sa spusta
@@ -2382,9 +2384,17 @@ def execute_mqtt_action(action: str, params: dict) -> dict:
         _pmin = _num("min_power_pct")
         if _pmin is not None:
             bg_service.cloud_min_power_pct = max(0.0, min(100.0, _pmin))
+            # Zapamataj si minimum — Vyp ho pouzije aj pri dalsom prikaze bez neho
+            try:
+                db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('last_min_power_pct', ?)",
+                           (str(bg_service.cloud_min_power_pct),))
+            except Exception:
+                pass
         _pmax = _num("max_power_pct")
         if _pmax is not None:
             bg_service.cloud_max_power_pct = max(0.0, min(100.0, _pmax))
+        log_message(f"[CLOUD SYNC] set_mode {val}: min={'–' if _pmin is None else int(_pmin)}%, "
+                    f"max={'–' if _pmax is None else int(_pmax)}% (v prikaze)")
         # VZDY posli pozadovany vykon na SmartLogger — aj ked sa rezim nezmenil.
         # Predtym sa zapis spustil len pri zmene stavu, takze opakovany Vyp
         # (DB uz mala OFF) menic vobec nevypol a appka dostala falošny success.

@@ -375,7 +375,11 @@ class SolarBackgroundService:
         try:
             # Modbus TCP frame
             transaction_id = int(time.time() * 1000) & 0xFFFF
-            packet = struct.pack('>HHBBHH',
+            # POZOR: format musi mat 7 policok (2+2+1+1+2+2+2) — predtym tu bolo
+            # len 6 (chybal count), struct.pack vzdy spadol na "expected 6 items
+            # for packing (got 7)" a ZIADNE citanie cez TCP nikdy nepreslo
+            # (telemetria 0 W, LED stale "Pripajanie", interlock bez overenia).
+            packet = struct.pack('>HHBBHHH',
                 transaction_id,  # Transaction ID
                 0,               # Protocol ID (Modbus)
                 6,               # Length
@@ -500,7 +504,7 @@ class SolarBackgroundService:
                 return None
             try:
                 transaction_id = int(time.time() * 1000) & 0xFFFF
-                packet = struct.pack('>HHBBHH', transaction_id, 0, 6, slave_id, 4, register, 1)
+                packet = struct.pack('>HHBBHHH', transaction_id, 0, 6, slave_id, 4, register, 1)
                 conn['sock'].sendall(packet)
                 resp = conn['sock'].recv(256)
                 if len(resp) >= 11 and resp[7] == 0x04:
@@ -628,7 +632,6 @@ class SolarBackgroundService:
                 power_val = float(read_p[0]) / 100.0
             temp_val = 34.0
             status_msg = f"SmartLogger online ({conn['ip']})"
-            LedService.blink_start_led(4)
         else:
             status_msg = f"SmartLogger neodpovedá ({conn['ip']}:{conn['port']})"
         
@@ -883,7 +886,6 @@ class SolarBackgroundService:
         try:
             resp = requests.post(url, json=payload, headers=headers, timeout=6)
             if resp.status_code == 200:
-                LedService.blink_start_led(4)
                 # Spracovanie riadiacich príkazov z cloudu (diaľkové ovládanie z apky)
                 try:
                     ctrl = (resp.json() or {}).get("control") or {}
@@ -940,6 +942,12 @@ class SolarBackgroundService:
                                 if _minp != float(getattr(self, 'cloud_min_power_pct', -999)):
                                     self.cloud_min_power_pct = _minp
                                     self.log_to_terminal(f"☁️ Cloud: Min výkon -> {_minp:.0f}%")
+                                # Zapamataj si hodnotu — Vyp ju pouzije aj po restarte boxu
+                                try:
+                                    db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('last_min_power_pct', ?)",
+                                               (str(_minp),))
+                                except Exception:
+                                    pass
                             if _maxp is not None:
                                 _maxp = max(0.0, min(100.0, float(_maxp)))
                                 if _maxp != float(getattr(self, 'cloud_max_power_pct', -999)):
@@ -986,13 +994,13 @@ class SolarBackgroundService:
 
     def _configured_min_power_pct(self, device_id=None, slave_id=None):
         """Min % vykonu nastavene v appke (Vyp = toto minimum, nie 0 %).
-        Zdroj: cloud control -> cloud_min_power_pct, inak lokalna DB devices.min_power_pct."""
+        Zdroj: cloud control -> cloud_min_power_pct, inak lokalna DB devices.min_power_pct,
+        inak posledna znama hodnota z cloudu (system_settings.last_min_power_pct)."""
+        _cands = []
         try:
-            _pct = float(getattr(self, 'cloud_min_power_pct', 0) or 0)
+            _cands.append(float(getattr(self, 'cloud_min_power_pct', 0) or 0))
         except (TypeError, ValueError):
-            _pct = 0.0
-        if _pct > 0:
-            return max(0.0, min(100.0, _pct))
+            pass
         try:
             _row = None
             if device_id is not None:
@@ -1008,10 +1016,19 @@ class SolarBackgroundService:
                 if _r:
                     _row = _r[0]
             if _row is not None and _row.get('min_power_pct') is not None:
-                _pct = float(_row['min_power_pct'])
+                _cands.append(float(_row['min_power_pct']))
         except Exception:
             pass
-        return max(0.0, min(100.0, _pct))
+        try:
+            _r = db_execute("SELECT value FROM system_settings WHERE key = 'last_min_power_pct'")
+            if _r and _r[0].get('value') not in (None, ''):
+                _cands.append(float(_r[0]['value']))
+        except Exception:
+            pass
+        for _pct in _cands:
+            if _pct and _pct > 0:
+                return max(0.0, min(100.0, _pct))
+        return 0.0
 
     def write_command(self, slave_id: int, command: str) -> bool:
         with self.lock:
@@ -1203,6 +1220,8 @@ class SolarBackgroundService:
                                 else:
                                     # Vyp = minimalny vykon z appky (napr. min 5 % -> 5 %), nie 0 %
                                     power_pct = self._configured_min_power_pct(_dev_id, slave_id)
+                                    if power_pct <= 0:
+                                        self.log_to_terminal("[TCP WRITE] Vyp: min % nie je zname (prikaz/cloud/DB) -> zapisujem 0 %")
                                 # === INTERLOCK: vypnutie (0%) len po overenom citani ===
                                 if not target_on:
                                     _allowed, _reason = self._write_allowed(slave_id, 0, _dev_id)
@@ -1357,14 +1376,11 @@ class SolarBackgroundService:
                             temp_val = 34.2
                             freq_val = 50.01
                             status_msg = "Aktívne pripojenie"
-                            LedService.blink_start_led(4)
                             # === INTERLOCK: uspesne citanie = odistenie zapisu ===
                             self.read_verified[self._verify_key(slave_id, dev.get('id'))] = time.time()
                             
                         if read_soc:
                             soc_val = float(read_soc[0])
-                            if not read_p:
-                                LedService.blink_start_led(4)
 
                     self.live_data[slave_id] = {
                     'serial': dev['serial_number'],
