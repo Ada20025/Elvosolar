@@ -22,7 +22,7 @@ if (!empty($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENC
 header('Content-Type: text/html; charset=utf-8');
 date_default_timezone_set('Europe/Bratislava');
 // Verzia webovej casti — vidno ju v pätičke dashboardu (WEB ...). Podľa nej sa dá overiť upload.
-if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29');
+if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-11-29c');
 ini_set('session.gc_maxlifetime', 31536000); // 1 rok — appka sa nikdy neodhlási
 session_set_cookie_params(['lifetime' => 31536000, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']);
 session_start();
@@ -1228,14 +1228,14 @@ if (!function_exists('render_template')) {
     function render_template($view_name, $context = []) {
         global $base_path;
         extract($context);
-        
+
         $possible_paths = [
             __DIR__ . '/App/templates/' . $view_name,
             __DIR__ . '/app/templates/' . $view_name,
             __DIR__ . '/templates/' . $view_name,
             __DIR__ . '/' . $view_name
         ];
-        
+
         $view_path = null;
         foreach ($possible_paths as $p) {
             if (file_exists($p)) {
@@ -1243,9 +1243,85 @@ if (!function_exists('render_template')) {
                 break;
             }
         }
-        
+
         if ($view_path) {
+            // Ostatne sablony idu priamo ako doteraz — patch sa tyka len dashboardu.
+            if ($view_name !== 'dashboard.html') { include $view_path; exit; }
+            ob_start();
             include $view_path;
+            $elvo_html = (string)ob_get_clean();
+            // Poistka: vyber modelu musi fungovat aj vtedy, ked ma prehliadac/PWA
+            // starsi dashboard.html (ten po kliknuti na Zap/Vyp vypol klikatelnost modelov).
+            if ($view_name === 'dashboard.html') {
+                $elvo_patch = <<<'ELVOJS'
+<script>
+/* ELVO-WEB-PATCH 2026-11-29c — oprava vyberu modelu, plati aj pre starsi dashboard.html */
+(function () {
+  function metaEl() { return document.getElementById('php-metadata'); }
+  function unlockModels() {
+    var g = document.querySelector('.ai-model-list');
+    if (g) { g.style.pointerEvents = 'auto'; g.style.opacity = '1'; }
+  }
+  function paint(id) {
+    var cards = document.querySelectorAll('.ai-model-card');
+    for (var i = 0; i < cards.length; i++) cards[i].classList.remove('active');
+    var checks = document.querySelectorAll('[id^=aiModelCheck]');
+    for (var j = 0; j < checks.length; j++) checks[j].classList.add('hidden');
+    var card = document.getElementById('aiModel' + id);
+    if (card) card.classList.add('active');
+    var chk = document.getElementById('aiModelCheck' + id);
+    if (chk) chk.classList.remove('hidden');
+  }
+  function toast(msg) {
+    try { if (typeof showToast === 'function') showToast(msg); } catch (e) {}
+  }
+  function basePathValue() {
+    try { if (typeof basePath === 'string') return basePath; } catch (e) {}
+    return '';
+  }
+  window.setAiModel = function (id) {
+    unlockModels();
+    paint(id);
+    var m = metaEl();
+    var devId = m ? m.getAttribute('data-device-id') : null;
+    if (!devId) { toast('\u274c Model sa neulo\u017eil: ch\u00fdba ID zariadenia'); return; }
+    fetch(basePathValue() + '/api/device/' + devId + '/model', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ model_id: String(id) })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (d && d.status === 'success' && !d.error) {
+        try { if (typeof fetchTelemetry === 'function') fetchTelemetry(); } catch (e) {}
+      } else {
+        toast('\u274c Model sa neulo\u017eil: ' + ((d && (d.error || d.message)) || 'nezn\u00e1ma chyba'));
+      }
+    }).catch(function () {
+      toast('\u274c Model sa neulo\u017eil \u2014 spojenie zlyhalo');
+    });
+  };
+  unlockModels();
+  document.addEventListener('DOMContentLoaded', unlockModels);
+  setInterval(unlockModels, 1200);
+  setTimeout(function () {
+    // stary dashboard.html nema v päticke verziu webu — upozorni na to
+    if (!document.getElementById('webBuildTag')) {
+      var b = document.createElement('div');
+      b.textContent = 'WEB: star\u00fd dashboard.html';
+      b.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:99999;padding:6px 10px;border-radius:8px;background:#f59e0b;color:#111;font:700 11px system-ui';
+      document.body.appendChild(b);
+    }
+  }, 2000);
+})();
+</script>
+ELVOJS;
+                if (stripos($elvo_html, '</body>') !== false) {
+                    $elvo_html = str_ireplace('</body>', $elvo_patch . '</body>', $elvo_html);
+                } else {
+                    $elvo_html .= $elvo_patch;
+                }
+            }
+            echo $elvo_html;
         } else {
             http_response_code(404);
             echo "<h3>Chyba: Šablóna <strong>" . htmlspecialchars($view_name) . "</strong> nebola nájdená v priečinku templates/.</h3>";
