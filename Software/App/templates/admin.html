@@ -94,7 +94,7 @@
 
         /* 2. HERO S REÁLNOU FOTKOU Fotovoltika1.jpg */
         .fs-hero {
-            background: 
+            background:
                 linear-gradient(135deg, rgba(0, 12, 32, 0.94) 0%, rgba(7, 30, 72, 0.88) 100%),
                 url('/templates/Fotovoltika1.jpg') center/cover no-repeat;
             position: relative;
@@ -241,14 +241,14 @@
             border-radius: 50%;
             display: inline-block;
         }
-        .fs-status-dot.normal { 
-            background-color: var(--fs-green); 
-            box-shadow: 0 0 8px rgba(16, 185, 129, 0.85); 
+        .fs-status-dot.normal {
+            background-color: var(--fs-green);
+            box-shadow: 0 0 8px rgba(16, 185, 129, 0.85);
         }
-        .fs-status-dot.fault { 
-            background-color: var(--fs-red); 
-            box-shadow: 0 0 10px rgba(239, 68, 68, 0.9); 
-            animation: pulseAlert 1.4s infinite; 
+        .fs-status-dot.fault {
+            background-color: var(--fs-red);
+            box-shadow: 0 0 10px rgba(239, 68, 68, 0.9);
+            animation: pulseAlert 1.4s infinite;
         }
 
         @keyframes pulseAlert {
@@ -269,12 +269,12 @@
         .error-pill.fault { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
 
         .fs-site-thumb { width: 48px; height: 32px; border-radius: 4px; object-fit: cover; border: 1px solid #cbd5e1; }
-        
-        .fs-site-link { 
-            color: #0284c7; 
-            text-decoration: none; 
-            font-weight: 700; 
-            cursor: pointer; 
+
+        .fs-site-link {
+            color: #0284c7;
+            text-decoration: none;
+            font-weight: 700;
+            cursor: pointer;
         }
         .fs-site-link:hover { text-decoration: underline; }
 
@@ -291,7 +291,7 @@
                 align-items: stretch !important;
                 gap: 8px !important;
                 padding: 10px 12px !important;
-                height: auto !important;      /* inak obsah pretečie cez hero */
+                height: auto !important;
                 min-height: 56px !important;
             }
             .fs-nav-left { flex-wrap: wrap !important; gap: 8px !important; }
@@ -512,7 +512,7 @@
     <!-- 2. DARK HERO (1. Koliesko = Všetky zariadenia, 2. Koliesko = IBA CHYBY) -->
     <section class="fs-hero">
         <div class="fs-hero-inner">
-            
+
             <!-- Stĺpec 1: Výkon & Energetika -->
             <div>
                 <div class="fs-section-title">
@@ -576,11 +576,11 @@
                     <div class="fs-donut-wrapper">
                         <svg viewBox="0 0 100 100" style="transform: rotate(-90deg); width:100%; height:100%;">
                             <circle cx="50" cy="50" r="40" fill="transparent" stroke="rgba(255,255,255,0.1)" stroke-width="12"></circle>
-                            <circle cx="50" cy="50" r="40" fill="transparent" stroke="#ef4444" stroke-width="12" 
-                                    stroke-dasharray="251.2" 
+                            <circle cx="50" cy="50" r="40" fill="transparent" stroke="#ef4444" stroke-width="12"
+                                    stroke-dasharray="251.2"
                                     stroke-dashoffset="<?php echo 251.2 - (($countFault / max($totalDevs, 1)) * 251.2); ?>"></circle>
-                            <circle cx="50" cy="50" r="40" fill="transparent" stroke="#10b981" stroke-width="12" 
-                                    stroke-dasharray="251.2" 
+                            <circle cx="50" cy="50" r="40" fill="transparent" stroke="#10b981" stroke-width="12"
+                                    stroke-dasharray="251.2"
                                     stroke-dashoffset="<?php echo 251.2 - (($countNormal / max($totalDevs, 1)) * 251.2); ?>"
                                     style="transform: rotate(<?php echo ($countFault / max($totalDevs, 1)) * 360; ?>deg); transform-origin: center;"></circle>
                         </svg>
@@ -615,20 +615,20 @@
                             <circle cx="50" cy="50" r="40" fill="transparent" stroke="rgba(255,255,255,0.1)" stroke-width="12"></circle>
                             <?php if ($countFault > 0): ?>
                                 <!-- Segment 1: RS485 (Červená) -->
-                                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#ef4444" stroke-width="12" 
-                                        stroke-dasharray="251.2" 
+                                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#ef4444" stroke-width="12"
+                                        stroke-dasharray="251.2"
                                         stroke-dashoffset="<?php echo 251.2 - $pctRs485; ?>"></circle>
-                                
+
                                 <!-- Segment 2: Offline (Oranžová) -->
-                                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#f97316" stroke-width="12" 
-                                        stroke-dasharray="251.2" 
+                                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#f97316" stroke-width="12"
+                                        stroke-dasharray="251.2"
                                         stroke-dashoffset="<?php echo 251.2 - $pctOffline; ?>"
                                         style="transform: rotate(<?php echo ($pctRs485 / 251.2) * 360; ?>deg); transform-origin: center;"></circle>
 
                                 <!-- Segment 3: Ostatné (Žltá) -->
                                 <?php if ($errOther > 0): ?>
-                                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#eab308" stroke-width="12" 
-                                        stroke-dasharray="251.2" 
+                                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#eab308" stroke-width="12"
+                                        stroke-dasharray="251.2"
                                         stroke-dashoffset="<?php echo 251.2 - $pctOther; ?>"
                                         style="transform: rotate(<?php echo (($pctRs485 + $pctOffline) / 251.2) * 360; ?>deg); transform-origin: center;"></circle>
                                 <?php endif; ?>
@@ -673,15 +673,13 @@
         </div>
     </section>
 
-    <?php endif; ?>
-
     <!-- 3. TABUĽKA ZARIADENÍ (KLIKNUTIE OTVÁRA admin_device.html) -->
     <main class="fs-main-content">
         <div class="fs-card-table">
-            
+
             <div class="fs-filter-bar">
                 <input type="text" id="filterKeyword" placeholder="Hľadať podľa názvu, SN alebo chyby..." class="fs-input" style="min-width: 320px;" oninput="applyFilters()">
-                
+
                 <select id="filterStatus" class="fs-select" onchange="applyFilters()">
                     <option value="">Všetky stavy (Všetko)</option>
                     <option value="normal">Iba v norme (🟢 Online)</option>
@@ -710,7 +708,7 @@
                     </tr>
                 </thead>
                 <tbody id="sitesTableBody">
-                    <?php foreach ($devicesList as $dev): 
+                    <?php foreach ($devicesList as $dev):
                         $st = $dev['status'];
                         $isNormal = ($st === 'normal');
                         $errText = $dev['error_code'];
@@ -718,8 +716,8 @@
                         $yield = number_format($dev['yield_today_kwh'], 2, ',', ' ') . ' kWh';
                         $deviceLink = "admin_device.html?id=" . urlencode($dev['id']);
                     ?>
-                    <tr data-status="<?php echo $st; ?>" 
-                        data-name="<?php echo htmlspecialchars(strtolower($dev['name'])); ?>" 
+                    <tr data-status="<?php echo $st; ?>"
+                        data-name="<?php echo htmlspecialchars(strtolower($dev['name'])); ?>"
                         data-sn="<?php echo htmlspecialchars(strtolower($dev['serial_number'])); ?>"
                         data-err="<?php echo htmlspecialchars(strtolower($errText)); ?>">
                         <td>
@@ -784,33 +782,33 @@
             <table class="fs-table">
                 <thead><tr><th>Editor</th><th>Zariadenie</th><th>Stav</th><th>Platnosť</th><th style="text-align:right;">Akcia</th></tr></thead>
                 <tbody>
-                <?php if (empty($editorRequests)): ?>
-                    <tr><td colspan="5" style="color:#94a3b8;">Žiadne žiadosti.</td></tr>
-                <?php else: foreach ($editorRequests as $er):
-                    $erGranted = (($er['status'] ?? '') === 'approved') && !empty($er['granted_until']) && strtotime((string)$er['granted_until']) > time();
-                    $erPending = (($er['status'] ?? '') === 'pending');
-                ?>
-                    <tr>
-                        <td style="font-weight:700;"><?php echo $is_admin ? ('Editor #' . (int)$er['editor_id']) : htmlspecialchars((string)($er['editor_name'] ?? ('Editor #' . (int)$er['editor_id']))); ?></td>
-                        <td><?php echo htmlspecialchars((string)($er['device_name'] ?? ('Zariadenie #' . (int)$er['device_id']))); ?></td>
-                        <td><?php echo $erGranted ? '✅ Povolené' : ($erPending ? '⏳ Čaká' : '🚫 Zamietnuté'); ?></td>
-                        <td style="font-family:'JetBrains Mono',monospace;font-size:11px;"><?php echo $erGranted ? date('d.m. H:i', strtotime((string)$er['granted_until'])) : '—'; ?></td>
-                        <td style="text-align:right;">
-                            <form method="post" action="<?php echo $base_url; ?>/editor/perm" style="display:inline-flex;gap:6px;margin:0;">
-                                <input type="hidden" name="csrf" value="<?php echo htmlspecialchars(elvo_admin_csrf()); ?>">
-                                <input type="hidden" name="id" value="<?php echo (int)$er['id']; ?>">
-                                <?php if ($erPending): ?>
-                                    <button name="action" value="approve" class="fs-btn-primary" style="padding:6px 12px;font-size:10px;">Povoliť 24h</button>
-                                    <button name="action" value="reject" class="fs-btn-secondary" style="padding:6px 12px;font-size:10px;">Zamietnuť</button>
-                                <?php elseif ($erGranted): ?>
-                                    <button name="action" value="revoke" class="fs-btn-secondary" style="padding:6px 12px;font-size:10px;">Odobrať</button>
-                                <?php else: ?>
-                                    <button name="action" value="approve" class="fs-btn-primary" style="padding:6px 12px;font-size:10px;">Povoliť 24h</button>
-                                <?php endif; ?>
-                            </form>
-                        </td>
-                    </tr>
-                <?php endforeach; endif; ?>
+                    <?php if (empty($editorRequests)): ?>
+                        <tr><td colspan="5" style="color:#94a3b8;">Žiadne žiadosti.</td></tr>
+                    <?php else: foreach ($editorRequests as $er):
+                        $erGranted = (($er['status'] ?? '') === 'approved') && !empty($er['granted_until']) && strtotime((string)$er['granted_until']) > time();
+                        $erPending = (($er['status'] ?? '') === 'pending');
+                    ?>
+                        <tr>
+                            <td style="font-weight:700;"><?php echo $is_admin ? ('Editor #' . (int)$er['editor_id']) : htmlspecialchars((string)($er['editor_name'] ?? ('Editor #' . (int)$er['editor_id']))); ?></td>
+                            <td><?php echo htmlspecialchars((string)($er['device_name'] ?? ('Zariadenie #' . (int)$er['device_id']))); ?></td>
+                            <td><?php echo $erGranted ? '✅ Povolené' : ($erPending ? '⏳ Čaká' : '🚫 Zamietnuté'); ?></td>
+                            <td style="font-family:'JetBrains Mono',monospace;font-size:11px;"><?php echo $erGranted ? date('d.m. H:i', strtotime((string)$er['granted_until'])) : '—'; ?></td>
+                            <td style="text-align:right;">
+                                <form method="post" action="<?php echo $base_url; ?>/editor/perm" style="display:inline-flex;gap:6px;margin:0;">
+                                    <input type="hidden" name="csrf" value="<?php echo htmlspecialchars(elvo_admin_csrf()); ?>">
+                                    <input type="hidden" name="id" value="<?php echo (int)$er['id']; ?>">
+                                    <?php if ($erPending): ?>
+                                        <button name="action" value="approve" class="fs-btn-primary" style="padding:6px 12px;font-size:10px;">Povoliť 24h</button>
+                                        <button name="action" value="reject" class="fs-btn-secondary" style="padding:6px 12px;font-size:10px;">Zamietnuť</button>
+                                    <?php elseif ($erGranted): ?>
+                                        <button name="action" value="revoke" class="fs-btn-secondary" style="padding:6px 12px;font-size:10px;">Odobrať</button>
+                                    <?php else: ?>
+                                        <button name="action" value="approve" class="fs-btn-primary" style="padding:6px 12px;font-size:10px;">Povoliť 24h</button>
+                                    <?php endif; ?>
+                                </form>
+                            </td>
+                        </tr>
+                    <?php endforeach; endif; ?>
                 </tbody>
             </table>
         </div>
