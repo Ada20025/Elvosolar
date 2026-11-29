@@ -1843,6 +1843,21 @@ def cloud_sync_loop():
                         cursor.execute("INSERT INTO system_settings (key, value) VALUES (?, ?)", (k, v))
                     conn.commit()
                     conn.close()
+                    # Dolezite: zapis aj do devices — citanie/zapis berie prednostne
+                    # devices.smartlogger_ip, inak by setup IP ignoroval.
+                    try:
+                        db_execute("UPDATE devices SET smartlogger_ip = ?, smartlogger_port = ?", (ip, port))
+                    except Exception:
+                        pass
+                    # Stare TCP spojenie bolo na inu adresu — zavri ho, nech sa otvori nanovo
+                    try:
+                        for _k, _c in list(bg_service.tcp_connections.items()):
+                            if _c.get('ip') != ip:
+                                try: _c.get('sock').close()
+                                except Exception: pass
+                                bg_service.tcp_connections.pop(_k, None)
+                    except Exception:
+                        pass
                     log_message(f"[CLOUD] SmartLogger ulozeny: {ip}:{port} slave={slave_id} mode={mode}")
                     result = {"status": "success", "message": f"SmartLogger {ip}:{port} ulozeny"}
                 else:
