@@ -2041,6 +2041,24 @@ def cloud_sync_loop():
                 except Exception as e_nc:
                     result = {"status": "error", "message": str(e_nc)[:200]}
 
+            elif action == "update":
+                # AKTUALIZACIA KODU Z CM5 (tlacidlo v adminovi) — stiahne najnovsi kod
+                # z GitHubu cez update_now.sh; DB a venv ostavaju, stary kod sa zalohuje.
+                try:
+                    _up_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "update_now.sh")
+                    if not os.path.exists(_up_script):
+                        result = {"status": "error", "message": "update_now.sh na zariadeni chyba"}
+                    else:
+                        # spusti az po odoslani vysledku, aby cloud dostal potvrdenie
+                        subprocess.Popen(
+                            ["bash", "-c", "sleep 5; exec bash " + _up_script + " >> /tmp/elvo_update_now.log 2>&1"],
+                            start_new_session=True,
+                        )
+                        result = {"status": "success", "message": "Aktualizacia spustena - CM5 sa restartuje (log: /tmp/elvo_update_now.log)"}
+                        log_message("[UPDATE] Spusteny update_now.sh")
+                except Exception as e_up:
+                    result = {"status": "error", "message": str(e_up)[:200]}
+
             elif action == "set_power":
                 # MANUÁLNY ZÁPIS VÝKONU cez web (skúška 2 bez kábla / ovládanie z dashboardu)
                 # Prijme pct (0-100), zapíše na SmartLogger (40428, FC16, gain 10) cez LAN
