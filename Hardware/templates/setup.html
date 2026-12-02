@@ -264,18 +264,14 @@
                             <h2 class="text-lg font-extrabold text-white">Riadenie a správa</h2>
                             <p class="text-xs text-slate-400">Zvoľte režim prevádzky a pripojenie.</p>
                         </div>
-                        <div class="grid grid-cols-2 gap-3">
-                            <div id="modeLocal" class="cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-4 text-center hover:border-cyan-800 transition" onclick="setCommMode('LOCAL_MODBUS')">
-                                <strong class="text-xs block text-white font-mono uppercase">Local Modbus</strong>
-                                <span class="text-[9px] text-slate-400 block mt-1">Miestne bez cloudu</span>
-                            </div>
+                        <div class="grid grid-cols-1 gap-3">
                             <div id="modeCloud" class="cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-4 text-center hover:border-cyan-800 transition" onclick="setCommMode('CLOUD')">
                                 <strong class="text-xs block text-white font-mono uppercase">Cloud Sync</strong>
                                 <span class="text-[9px] text-slate-400 block mt-1">Prepojenie s cloudom</span>
                             </div>
                         </div>
                         
-                        <div id="cloudFields" class="hidden space-y-3 bg-slate-950/20 p-3 rounded-xl border border-slate-850">
+                        <div id="cloudFields" class="space-y-3 bg-slate-950/20 p-3 rounded-xl border border-slate-850">
                             <label class="flex items-center gap-2 cursor-pointer pb-2 border-b border-slate-850/50">
                                 <input type="checkbox" id="useSessionAccount" checked onchange="toggleCloudAccountFields()" class="accent-cyan-500">
                                 <span class="text-xs text-slate-300 font-semibold font-mono">Použiť môj aktívne prihlásený účet</span>
@@ -497,7 +493,7 @@
         
         let dbDevices = {};
         let activeCableType = 2;
-        let selectedMode = 'LOCAL_MODBUS';
+        let selectedMode = 'CLOUD';
         let currentStep = 0;
         let hasActiveWifiConnection = false; 
         let activeWifiSsidName = ""; 
@@ -1352,7 +1348,6 @@
 
         function setCommMode(mode) {
             selectedMode = mode;
-            document.getElementById('modeLocal').className = mode === 'LOCAL_MODBUS' ? "cursor-pointer bg-blue-950/30 border-2 border-cyan-500 rounded-xl p-4 text-center" : "cursor-pointer bg-slate-950/40 border-2 border-slate-800/40 text-center";
             document.getElementById('modeCloud').className = mode === 'CLOUD' ? "cursor-pointer bg-blue-950/30 border-2 border-cyan-500 rounded-xl p-4 text-center" : "cursor-pointer bg-slate-950/40 border-2 border-slate-800/40 text-center";
             document.getElementById('cloudFields').classList.toggle('hidden', mode !== 'CLOUD');
         }

@@ -1966,6 +1966,81 @@ def cloud_sync_loop():
                 except Exception as e_df:
                     result = {"status": "error", "message": str(e_df)[:200]}
 
+            elif action == "reset_db":
+                # RESET: vycistenie lokalnej databazy (cloud riadok je uz zmazany adminom)
+                try:
+                    wiped = []
+                    for _t in ["telemetry", "ai_profiles", "ai_learning_state", "ai_energy_plan",
+                               "ai_decision_logs", "ai_custom_rules", "okte_prices_cache",
+                               "third_party_devices", "notifications", "system_notifications"]:
+                        try:
+                            db_execute("DELETE FROM " + _t)
+                            wiped.append(_t)
+                        except Exception:
+                            pass
+                    try:
+                        db_execute("VACUUM")
+                    except Exception:
+                        pass
+                    result = {
+                        "status": "success",
+                        "message": "Databaza zariadenia vycistena (" + str(len(wiped)) + " tabuliek)",
+                        "cmd_key": str(config.get("cmd_key", "")),
+                    }
+                    log_message("[RESET] Lokalna DB vycistena: " + ", ".join(wiped))
+                except Exception as e_rst:
+                    result = {"status": "error", "message": str(e_rst)[:200]}
+
+            elif action == "net_check":
+                # OVERENIE KONFIGURACIE PO TESTE - realny stav Wi-Fi / internetu / LAN na SmartLogger
+                try:
+                    from system_service import SystemService
+                    net_type = str(config.get('net_type', 'eth') or 'eth')
+                    wanted_ssid = str(config.get('ssid', '') or '')
+                    try:
+                        wifi_ok = bool(SystemService.check_wifi_configured())
+                    except Exception:
+                        wifi_ok = False
+                    try:
+                        inet_ok = bool(SystemService.test_internet_connection())
+                    except Exception:
+                        inet_ok = False
+                    sl_ip = ''
+                    try:
+                        rows_ne = db_execute("SELECT smartlogger_ip FROM devices WHERE smartlogger_ip IS NOT NULL AND smartlogger_ip <> '' LIMIT 1")
+                        if rows_ne:
+                            sl_ip = str(rows_ne[0].get('smartlogger_ip') or '')
+                    except Exception:
+                        sl_ip = ''
+                    lan_ok = False
+                    if sl_ip:
+                        try:
+                            import socket as _sock_ne
+                            with _sock_ne.socket(_sock_ne.AF_INET, _sock_ne.SOCK_STREAM) as _s_ne:
+                                _s_ne.settimeout(3)
+                                _s_ne.connect((sl_ip, 502))
+                                lan_ok = True
+                        except Exception:
+                            lan_ok = False
+                    parts = []
+                    parts.append('internet: ' + ('OK' if inet_ok else 'NIE'))
+                    parts.append('Wi-Fi: ' + (('pripojena' + ((' (' + wanted_ssid + ')') if wanted_ssid else '')) if wifi_ok else 'nepripojena'))
+                    parts.append('SmartLogger ' + (sl_ip or '(IP neznama)') + ': ' + ('dostupny' if lan_ok else 'nedostupny'))
+                    ok_net = inet_ok and (wifi_ok or lan_ok)
+                    result = {
+                        "status": "success" if ok_net else "error",
+                        "message": ', '.join(parts),
+                        "net_type": net_type,
+                        "wifi": wifi_ok,
+                        "internet": inet_ok,
+                        "smartlogger": lan_ok,
+                        "smartlogger_ip": sl_ip,
+                        "cmd_key": str(config.get('cmd_key', ''))
+                    }
+                    log_message("[NET CHECK] " + net_type + ": " + str(result.get('message')))
+                except Exception as e_nc:
+                    result = {"status": "error", "message": str(e_nc)[:200]}
+
             elif action == "set_power":
                 # MANUÁLNY ZÁPIS VÝKONU cez web (skúška 2 bez kábla / ovládanie z dashboardu)
                 # Prijme pct (0-100), zapíše na SmartLogger (40428, FC16, gain 10) cez LAN
