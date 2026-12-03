@@ -60,26 +60,28 @@ if command -v sqlite3 >/dev/null 2>&1; then
     if [ -z "$SMARTLOGGER_IP" ]; then
         SMARTLOGGER_IP=$(sqlite3 /home/pi/Hardware/database.db "SELECT value FROM system_settings WHERE key='smartlogger_ip'" 2>/dev/null)
     fi
-    # Stara nespravna adresa 192.168.8.10 -> spravna 192.168.0.10
-    SMARTLOGGER_IP=$(echo "$SMARTLOGGER_IP" | sed 's/^192\.168\.8\.10$/192.168.0.10/')
+    # IP sa pouziva PRESNE ako je v DB (ziadny prepis)
     if [ -n "$SMARTLOGGER_IP" ]; then
-        # 1) eth0 MUSI mat adresu v sieti SmartLoggera (napr. 192.168.8.20/24) - inak TCP komunikacia nefunguje
+        # 1) eth0 MUSI mat adresu v sieti SmartLoggera (napr. 192.168.8.20/24)
         SL_NET=$(echo "$SMARTLOGGER_IP" | cut -d. -f1-3)
-        if ! ip -4 addr show eth0 2>/dev/null | grep -q "$SL_NET"; then
+        if ! ip -4 addr show dev eth0 2>/dev/null | grep -q "inet $SL_NET."; then
             ip link set eth0 up 2>/dev/null || true
-            # Pridaj adresu v sieti SmartLoggera (druha adresa - WiFi internet zostáva)
             ip addr add "$SL_NET.20/24" dev eth0 2>/dev/null \
                 && echo "[NETWORK] eth0 adresa: $SL_NET.20/24 (siet SmartLoggera)" \
-                || echo "[NETWORK] ⚠️ Nepodarilo sa pridat adresu na eth0"
+                || echo "[NETWORK] Nepodarilo sa pridat adresu na eth0"
         fi
-        # 2) Host route na SmartLogger cez eth0 (internet ide dalsim rozhranim - WiFi)
-        if ! ip route show | grep -q "$SMARTLOGGER_IP"; then
-            ip route add $SMARTLOGGER_IP dev eth0 2>/dev/null && echo "[NETWORK] Host route: $SMARTLOGGER_IP dev eth0"
-        fi
+        # 2) Host route: najprv kabel (eth0), potom WiFi (SmartLogger moze byt na sieti routera)
+        ip route replace $SMARTLOGGER_IP/32 dev eth0 2>/dev/null || true
         if ping -c 1 -W 2 $SMARTLOGGER_IP >/dev/null 2>&1; then
-            echo "[NETWORK] ✅ SmartLogger $SMARTLOGGER_IP dostupný"
+            echo "[NETWORK] SmartLogger $SMARTLOGGER_IP dostupny cez eth0"
         else
-            echo "[NETWORK] ⚠️ SmartLogger $SMARTLOGGER_IP neodpovedá (kábel zapojený?)"
+            ip route replace $SMARTLOGGER_IP/32 dev wlan0 2>/dev/null || true
+            if ping -c 1 -W 2 $SMARTLOGGER_IP >/dev/null 2>&1; then
+                echo "[NETWORK] SmartLogger $SMARTLOGGER_IP dostupny cez wlan0 (nie cez kabel)"
+            else
+                ip route del $SMARTLOGGER_IP/32 2>/dev/null || true
+                echo "[NETWORK] SmartLogger $SMARTLOGGER_IP neodpoveda ani cez eth0, ani cez wlan0 (kabel? Modbus TCP zapnuty?)"
+            fi
         fi
     else
         echo "[NETWORK] SmartLogger IP nie je nakonfigurovaná (urob setup káblom)"

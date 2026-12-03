@@ -362,23 +362,50 @@ def connect_wifi_if_needed(ssid, password):
         log(f"⚠️ WiFi pripojenie zlyhalo (pokracujem bez WiFi): {e}")
 
 
-def _cm5_net_hint():
-    """Vypise lokalne IPv4 CM5 - pomoze odhalit, ze CM5 je v inej sieti ako SmartLogger."""
+def _iface_ipv4(iface):
+    """IPv4 adresa konkretneho rozhrania ('' ak ziadna)."""
     try:
         import subprocess
-        out = subprocess.check_output(['hostname', '-I'], timeout=3).decode('utf-8', 'ignore').split()
-        ips = [x for x in out if '.' in x and not x.startswith('127.')]
-        if ips:
-            return ' CM5 je v sieti: ' + ', '.join(ips) + ' — IP SmartLoggera musi byt z rovnakej siete.'
+        r = subprocess.run(['ip', '-4', '-o', 'addr', 'show', 'dev', iface],
+                           capture_output=True, text=True, timeout=4)
+        for tok in (r.stdout or '').split():
+            if tok.count('.') == 3 and '/' in tok:
+                return tok.split('/')[0]
     except Exception:
         pass
     return ''
 
 
+def _ping(ip, iface=None, timeout=2):
+    try:
+        import subprocess
+        cmd = ['ping', '-c', '1', '-W', str(timeout)]
+        if iface:
+            cmd += ['-I', iface]
+        cmd.append(str(ip))
+        return subprocess.run(cmd, capture_output=True, timeout=timeout + 3).returncode == 0
+    except Exception:
+        return False
+
+
+def _cm5_net_hint(ip=None):
+    """Presna diagnostika: IP na rozhraniach + ci SmartLogger odpoveda na ping."""
+    parts = []
+    for ifc in ('eth0', 'wlan0'):
+        a = _iface_ipv4(ifc)
+        if a:
+            parts.append(f'{ifc}={a}')
+    txt = (' CM5: ' + ', '.join(parts) + '.') if parts else ''
+    if ip:
+        txt += (f' Ping {ip}: eth0=' + ('OK' if _ping(ip, 'eth0') else 'nie') +
+                ', wlan0=' + ('OK' if _ping(ip, 'wlan0') else 'nie') + '.')
+        txt += ' Skontroluj Modbus TCP v SmartLogeri (port 502) a ci je kabel v LAN porte.'
+    return txt
+
+
 def _ensure_smartlogger_route(ip):
-    """CM5 musi mat adresu v sieti SmartLoggera + host route cez eth0 (to iste ako start.sh).
-    Vola sa len ked sa prve pripojenie nepodarilo - napr. po zmene IP SmartLoggera v setupe,
-    kedy start.sh este adresu na eth0 nepridal (ten bezi len pri starte sluzby).
+    """CM5 musi mat adresu v sieti SmartLoggera + host route cez spravne rozhranie.
+    Skusi najprv eth0 (priamy kabel), potom wlan0 (SmartLogger na WiFi sieti).
     Vracia True ak sa nieco zmenilo (oplati sa skusit pripojenie znova)."""
     try:
         import subprocess
@@ -387,24 +414,40 @@ def _ensure_smartlogger_route(ip):
             return False
         net = '.'.join(parts[:3])
         changed = False
-        have = subprocess.run(['ip', '-4', 'addr', 'show'], capture_output=True, text=True, timeout=4).stdout
-        if net + '.' not in have:
+
+        if _ping(ip):
+            return False  # uz je dostupny, netreba nic menit
+
+        # 1) eth0 - kabel do LAN portu SmartLoggera
+        e0 = _iface_ipv4('eth0')
+        if not e0.startswith(net + '.'):
             subprocess.run(['ip', 'link', 'set', 'eth0', 'up'], capture_output=True, timeout=4)
             r = subprocess.run(['ip', 'addr', 'add', net + '.20/24', 'dev', 'eth0'],
                                capture_output=True, text=True, timeout=4)
-            changed = (r.returncode == 0)
-            if changed:
+            if r.returncode == 0:
+                changed = True
                 log(f"[NETWORK] eth0 dostal adresu {net}.20/24 (siet SmartLoggera {ip})")
-        ping = subprocess.run(['ping', '-c', '1', '-W', '2', str(ip)], capture_output=True, timeout=6)
-        if ping.returncode != 0:
-            r2 = subprocess.run(['ip', 'route', 'replace', str(ip), 'dev', 'eth0'],
-                                capture_output=True, text=True, timeout=4)
-            changed = changed or (r2.returncode == 0)
-            if r2.returncode == 0:
-                log(f"[NETWORK] host route {ip} dev eth0")
+        r2 = subprocess.run(['ip', 'route', 'replace', str(ip) + '/32', 'dev', 'eth0'],
+                            capture_output=True, text=True, timeout=4)
+        if r2.returncode == 0:
+            changed = True
+            log(f"[NETWORK] host route {ip} dev eth0")
+        if _ping(ip):
+            return True
+
+        # 2) wlan0 - SmartLogger moze byt na WiFi/LAN sieti routera
+        subprocess.run(['ip', 'route', 'replace', str(ip) + '/32', 'dev', 'wlan0'],
+                       capture_output=True, timeout=4)
+        if _ping(ip):
+            log(f"[NETWORK] {ip} dostupny cez wlan0 (nie cez eth0)")
+            return True
+
+        # ani jedno rozhranie -> zrus host route, aby platil default
+        subprocess.run(['ip', 'route', 'del', str(ip) + '/32'], capture_output=True, timeout=4)
+        log(f"[NETWORK] {ip} neodpoveda ani cez eth0, ani cez wlan0")
         return changed
     except Exception as e:
-        log(f"[NETWORK] ⚠️ Nepodarilo sa doplnit siet pre {ip}: {e}")
+        log(f"[NETWORK] Nepodarilo sa doplnit siet pre {ip}: {e}")
         return False
 
 
@@ -430,7 +473,7 @@ def execute_test_power(ip, port, unit_id, pct):
                 time.sleep(0.5)
             client = ModbusTcpClient(host=ip, port=int(port or 502), timeout=3)
             if not client.connect():
-                return {'ok': False, 'error': f'Nepodarilo sa pripojiť k {ip}:{port}.' + _cm5_net_hint()}
+                return {'ok': False, 'error': f'Nepodarilo sa pripojiť k {ip}:{port}.' + _cm5_net_hint(ip)}
         try:
             # Presne podla overeneho PC skriptu: FC16 write_registers na adrese 40428 (BEZ offsetu)
             # Priklad z PC co fungoval: write_registers(address=40428, values=[490], device_id=0) pre 49%
