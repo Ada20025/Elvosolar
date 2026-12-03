@@ -1322,6 +1322,18 @@ def api_reset_system():
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
+@app.post("/api/system/setup-complete")
+def api_setup_complete():
+    # Setup (lokalny wizard na boxe) je dokonceny - az teraz sa box sprava ako nastaveny
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM system_settings WHERE key = 'is_claimed'")
+    cursor.execute("INSERT INTO system_settings (key, value) VALUES ('is_claimed', '1')")
+    conn.commit()
+    conn.close()
+    log_message("[SETUP] Wizard dokonceny - is_claimed=1")
+    return {"status": "success"}
+
 
 # =============================================================================
 # CLOUD SYNC BACKGROUND THREAD

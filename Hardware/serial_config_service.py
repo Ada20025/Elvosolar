@@ -217,9 +217,12 @@ def apply_config(config):
             except Exception:
                 pass
 
-        # 3. oznac ako claimed
-        cursor.execute("DELETE FROM system_settings WHERE key = 'is_claimed'")
-        cursor.execute("INSERT INTO system_settings (key, value) VALUES ('is_claimed', '1')")
+        # 3. NEOZNACUJ ako claimed - setup este NIE JE dokonceny.
+        #    is_claimed=1 nastavi az prikaz 'setup_complete' z posledneho kroku wizardu.
+        try:
+            cursor.execute("INSERT OR IGNORE INTO system_settings (key, value) VALUES ('is_claimed', '0')")
+        except Exception:
+            pass
 
         conn.commit()
         conn.close()
@@ -505,6 +508,27 @@ def handle_box_command(obj, ser):
             log(f"⚠️ Nemožno poslať info: {e}")
         return True
 
+    if cmd == 'setup_complete':
+        # AZ TERAZ je setup dokonceny - az teraz sa box sprava ako nastaveny.
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("DELETE FROM system_settings WHERE key = 'is_claimed'")
+            cur.execute("INSERT INTO system_settings (key, value) VALUES ('is_claimed', '1')")
+            conn.commit()
+            conn.close()
+            log("SETUP DOKONCENY - is_claimed=1")
+            _ok_done = True
+        except Exception as _e_done:
+            log(f"setup_complete zlyhal: {_e_done}")
+            _ok_done = False
+        try:
+            import json as _json
+            ser.write((_json.dumps({'cmd': 'setup_complete_ack', 'ok': _ok_done}) + chr(10)).encode('utf-8'))
+            ser.flush()
+        except Exception:
+            pass
+        return True
     if cmd == 'test_power':
         ip = str(obj.get('ip') or '')
         port = int(obj.get('port') or 502)
