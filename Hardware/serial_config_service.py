@@ -527,6 +527,58 @@ def handle_box_command(obj, ser):
             log(f"⚠️ Nemožno poslať test odpoveď: {e}")
         return True
 
+    if cmd == 'wifi_test':
+        # Setup overuje Wi-Fi hned po zadaní údajov - box sa pokúsi pripojiť a povie výsledok.
+        ssid = str(obj.get('ssid') or '').strip()
+        password = str(obj.get('password') or '')
+        resp = {'cmd': 'wifi_test_result'}
+        if not ssid:
+            resp.update({'ok': False, 'error': 'Chýba názov Wi-Fi (SSID).'})
+        else:
+            log(f"📶 WiFi test cez kábel: {ssid}")
+            try:
+                from system_service import SystemService
+                res = SystemService.connect_wifi(ssid, password)
+                ok = str(res.get('status', '')).lower() == 'success'
+                active = ''
+                ip = ''
+                try:
+                    import subprocess
+                    chk = subprocess.run(['nmcli', '-t', '-f', 'ACTIVE,SSID', 'dev', 'wifi'],
+                                         timeout=10, capture_output=True, text=True)
+                    for line in (chk.stdout or '').splitlines():
+                        low = line.lower()
+                        if low.startswith('yes:') or low.startswith('ano:'):
+                            active = line.split(':', 1)[1].strip() if ':' in line else ''
+                            break
+                except Exception:
+                    pass
+                if active == ssid:
+                    ok = True
+                try:
+                    import subprocess
+                    ipr = subprocess.run(['nmcli', '-t', '-f', 'IP4.ADDRESS', 'dev', 'show', 'wlan0'],
+                                         timeout=8, capture_output=True, text=True)
+                    lines = [l for l in (ipr.stdout or '').strip().splitlines() if l.strip()]
+                    if lines:
+                        ip = lines[0].split(':', 1)[-1].split('/')[0].strip()
+                except Exception:
+                    pass
+                if ok:
+                    msg = 'Pripojené k Wi-Fi ' + (active or ssid) + ((' · IP ' + ip) if ip else '')
+                else:
+                    msg = str(res.get('message') or 'Pripojenie k Wi-Fi zlyhalo.')
+                resp.update({'ok': bool(ok), 'ssid': ssid, 'active_ssid': active, 'ip': ip, 'message': msg})
+                log(f"📶 WiFi test výsledok: {'OK' if ok else 'CHYBA'} - {msg}")
+            except Exception as e:
+                resp.update({'ok': False, 'error': str(e)[:180]})
+        try:
+            import json as _json
+            ser.write((_json.dumps(resp) + '\n').encode('utf-8'))
+        except Exception as e:
+            log(f"⚠️ Nemožno poslať wifi test odpoveď: {e}")
+        return True
+
     return False
 
 

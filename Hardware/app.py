@@ -1994,7 +1994,6 @@ def cloud_sync_loop():
             elif action == "net_check":
                 # OVERENIE KONFIGURACIE PO TESTE - realny stav Wi-Fi / internetu / LAN na SmartLogger
                 try:
-                    from system_service import SystemService
                     net_type = str(config.get('net_type', 'eth') or 'eth')
                     wanted_ssid = str(config.get('ssid', '') or '')
                     try:

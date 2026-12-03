@@ -835,11 +835,13 @@ class SolarBackgroundService:
             # Zoznam vsetkych pripojenych zariadeni (striedace/SmartLoggery), ktore CM5 realne meria
             try:
                 if isinstance(payload, dict):
-                    name_rows = db_execute("SELECT slave_id, name FROM devices") or []
+                    name_rows = db_execute("SELECT slave_id, name, serial_number FROM devices") or []
                     name_map = {}
+                    serial_map = {}
                     for r in name_rows:
                         try:
                             name_map[r['slave_id']] = r['name'] or ''
+                            serial_map[r['slave_id']] = r['serial_number'] or ''
                         except Exception:
                             continue
                     conn_devs = []
@@ -848,6 +850,7 @@ class SolarBackgroundService:
                             conn_devs.append({
                                 'slave_id': sid,
                                 'name': name_map.get(sid) or f"Striedač {sid}",
+                                'serial_number': serial_map.get(sid, ''),
                                 'power_ac': float(d.get('power_ac', 0) or 0),
                                 'battery_soc': float(d.get('battery_soc', 0) or 0),
                                 'status_msg': str(d.get('status_msg', ''))[:120],
