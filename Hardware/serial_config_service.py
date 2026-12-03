@@ -516,6 +516,13 @@ def handle_box_command(obj, ser):
             resp = {'cmd': 'test_power_result', 'ok': False, 'error': 'Chýba IP adresa SmartLoggera'}
         else:
             log(f"🧪 TEST POWER cez kábel: {pct}% -> {ip}:{port} (unit {unit})")
+            # OKAMZITA ODPOVED: PC nemusi cakat naslepo, kym Modbus zapis dobehne
+            try:
+                import json as _json
+                ser.write((_json.dumps({'cmd': 'test_power_ack', 'ok': True, 'message': 'CM5 prijal prikaz - zapisujem'}) + chr(10)).encode('utf-8'))
+                ser.flush()
+            except Exception:
+                pass
             res = execute_test_power(ip, port, unit, pct)
             log(f"🧪 TEST POWER výsledok: {res}")
             resp = {'cmd': 'test_power_result'}
@@ -536,6 +543,13 @@ def handle_box_command(obj, ser):
             resp.update({'ok': False, 'error': 'Chýba názov Wi-Fi (SSID).'})
         else:
             log(f"📶 WiFi test cez kábel: {ssid}")
+            # OKAMZITA ODPOVED: pripajanie k WiFi trva aj 40 s - PC nesmie cakat bez odozvy
+            try:
+                import json as _json
+                ser.write((_json.dumps({'cmd': 'wifi_test_ack', 'ok': True, 'message': 'CM5 prijal WiFi udaje - pripajam'}) + chr(10)).encode('utf-8'))
+                ser.flush()
+            except Exception:
+                pass
             try:
                 from system_service import SystemService
                 res = SystemService.connect_wifi(ssid, password)
