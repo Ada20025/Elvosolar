@@ -104,6 +104,8 @@ def main():
     ap.add_argument('--ip', default='', help='IP SmartLogera (inak sa vezme z DB)')
     ap.add_argument('--port', type=int, default=0, help='TCP port (default 502)')
     ap.add_argument('--unit', type=int, default=-1, help='Modbus unit/slave ID (inak z DB)')
+    ap.add_argument('--reg', type=int, default=0, help='Precítat jeden register (diagnostika), napr. 40515')
+    ap.add_argument('--count', type=int, default=1, help='Pocet registrov pri --reg')
     ap.add_argument('--save', action='store_true', help='Uložiť nájdenú IP a SN do DB')
     args = ap.parse_args()
 
@@ -130,6 +132,13 @@ def main():
 
     print(f"SmartLogger: {ip}:{port}")
     print(f"Unit ID kandidáti: {units}")
+
+    # Diagnostika jedného registra: sn.py --reg 40515 --count 1
+    if args.reg:
+        for unit in units:
+            regs = read_registers(ip, port, unit, args.reg, args.count)
+            print(f"  unit {unit} reg {args.reg} x{args.count} = {regs if regs is not None else 'žiadna odpoveď'}")
+        return 0
 
     sn = ''
     used_unit = None

@@ -1434,7 +1434,8 @@ class SolarBackgroundService:
                 # Viditelny vysledok merania (raz za cyklus) — P / SOC / SN v logu
                 try:
                     self.log_to_terminal(
-                        f"[MERANIE] {status_msg} | P={power_val:.0f} W | SOC={soc_val:.0f} % | "
+                        f"[MERANIE] {status_msg} | unit={data_unit} | P={power_val:.0f} W "
+                        f"(reg {read_p}) | SOC={soc_val:.0f} % (reg {read_soc}) | "
                         f"SN={(tcp_result.get('smartlogger_sn') or '-')}"
                     )
                 except Exception:
