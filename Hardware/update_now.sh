@@ -43,6 +43,7 @@ serial_config_service.py
 setup_usb_gadget.sh
 smart_meter_service.py
 smartlogger_points.json
+sn.py
 solar_service.py
 start.sh
 system_service.py

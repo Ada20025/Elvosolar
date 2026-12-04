@@ -692,7 +692,15 @@ class SolarBackgroundService:
             fw_val = getattr(self, '_fw_cache', '') or ''
 
         # SN SmartLoggera pre cloud (zobrazenie v karte namiesto SN CM5)
+        # Najprv zive citanie z registra, potom SN ulozene v DB (sn.py --save).
         esn_val = getattr(self, '_sn_cache', '') or ''
+        if not esn_val:
+            try:
+                _sn_rows = db_execute("SELECT smartlogger_sn FROM devices WHERE smartlogger_sn IS NOT NULL AND smartlogger_sn != '' LIMIT 1")
+                if _sn_rows:
+                    esn_val = str(_sn_rows[0]['smartlogger_sn'] or '')
+            except Exception:
+                esn_val = ''
 
         if read_soc:
             # 40515 je U16, gain 10 -> %

@@ -533,6 +533,9 @@ def setup_network_route(smartlogger_ip):
         if not smartlogger_ip:
             return
         # PRIDAJ LEN HOST ROUTE (nie subnet, nie cez gateway)
+        # SmartLogger nemusi byt na kabli (eth0) — casto je na sieti routera cez WiFi.
+        # Preto: vyskusaj eth0, potom wlan0, a ked ani jedno nejde, route zrus
+        # (inak by sa rozbilo spojenie, ktore funguje cez default gateway).
         check = subprocess.run(['ip', 'route', 'show', smartlogger_ip], capture_output=True, text=True, timeout=3)
         if smartlogger_ip not in check.stdout:
             subprocess.run(['ip', 'route', 'add', smartlogger_ip, 'dev', 'eth0'], capture_output=True, timeout=3)
@@ -542,7 +545,14 @@ def setup_network_route(smartlogger_ip):
         if ping.returncode == 0:
             bg_service.log_to_terminal(f"[NETWORK] SmartLogger {smartlogger_ip} dostupny")
         else:
-            bg_service.log_to_terminal(f"[NETWORK] SmartLogger {smartlogger_ip} neodpoveda")
+            # Kabel neodpoveda — skús WiFi (SmartLogger moze byt na sieti routera)
+            subprocess.run(['ip', 'route', 'replace', smartlogger_ip + '/32', 'dev', 'wlan0'], capture_output=True, timeout=3)
+            ping2 = subprocess.run(['ping', '-c', '1', '-W', '2', smartlogger_ip], capture_output=True, timeout=5)
+            if ping2.returncode == 0:
+                bg_service.log_to_terminal(f"[NETWORK] SmartLogger {smartlogger_ip} dostupny cez wlan0 (nie cez kabel)")
+            else:
+                subprocess.run(['ip', 'route', 'del', smartlogger_ip + '/32'], capture_output=True, timeout=3)
+                bg_service.log_to_terminal(f"[NETWORK] SmartLogger {smartlogger_ip} neodpoveda ani cez eth0, ani cez wlan0 (kabel? Modbus TCP zapnuty?)")
     except: pass
 
 @app.post("/api/system/save-smartlogger")
@@ -1517,6 +1527,14 @@ def cloud_sync_loop():
                         _sn_alive = str(getattr(bg_service, '_sn_cache', '') or '')
                     except Exception:
                         _sn_alive = ""
+                    # ak zive citanie zlyhalo, posli SN ulozene v DB (sn.py --save)
+                    if not _sn_alive:
+                        try:
+                            _sn_rows = db_execute("SELECT smartlogger_sn FROM devices WHERE smartlogger_sn IS NOT NULL AND smartlogger_sn != '' LIMIT 1")
+                            if _sn_rows:
+                                _sn_alive = str(_sn_rows[0]['smartlogger_sn'] or '')
+                        except Exception:
+                            _sn_alive = ""
                     resp = requests.post(CLOUD_SERVER_URL + "/api/cm5/poll",
                         json={"serial": serial_num, "smartlogger_sn": _sn_alive}, timeout=15, verify=False)
                     if resp.status_code == 200:
