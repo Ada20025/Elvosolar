@@ -2365,6 +2365,20 @@ cloud_thread = threading.Thread(target=_delayed_cloud_start, daemon=True)
 cloud_thread.start()
 log_message("[CLOUD SYNC] Background thread (3s delay, 5s poll)")
 
+# ─── MERACÍ/RIADIACI CYKLUS (SmartLogger TCP + RS485) ─────────────────────
+# start_loop() sa nikde nevolal, takže live_data ostávalo prázdne: karta v appke
+# ukazovala "–", do cloudu nešla žiadna telemetria a graf ostal prázdny.
+def _start_solar_loop():
+    try:
+        time.sleep(2)
+        _iv = bg_service._poll_interval_s()
+        log_message(f"[STARTUP] Merací cyklus spustený (čítanie zariadení každých {_iv} s)")
+        bg_service.start_loop()
+    except Exception as e:
+        log_message(f"[STARTUP] Merací cyklus zlyhal: {e}")
+
+threading.Thread(target=_start_solar_loop, daemon=True).start()
+
 # ─── STAV SVETLA (3 LED) PODĽA REÁLNEHO STAVU SYSTÉMU ─────────────────────
 UPDATE_STAGE_FILE = "/tmp/elvo_update_stage.json"
 LED_BUS_TIMEOUT_S = 90
