@@ -543,6 +543,14 @@ class SolarBackgroundService:
                 return False
         except Exception:
             pass
+        # 1b) Fyzicka stopa: zariadenie ma vyplnenu IP SmartLoggera -> je to TCP zariadenie.
+        # (Setup take zariadenie casto nema v DEVICE_DB a connection_type byva prazdny,
+        #  takze sa omylom zaradilo do RS485 vetvy a meranie sa vobec nespustilo.)
+        try:
+            if str((dev or {}).get('smartlogger_ip') or '').strip():
+                return True
+        except Exception:
+            pass
         # 2) Z configu modelu (DEVICE_DB)
         if not dev_config:
             return False
@@ -1295,6 +1303,13 @@ class SolarBackgroundService:
             # citanie zlyhalo a interlock potom blokol Vyp ("ziadne citanie z ID None").
             tcp_devices = [d for d in devices_list if self.is_tcp_device(d.get('config') or {}, d)]
             rs485_devices = [d for d in devices_list if not self.is_tcp_device(d.get('config') or {}, d)]
+            # Viditelna stopa v logu — bez nej sa nedalo zistit, ci sa vobec meria
+            try:
+                self.log_to_terminal(
+                    f"[MERANIE] zariadení: {len(devices_list)} | TCP: {len(tcp_devices)} | RS485: {len(rs485_devices)}"
+                )
+            except Exception:
+                pass
             
             # --- TCP zariadenia (SmartLogger) ---
             for dev in tcp_devices:
@@ -1371,7 +1386,16 @@ class SolarBackgroundService:
                     self.ai_service.learn_from_telemetry(power_ac=power_val, battery_soc=soc_val, temp=temp_val)
                 except Exception:
                     pass
-                
+
+                # Viditelny vysledok merania (raz za cyklus) — P / SOC / SN v logu
+                try:
+                    self.log_to_terminal(
+                        f"[MERANIE] {status_msg} | P={power_val:.0f} W | SOC={soc_val:.0f} % | "
+                        f"SN={(tcp_result.get('smartlogger_sn') or '-')}"
+                    )
+                except Exception:
+                    pass
+
                 self.push_to_cloud(self.live_data[slave_id])
             
             # --- RS485 zariadenia (striedace) ---
