@@ -378,11 +378,11 @@ class SolarBackgroundService:
         try:
             # Modbus TCP frame
             transaction_id = int(time.time() * 1000) & 0xFFFF
-            # POZOR: format musi mat 7 policok (2+2+1+1+2+2+2) — predtym tu bolo
-            # len 6 (chybal count), struct.pack vzdy spadol na "expected 6 items
-            # for packing (got 7)" a ZIADNE citanie cez TCP nikdy nepreslo
-            # (telemetria 0 W, LED stale "Pripajanie", interlock bez overenia).
-            packet = struct.pack('>HHBBHHH',
+            # MBAP = tid(2) + proto(2) + dlzka(2, H!) + unit(1)  ->  '>HHHBBHH'
+            # POZOR: povodne tu bolo '>HHBBHHH' (dlzka ako 1 B), takze dlzka hlavicky
+            # a unit ID sa posunuli, dlzka vysla 0x06xx a SmartLogger kazdy ramec
+            # zahodil -> "SmartLogger neodpoveda" a ziadne merania cez TCP.
+            packet = struct.pack('>HHHBBHH',
                 transaction_id,  # Transaction ID
                 0,               # Protocol ID (Modbus)
                 6,               # Length
@@ -507,7 +507,7 @@ class SolarBackgroundService:
                 return None
             try:
                 transaction_id = int(time.time() * 1000) & 0xFFFF
-                packet = struct.pack('>HHBBHHH', transaction_id, 0, 6, slave_id, 4, register, 1)
+                packet = struct.pack('>HHHBBHH', transaction_id, 0, 6, slave_id, 4, register, 1)
                 conn['sock'].sendall(packet)
                 resp = conn['sock'].recv(256)
                 if len(resp) >= 11 and resp[7] == 0x04:

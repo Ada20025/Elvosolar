@@ -617,7 +617,8 @@ def _modbus_tcp_read(ip, port, unit_id, reg_addr, count=2, timeout=2.0):
     sock.connect((ip, port))
     trans_id = int(time.time() * 1000) & 0xFFFF
     # 7 policok (2+2+1+1+2+2+2) — so 6 struct.pack vzdy spadol ("expected 6 items")
-    packet = struct.pack('>HHBBHHH', trans_id, 0, 6, unit_id, 3, reg_addr, count)
+    # MBAP: tid(2) + proto(2) + dlzka(2) + unit(1) + FC(1) + addr(2) + count(2)
+    packet = struct.pack('>HHHBBHH', trans_id, 0, 6, unit_id, 3, reg_addr, count)
     sock.sendall(packet)
     resp = sock.recv(256)
     sock.close()
