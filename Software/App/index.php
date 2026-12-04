@@ -1973,10 +1973,10 @@ if (!function_exists('elvo_cm5_poll_note')) {
             $stP->execute();
             $rowP = $stP->fetch();
             if ($rowP && !empty($rowP['value'])) $prev = json_decode((string)$rowP['value'], true);
-            // bezny poll kazdych 5 s -> zapisujeme max raz za minutu
+            // bezny poll kazdych 5 s -> zapisujeme max raz za 5 s (presne, nie po minutach)
             if ($result === 'no_pending' && is_array($prev) && (($prev['result'] ?? '') === 'no_pending')) {
                 $prevAt = strtotime((string)($prev['at'] ?? ''));
-                if ($prevAt && (time() - $prevAt) < 60) return;
+                if ($prevAt && (time() - $prevAt) < 5) return;
             }
             elvo_set_setting($pdo, 'cm5_last_poll', json_encode([
                 'at' => date('c'), 'serial' => (string)$serial, 'result' => (string)$result,
@@ -3472,6 +3472,9 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
     } catch (Exception $ePoll) { /* staršia schéma bez system_settings */ }
     $elvoBoxSeen = $elvoBoxCands ? max($elvoBoxCands) : 0;
     $elvoBoxOnline = ($elvoBoxSeen > 0) && (abs(time() - $elvoBoxSeen) < 1800);
+    // Presny vek posledneho kontaktu (v sekundach) — karta ho ukaze do sekundy,
+    // nie zaokruhlene na minuty.
+    $elvoBoxAgeSec = ($elvoBoxSeen > 0) ? (int)abs(time() - $elvoBoxSeen) : null;
     $elvoCommOk = $elvoComm['ok'] || $elvoBoxOnline;
 
     // SN SmartLoggera (NIE SN CM5): box posiela ESN z registra 40713,
@@ -3534,6 +3537,7 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         'last_telemetry_at' => $latest ? $latest['timestamp'] : null,
         'comm_ok' => $elvoCommOk,
         'box_online' => $elvoBoxOnline,
+        'box_last_seen_sec' => $elvoBoxAgeSec,
         'last_comm_sec' => $elvoComm['age'],
         // typ zariadenia podľa DB
         'is_smartlogger' => (strpos(strtolower($device['sub_type'] ?? ''), 'smartlogger') !== false) || (strpos(strtolower($device['category_id'] ?? ''), 'smartlogger') !== false),
