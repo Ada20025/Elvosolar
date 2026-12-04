@@ -3479,10 +3479,31 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
 
     // SN SmartLoggera (NIE SN CM5): box posiela ESN z registra 40713,
     // staršie boxy ho majú uložené vo fw_version ("Model … SN …").
-    $elvoSlSn = trim((string)($device['smartlogger_sn'] ?? ''));
-    if ($elvoSlSn === '' && preg_match('/\bSN\s+([A-Za-z0-9\-]+)/', (string)($device['fw_version'] ?? ''), $mSn)) {
-        $elvoSlSn = $mSn[1];
+    $elvoSlSnDb = trim((string)($device['smartlogger_sn'] ?? ''));
+    if ($elvoSlSnDb === '' && preg_match('/\bSN\s+([A-Za-z0-9\-]+)/', (string)($device['fw_version'] ?? ''), $mSn)) {
+        $elvoSlSnDb = $mSn[1];
     }
+    // Fallback 1: ESN, ktoré box nahlásil v connected_devices (SmartLogger má prednosť)
+    $elvoSlSn = $elvoSlSnDb;
+    if ($elvoSlSn === '') {
+        $elvoCdRaw = $device['connected_devices'] ?? '';
+        $elvoCdArr = $elvoCdRaw ? json_decode((string)$elvoCdRaw, true) : null;
+        if (is_array($elvoCdArr)) {
+            $elvoOwnSn = (string)($device['serial_number'] ?? '');
+            $elvoAnySn = '';
+            foreach ($elvoCdArr as $elvoCd) {
+                if (!is_array($elvoCd)) continue;
+                $sCd = trim((string)($elvoCd['serial_number'] ?? ($elvoCd['esn'] ?? '')));
+                if ($sCd === '' || $sCd === $elvoOwnSn) continue;
+                $isLog = (($elvoCd['is_smartlogger'] ?? false) === true) || stripos((string)($elvoCd['type'] ?? ''), 'logger') !== false;
+                if ($isLog) { $elvoSlSn = $sCd; break; }
+                if ($elvoAnySn === '') $elvoAnySn = $sCd;
+            }
+            if ($elvoSlSn === '' && $elvoAnySn !== '') $elvoSlSn = $elvoAnySn;
+        }
+    }
+    // Fallback 2: aspoň SN boxu — pole SN nesmie zostať prázdne
+    if ($elvoSlSn === '') { $elvoSlSn = trim((string)($device['serial_number'] ?? '')); }
 
     send_json([
         // REALNE DATA IBA - ziadne fake fallbacky (3840/84 boli fake)
@@ -3546,16 +3567,16 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         // stav zariadenia (status_msg z CM5)
         'status_msg' => $latest ? (string)($latest['status_msg'] ?? '') : '',
         // zariadenia nahlásené CM5
-        'connected_devices' => (function() use ($device, $elvoSlSn) {
+        'connected_devices' => (function() use ($device, $elvoSlSnDb) {
             $raw = $device['connected_devices'] ?? null;
             if (!$raw) return [];
             $a = json_decode($raw, true);
             if (!is_array($a)) return [];
             $own = (string)($device['serial_number'] ?? '');
-            if ($elvoSlSn !== '' && $own !== '') {
+            if ($elvoSlSnDb !== '' && $own !== '' && $elvoSlSnDb !== $own) {
                 foreach ($a as &$cd) {
                     if (is_array($cd) && (string)($cd['serial_number'] ?? '') === $own) {
-                        $cd['serial_number'] = $elvoSlSn;
+                        $cd['serial_number'] = $elvoSlSnDb;
                     }
                 }
                 unset($cd);

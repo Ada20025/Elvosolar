@@ -2634,6 +2634,8 @@
             } else {
                 // SN SmartLoggera (ESN), nie SN CM5
                 const snShown = isLogger ? (data.smartlogger_sn || '') : (data.serial_number || '');
+                // Adresa SmartLogera (IP z DB) — používateľ ju zadal pri inštalácii
+                const ipShown = data.smartlogger_ip || '';
                 rowsHtml = `
                 <div style="display:flex;flex-direction:column;gap:4px;border-radius:14px;${cardTint(cardLevel)}">
                     <div class="inverter-status-row" style="cursor:default;">
@@ -2653,6 +2655,7 @@
                         <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">SOC:</span><strong class="font-mono" style="color:${hasReal ? 'var(--accent-battery)' : '#64748b'};">${hasReal ? Math.round(soc) + '%' : '– %'}</strong></div>
                                                     <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Výroba:</span><strong class="font-mono" style="${totalKwh !== null ? '' : 'color:#64748b;'}">${totalKwh !== null ? totalKwh.toFixed(1) + ' kWh' : '– kWh'}</strong></div>
                         <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">SN:</span><strong class="font-mono" style="${snShown ? '' : 'color:#64748b;'}">${snShown ? escHtml(snShown) : '–'}</strong></div>
+                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Adresa:</span><strong class="font-mono" style="${ipShown ? '' : 'color:#64748b;'}">${ipShown ? escHtml(ipShown) : '–'}</strong></div>
                     </div>
                 </div>
                 `;
@@ -4398,6 +4401,20 @@
                 oktePrices = [];
             }
 
+            // === FALLBACK ČASOVÁ OS: posledných 24 hodín po hodinách ===
+            // Bez OKTE (výpadok internetu/API) aj bez telemetrie ostal graf úplne prázdny —
+            // žiadne osi, žiadny text. Preto sa vždy vykreslí 24 h časová os, aby graf nabehol.
+            if (labels.length === 0) {
+                const startH = new Date(nowD.getTime());
+                startH.setMinutes(0, 0, 0);
+                for (let i = 23; i >= 0; i--) {
+                    const d = new Date(startH.getTime() - i * 3600000);
+                    labels.push(pad2n(d.getHours()) + ':00');
+                    fveData.push(null);
+                    socData.push(null);
+                }
+            }
+
             // === TERAZ index — presna pozicia terajsej chvile na casovej osi ===
             // nowFrac = float index slotu (1 slot = 15 min od prveho OKTE slotu)
             // Sluzi: 1) ciara TERAZ na presnom case  2) zapis merani IBA DO TERAZ (nic po nej)
@@ -4549,10 +4566,33 @@
                 }
             };
 
+            // Plugin: hláška do stredu grafu, keď ešte nie sú žiadne merania/OKTE dáta
+            const elvoEmptyStatePlugin = {
+                id: 'elvoEmptyState',
+                afterDraw(chart) {
+                    if (hasDevice || hasOkte) return;
+                    const area = chart.chartArea;
+                    if (!area) return;
+                    const c = chart.ctx;
+                    const cx = (area.left + area.right) / 2;
+                    const cy = (area.top + area.bottom) / 2;
+                    c.save();
+                    c.textAlign = 'center';
+                    c.textBaseline = 'middle';
+                    c.fillStyle = 'rgba(148,163,184,0.9)';
+                    c.font = '700 12px "Plus Jakarta Sans"';
+                    c.fillText('Zariadenie zatiaľ neposlalo merania', cx, cy - 8);
+                    c.fillStyle = 'rgba(148,163,184,0.6)';
+                    c.font = '700 10px "JetBrains Mono"';
+                    c.fillText('Graf sa naplní, keď CM5 pošle telemetriu', cx, cy + 12);
+                    c.restore();
+                }
+            };
+
             elvoChart = new Chart(ctx, {
                 type: 'line',
                 data: { labels: labels, datasets: datasets },
-                plugins: [elvoNowLinePlugin],
+                plugins: [elvoNowLinePlugin, elvoEmptyStatePlugin],
                 options: {
                     responsive: true, maintainAspectRatio: false,
                     animation: false,
@@ -4587,7 +4627,7 @@
                     scales: {
                         x: { grid: { display: false }, ticks: { color: '#6b7280', font: { family: 'JetBrains Mono', size: 9 }, maxTicksLimit: 26, autoSkip: true, callback: function(v, idx) { const l = this.getLabelForValue(v); return (l && l.endsWith(':00')) ? l : ''; } } },
                         yPower: {
-                            type: 'linear', position: 'left', display: hasDevice, beginAtZero: true,
+                            type: 'linear', position: 'left', display: hasDevice || !hasOkte, beginAtZero: true,
                             grid: { color: 'rgba(255,255,255,0.03)' },
                             ticks: { color: '#f59e0b', font: { family: 'JetBrains Mono', size: 9 }, callback: v => (v >= 1000 ? (v/1000).toFixed(1)+'k' : v) + 'W' }
                         },
