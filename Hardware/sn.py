@@ -48,7 +48,14 @@ def db_exec(sql, args=()):
         conn.close()
         return True
     except Exception as e:
-        print(f"  ! DB zápis zlyhal: {e}")
+        msg = str(e)
+        print(f"  ! DB zápis zlyhal: {msg}")
+        if 'readonly' in msg.lower() or 'read-only' in msg.lower():
+            print("    DB je len na čítanie (vlastní ju root zo služby). Oprav práva:")
+            print("    sudo chown pi:pi ~/Hardware/database.db ~/Hardware/database.db-wal ~/Hardware/database.db-shm 2>/dev/null")
+            print("    alebo spusti celý príkaz cez sudo.")
+        elif 'no such column' in msg.lower():
+            print("    chýba stĺpec — najprv sa musí povoliť zápis do DB (práva vyššie).")
         return False
 
 
