@@ -38,6 +38,11 @@ class SolarBackgroundService:
 
         # Modbus TCP spojenia (SmartLogger)
         self.tcp_connections = {}  # {device_id: {ip, port, sock, last_ok}}
+        # Unit ID, na ktorom SmartLogger naozaj vracia DATA (40525/40515).
+        # Riadenie (40428) ide na unit z DB, ale data byvaju na unite zariadenia (1..4).
+        self.tcp_data_unit = {}
+        # Anti-chatter: (device, register) -> (posledna hodnota, cas) — brani opakovanym zapisom
+        self._last_reg_write = {}
 
         # POZOR: adresu SmartLoggera z DB NEPREPISUJEME. Predvyplneny default je
         # 192.168.8.10, ale platit musi to, co pouzivatel zadal v setupe.
@@ -467,6 +472,14 @@ class SolarBackgroundService:
         overeny PC skript write_registers(address=40428, values=[490], device_id=0).
         FC16 primarne, FC06 ako fallback; po chybe spojenia jeden reconnect a novy pokus."""
         key = str(device_id)
+        # Anti-chatter: tu istu hodnotu na ten isty register neposielame castejsie ako 30 s
+        _wkey = (key, int(address))
+        _prev = self._last_reg_write.get(_wkey)
+        try:
+            if _prev and int(_prev[0]) == int(value) and (time.time() - float(_prev[1])) < 30:
+                return True
+        except Exception:
+            pass
         for attempt in (1, 2):
             conn = self.tcp_connections.get(key) or {}
             if not conn.get('sock'):
@@ -478,10 +491,12 @@ class SolarBackgroundService:
                 conn = self.tcp_connections.get(key) or {}
             ok, exc, err = self._tcp_write_frame(device_id, slave_id, address, value, 0x10)
             if ok:
+                self._last_reg_write[_wkey] = (int(value), time.time())
                 self.log_to_terminal(f"[TCP WRITE] Zapis OK (FC16): slave={slave_id} reg={address} val={value}")
                 return True
             ok2, exc2, err2 = self._tcp_write_frame(device_id, slave_id, address, value, 0x06)
             if ok2:
+                self._last_reg_write[_wkey] = (int(value), time.time())
                 self.log_to_terminal(f"[TCP WRITE] Zapis OK (FC06): slave={slave_id} reg={address} val={value}")
                 return True
             # Po chybe SmartLogger TCP spojenie zavrie - dalsi pokus musi ist nanovo
@@ -627,11 +642,40 @@ class SolarBackgroundService:
         # 40525 = Active Power (I32, gain 100, 2 registre) -> W
         # 40515 = SOC (U16, gain 10) -> %
         # 9 = Inverter status (U16): 0xB000 = Communication interrupt, 0xC000 = Uploading
-        read_p = self.tcp_read_holding_registers(device_id, slave_id, 40525, 2)
-        if not read_p:
-            read_p = self.tcp_read_holding_registers(device_id, slave_id, 40525, 1)
-        read_soc = self.tcp_read_holding_registers(device_id, slave_id, 40515, 1)
-        read_status = self.tcp_read_holding_registers(device_id, slave_id, 9, 1)
+        # === UNIT ID PRE DATA ===
+        # Skusame unit z DB, potom 1..4 (SmartLogger vracia data na unite zariadenia)
+        # a uspesny unit si zapamata. Predtym sa P/SOC citany len na unit 0 nikdy
+        # nevratili -> karta ukazovala 0 W / 0 % a fail-safe zbytocne zapinal 100 %.
+        cand_units = []
+        for _u in (self.tcp_data_unit.get(device_id), slave_id, 1, 2, 3, 4):
+            try:
+                _u = int(_u)
+            except Exception:
+                continue
+            if _u not in cand_units:
+                cand_units.append(_u)
+
+        read_p = None
+        read_soc = None
+        read_status = None
+        data_unit = None
+        for _u in cand_units:
+            _conn = self.tcp_connections.get(str(device_id)) or {}
+            if not _conn.get('sock'):
+                if not self.tcp_connect(device_id, tcp_ip, tcp_port):
+                    break
+            _p = self.tcp_read_holding_registers(device_id, _u, 40525, 2)
+            if not _p:
+                _p = self.tcp_read_holding_registers(device_id, _u, 40525, 1)
+            if _p:
+                read_p = _p
+                data_unit = _u
+                read_soc = self.tcp_read_holding_registers(device_id, _u, 40515, 1)
+                read_status = self.tcp_read_holding_registers(device_id, _u, 9, 1)
+                self.tcp_data_unit[device_id] = _u
+                break
+        if read_p and data_unit is not None and data_unit != slave_id:
+            self.log_to_terminal(f"[TCP] Data čítané z unit {data_unit} (riadenie ostáva na {slave_id})")
         
         if read_p:
             # 40525 je I32 (2 registre), gain 100 -> W
@@ -1502,7 +1546,12 @@ class SolarBackgroundService:
             # Komunikacia OK = aspon jedno zariadenie ma cerstve live data so spravou o uspechu
             for sid, item in (self.live_data or {}).items():
                 msg = str(item.get('status_msg', ''))
-                if ('Akt' in msg and 'pripojenie' in msg) or 'Via SmartLogger' in msg:
+                # Uspech = RS485 ("Aktívne pripojenie"), TCP cez SmartLogger ("SmartLogger online")
+                # alebo invertor za SmartLoggerom. Predtym sa "SmartLogger online"
+                # nepovazovalo za uspech -> fail-safe stale zapinal 100 % aj v noci.
+                _msg_ok = (('Akt' in msg and 'pripojenie' in msg) or 'Via SmartLogger' in msg
+                           or 'SmartLogger online' in msg)
+                if _msg_ok:
                     if now_ts - float(item.get('_ts', 0) or 0) < 300:
                         comm_ok_any = True
                         break
