@@ -2491,19 +2491,28 @@
             const deviceType = isLogger ? 'SmartLogger' : 'Striedač';
             const deviceIcon = isLogger ? 'server' : 'zap';
 
-            // === KOMUNIKÁCIA: či zariadenie reálne odpovedá (posledná telemetria do 15 min) ===
-            let commOk = data.comm_ok === true;
+            // === KOMUNIKÁCIA: či zariadenie reálne odpovedá ===
+            // box_online = CM5 práve komunikuje s cloudom (poll každých 5 s).
+            // Vtedy sa zariadenie NESMIE tváriť offline, aj keď práve neposlalo telemetriu —
+            // presne to robilo rozdiel "admin Online / používateľ Offline".
+            const boxOnline = data.box_online === true;
+            let commOk = data.comm_ok === true || boxOnline;
             // Bez čísla by v texte vzniklo "NaN min" — vtedy berieme ako "žiadna odpoveď"
             const rawLastSec = data.last_comm_sec;
             const lastSec = (rawLastSec === null || rawLastSec === undefined || isNaN(Number(rawLastSec))) ? null : Number(rawLastSec);
             // Klientska konzistencia: server posiela absolutnu hodnotu; tolerancia 30 min
             // (CM5 meria kazdych 15 min → 2 intervaly, inak online zariadenie blikalo na offline)
             const COMM_WINDOW_SEC = 1800;
-            if (commOk && (lastSec === null || lastSec >= COMM_WINDOW_SEC)) commOk = false;
-            if (!commOk && lastSec !== null) { commOk = Math.abs(lastSec) < COMM_WINDOW_SEC; }
+            if (boxOnline) {
+                commOk = true;   // box žije a ozýva sa → online
+            } else {
+                if (commOk && (lastSec === null || lastSec >= COMM_WINDOW_SEC)) commOk = false;
+                if (!commOk && lastSec !== null) { commOk = Math.abs(lastSec) < COMM_WINDOW_SEC; }
+            }
             let commText, commColor;
             if (commOk) {
-                if (lastSec === null) { commText = 'Online (bez telemetrie)'; }
+                if (boxOnline && (lastSec === null || lastSec >= COMM_WINDOW_SEC)) { commText = 'Online (box beží)'; }
+                else if (lastSec === null) { commText = 'Online (bez telemetrie)'; }
                 else if (lastSec < 60) { commText = 'Odpovedá (teraz)'; }
                 else { commText = 'Odpovedá (' + Math.floor(lastSec / 60) + ' min dozadu)'; }
                 commColor = 'var(--accent-battery)';

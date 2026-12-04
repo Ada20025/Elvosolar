@@ -647,12 +647,13 @@ class SolarBackgroundService:
                 status_msg = "Uploading"
 
         # MODEL INFO — Huawei SUN2000/SmartLogger standard (dokumentovane registre):
-        #   30070 (U32) = Model ID  |  30000 (10x U16 ASCII) = SN. Cita sa raz za 6 h.
-        # Ak citanie neuspeje, fw ostane prazdne -> UI ukaze "–" (ziadne vymyslane data).
+        #   30070 (U32) = Model ID  |  30000/40713 (10x U16 ASCII) = SN.
+        # Cita sa kazdych 5 min = ziva kontrola, ze SmartLogger odpoveda (nielen raz za 6 h).
+        # Ak citanie neuspeje, ostane posledna znama hodnota -> UI ukaze "–" (ziadne vymyslane data).
         fw_val = ''
         try:
             now_ts = time.time()
-            if now_ts - getattr(self, '_fw_read_ts', 0) > 21600:
+            if now_ts - getattr(self, '_fw_read_ts', 0) > 300:
                 self._fw_read_ts = now_ts
                 info = []
                 try:

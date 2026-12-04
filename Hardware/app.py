@@ -1510,8 +1510,15 @@ def cloud_sync_loop():
             resp = None
             for _retry in range(3):
                 try:
+                    # SN SmartLoggera posielame pri kazdej kontrole (z cache) — cloud tak vie,
+                    # ze box je zivy a aku SN ma logger, aj bez telemetrie.
+                    _sn_alive = ""
+                    try:
+                        _sn_alive = str(getattr(bg_service, '_sn_cache', '') or '')
+                    except Exception:
+                        _sn_alive = ""
                     resp = requests.post(CLOUD_SERVER_URL + "/api/cm5/poll",
-                        json={"serial": serial_num}, timeout=15, verify=False)
+                        json={"serial": serial_num, "smartlogger_sn": _sn_alive}, timeout=15, verify=False)
                     if resp.status_code == 200:
                         break
                 except Exception:

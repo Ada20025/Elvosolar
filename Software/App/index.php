@@ -3453,8 +3453,11 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
     // === BOX (CM5) JE ONLINE, AJ KEĎ PRÁVE NEPOSIELA TELEMETRIU ===
     // Admin vidí zariadenie Online podľa posledného pollu — dashboard musí ukazovať to isté,
     // inak je používateľ offline a admin online pri tom istom zariadení.
-    $elvoBoxSeen = 0;
-    if (!empty($device['last_seen'])) { $elvoBoxSeen = (int)strtotime((string)$device['last_seen']); }
+    // Rovnaké pravidlo ako v admine: posledný kontakt = max(last_seen, poll CM5, telemetria)
+    // a tolerancia 30 min. Inak bol používateľ offline a admin online pri tom istom zariadení.
+    $elvoBoxCands = [];
+    if (!empty($device['last_seen'])) { $elvoBoxCands[] = (int)strtotime((string)$device['last_seen']); }
+    if ($latest && !empty($latest['timestamp'])) { $elvoBoxCands[] = (int)strtotime((string)$latest['timestamp']); }
     try {
         $stPoll = $pdo->prepare("SELECT `value` FROM system_settings WHERE `key` = 'cm5_last_poll' LIMIT 1");
         $stPoll->execute();
@@ -3463,11 +3466,12 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
             $pollJson = json_decode((string)$pollRaw, true);
             if (is_array($pollJson)) {
                 $pollAt = (int)strtotime((string)($pollJson['at'] ?? ''));
-                if ($pollAt > 0) $elvoBoxSeen = max($elvoBoxSeen, $pollAt);
+                if ($pollAt > 0) $elvoBoxCands[] = $pollAt;
             }
         }
     } catch (Exception $ePoll) { /* staršia schéma bez system_settings */ }
-    $elvoBoxOnline = ($elvoBoxSeen > 0) && (abs(time() - $elvoBoxSeen) < 180);
+    $elvoBoxSeen = $elvoBoxCands ? max($elvoBoxCands) : 0;
+    $elvoBoxOnline = ($elvoBoxSeen > 0) && (abs(time() - $elvoBoxSeen) < 1800);
     $elvoCommOk = $elvoComm['ok'] || $elvoBoxOnline;
 
     // SN SmartLoggera (NIE SN CM5): box posiela ESN z registra 40713,
@@ -3667,7 +3671,26 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
     $data = get_json_input();
     $serial = trim($data['serial'] ?? '');
     if ($serial === '') { send_json(['status' => 'no_pending']); }
-    
+
+    // === ŽIVÝ KONTAKT: poll každých 5 s = dôkaz, že CM5 beží ===
+    // last_seen sa obnovuje pri každej takejto kontrole (nie len pri telemetrii) a SN SmartLoggera
+    // sa ukladá hneď, ako ho box prečíta (registre 40713/30000) — karta ho tak vidí
+    // aj vtedy, keď práve neprišla telemetria.
+    try {
+        $snPoll = trim((string)($data['smartlogger_sn'] ?? ''));
+        $dcolsPoll = $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('smartlogger_sn', $dcolsPoll)) {
+            $pdo->exec("ALTER TABLE devices ADD COLUMN smartlogger_sn VARCHAR(64) DEFAULT ''");
+        }
+        if ($snPoll !== '') {
+            $pdo->prepare("UPDATE devices SET smartlogger_sn = ?, last_seen = NOW() WHERE serial_number = ?")
+                ->execute([substr($snPoll, 0, 64), $serial]);
+        } else {
+            $pdo->prepare("UPDATE devices SET last_seen = NOW() WHERE serial_number = ?")
+                ->execute([$serial]);
+        }
+    } catch (Throwable $eSnPoll) { /* poll nesmie zlyhať kvôli SN */ }
+
     // poll berie len príkazy pre konkrétny serial
     $serials = [$serial];
     try {
