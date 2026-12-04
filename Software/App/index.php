@@ -3483,27 +3483,29 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
     if ($elvoSlSnDb === '' && preg_match('/\bSN\s+([A-Za-z0-9\-]+)/', (string)($device['fw_version'] ?? ''), $mSn)) {
         $elvoSlSnDb = $mSn[1];
     }
-    // Fallback 1: ESN, ktoré box nahlásil v connected_devices (SmartLogger má prednosť)
+    // Fallback: ESN SmartLoggera, ktoré box nahlásil v connected_devices.
+    // Berie sa IBA záznam označený ako SmartLogger (nikdy striedač a nikdy SN CM5).
+    // Keď box ESN ešte neposlal, pole ostane prázdne — žiadne cudzie SN.
     $elvoSlSn = $elvoSlSnDb;
     if ($elvoSlSn === '') {
         $elvoCdRaw = $device['connected_devices'] ?? '';
         $elvoCdArr = $elvoCdRaw ? json_decode((string)$elvoCdRaw, true) : null;
         if (is_array($elvoCdArr)) {
             $elvoOwnSn = (string)($device['serial_number'] ?? '');
-            $elvoAnySn = '';
             foreach ($elvoCdArr as $elvoCd) {
                 if (!is_array($elvoCd)) continue;
+                $isLog = (($elvoCd['is_smartlogger'] ?? false) === true)
+                    || stripos((string)($elvoCd['type'] ?? ''), 'logger') !== false
+                    || stripos((string)($elvoCd['sub_type'] ?? ''), 'logger') !== false
+                    || stripos((string)($elvoCd['name'] ?? ''), 'logger') !== false;
+                if (!$isLog) continue;
                 $sCd = trim((string)($elvoCd['serial_number'] ?? ($elvoCd['esn'] ?? '')));
                 if ($sCd === '' || $sCd === $elvoOwnSn) continue;
-                $isLog = (($elvoCd['is_smartlogger'] ?? false) === true) || stripos((string)($elvoCd['type'] ?? ''), 'logger') !== false;
-                if ($isLog) { $elvoSlSn = $sCd; break; }
-                if ($elvoAnySn === '') $elvoAnySn = $sCd;
+                $elvoSlSn = $sCd;
+                break;
             }
-            if ($elvoSlSn === '' && $elvoAnySn !== '') $elvoSlSn = $elvoAnySn;
         }
     }
-    // Fallback 2: aspoň SN boxu — pole SN nesmie zostať prázdne
-    if ($elvoSlSn === '') { $elvoSlSn = trim((string)($device['serial_number'] ?? '')); }
 
     send_json([
         // REALNE DATA IBA - ziadne fake fallbacky (3840/84 boli fake)
