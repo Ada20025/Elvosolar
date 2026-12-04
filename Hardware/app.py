@@ -109,7 +109,7 @@ class InverterPowerRequest(BaseModel):
 
 class SmartLoggerTestRequest(BaseModel):
     mode: str = "tcp"
-    ip: str = "192.168.0.10"
+    ip: str = "192.168.8.10"
     port: int = 502
     unit_id: int = 0  # SmartLogger uses device_id 0
     rtu_port: str = "/dev/ttyAMA3"
@@ -732,7 +732,7 @@ def api_test_smartlogger(data: SmartLoggerTestRequest):
 
 
 class PowerAdjustRequest(BaseModel):
-    ip: str = "192.168.0.10"
+    ip: str = "192.168.8.10"
     port: int = 502
     unit_id: int = 0
     power_percent: float = 0.0  # -100.0 az 100.0

@@ -67,7 +67,7 @@ def init_db():
             min_power_pct REAL DEFAULT 0,
             max_power_pct REAL DEFAULT 100,
             connection_type TEXT DEFAULT 'modbus_tcp',
-            smartlogger_ip TEXT DEFAULT '192.168.0.10',
+            smartlogger_ip TEXT DEFAULT '192.168.8.10',
             smartlogger_port INTEGER DEFAULT 502,
             modbus_slave_id INTEGER DEFAULT 205,
             min_okte_price_eur REAL DEFAULT 0,

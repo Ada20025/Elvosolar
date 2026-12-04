@@ -65,16 +65,46 @@ if (!defined('SMTP_ENCRYPTION')) {
 }
 // ==========================================
 
+if (!function_exists('elvo_mail_targets')) {
+    /** zoznam SMTP cielov v poradi pokusu (config -> mailcow -> WebSupport) */
+    function elvo_mail_targets() {
+        $user = trim((string)SMTP_USER);
+        $pass = trim((string)SMTP_PASS);
+        if (!defined('USE_SMTP') || USE_SMTP !== true || $user === '' || $pass === '') return [];
+
+        $list = [];
+        $add = function ($host, $port, $enc) use (&$list) {
+            $host = trim((string)$host);
+            $port = (int)$port;
+            if ($host === '' || $port <= 0) return;
+            $key = strtolower($host) . ':' . $port;
+            foreach ($list as $t) {
+                if ($t['key'] === $key) return;
+            }
+            $list[] = ['key' => $key, 'host' => $host, 'port' => $port, 'enc' => strtolower((string)$enc)];
+        };
+
+        // 1. to, co je v config.mail.php (alebo v premennych prostredia)
+        $add(SMTP_HOST, SMTP_PORT, SMTP_ENCRYPTION);
+        // 2. zalozne cesty: vlastny mailcow, potom WebSupport (SSL 465 a STARTTLS 587)
+        $add('mail.elvosolar.sk', 587, 'tls');
+        $add('smtp.m1.websupport.sk', 465, 'ssl');
+        $add('smtp.m1.websupport.sk', 587, 'tls');
+
+        return $list;
+    }
+}
+
 if (!function_exists('elvo_mail_smtp')) {
     /**
-     * pošle mail cez SMTP; true = odoslané, chyba v elvo_mail_last_error
+     * posle mail cez jeden SMTP server; true = odoslane, chyba v elvo_mail_last_error
      */
-    function elvo_mail_smtp($to, $subject_encoded, $message_html, $from_email, $domain) {
-        $host = (string)SMTP_HOST;
-        $port = (int)SMTP_PORT;
+    function elvo_mail_smtp($to, $subject_encoded, $message_html, $from_email, $domain, $host = null, $port = null, $encryption = null) {
+        $host = $host !== null ? (string)$host : (string)SMTP_HOST;
+        $port = $port !== null ? (int)$port : (int)SMTP_PORT;
         $user = (string)SMTP_USER;
         $pass = (string)SMTP_PASS;
-        $encryption = strtolower((string)SMTP_ENCRYPTION);
+        $encryption = strtolower((string)($encryption !== null ? $encryption : SMTP_ENCRYPTION));
 
         // Poistenie proti zámene: 587 = STARTTLS (tls), 465 = SSL hneď po pripojení.
         // Pri zlej kombinácii sa spojenie neotvorí a mail sa ticho stratí.
@@ -301,16 +331,25 @@ ELVOTPL;
         // Zakódovanie predmetu správy do formátu RFC Base64 pre bezchybnú diakritiku a antispam
         $subject_encoded = "=?UTF-8?B?" . base64_encode($subject) . "?=";
 
-        // 1. SMTP WebSupportu — smtp.m1.websupport.sk (údaje schránky v config.mail.php)
-        $smtp_ready = defined('USE_SMTP') && USE_SMTP === true
-            && trim((string)SMTP_USER) !== '' && trim((string)SMTP_PASS) !== ''
-            && trim((string)SMTP_HOST) !== '';
-        if ($smtp_ready) {
-            if (elvo_mail_smtp($to, $subject_encoded, $message_html, $from_email, $domain)) {
+        // 1. SMTP — vyskusame viac cielov (config, mailcow, WebSupport SSL/STARTTLS).
+        //    Jeden nedostupny server tak nezablokuje odoslanie celej spravy.
+        $smtp_errors = [];
+        $smtp_tried = 0;
+        foreach (elvo_mail_targets() as $smtp_target) {
+            if ($smtp_tried >= 3) break;               // celkovy cas drzime na rozumnej miere
+            $smtp_tried++;
+            if (elvo_mail_smtp($to, $subject_encoded, $message_html, $from_email, $domain,
+                    $smtp_target['host'], $smtp_target['port'], $smtp_target['enc'])) {
                 $GLOBALS['elvo_mail_channel'] = 'smtp';
                 return true;
             }
-            error_log('[MAIL] SMTP WebSupport zlyhal, skúšam natívne mail() pre ' . $to);
+            $why = trim((string)($GLOBALS['elvo_mail_last_error'] ?? ''));
+            $smtp_errors[] = $smtp_target['host'] . ':' . $smtp_target['port'] . ' → ' . ($why !== '' ? $why : 'zlyhalo');
+            error_log('[MAIL] SMTP ' . $smtp_target['host'] . ':' . $smtp_target['port'] . ' zlyhal, skusam dalsi ciel.');
+        }
+        if ($smtp_errors) {
+            $GLOBALS['elvo_mail_last_error'] = implode(' | ', $smtp_errors);
+            error_log('[MAIL] vsetky SMTP ciele zlyhali pre ' . $to . ', skusam mail()');
         }
 
         // 2. NATIVE MAIL — poštový server WebSupportu (klasická funkcia mail() v PHP)
@@ -339,9 +378,9 @@ ELVOTPL;
         
         if (!$result) {
             error_log("Chyba PHP mail(). Skontrolujte logy alebo aktivujte SMTP režim.");
-            if (empty($GLOBALS['elvo_mail_last_error'])) {
-                $GLOBALS['elvo_mail_last_error'] = 'PHP mail() cez poštový server hostingu zlyhal — skontroluj logy a nastavenie schránky ' . $from_email . '.';
-            }
+            $smtp_part = trim((string)($GLOBALS['elvo_mail_last_error'] ?? ''));
+            $GLOBALS['elvo_mail_last_error'] = ($smtp_part !== '' ? $smtp_part . ' | ' : '')
+                . 'PHP mail() hostingu zlyhal pre odosielatela ' . $from_email . '.';
         } else {
             $GLOBALS['elvo_mail_channel'] = 'mail';
         }

@@ -81,7 +81,7 @@ if (!function_exists('elvo_db_bootstrap')) {
 
             $hash = password_hash('demo123', PASSWORD_BCRYPT);
             // demo je bežný používateľ
-            $pdo->prepare("INSERT INTO users (username, email, password_hash, role, email_verified) VALUES (?, ?, ?, 'user', 1)")
+            $pdo->prepare("INSERT INTO users (username, email, password_hash, role, email_verified) VALUES (?, ?, ?, 'demo', 1)")
                 ->execute(['Demo ElvoSolar', 'demo@elvosolar.sk', $hash]);
             $uid = (int)$pdo->lastInsertId();
 
@@ -89,7 +89,7 @@ if (!function_exists('elvo_db_bootstrap')) {
                 (user_id, name, serial_number, sub_type, status, connection_type, smartlogger_ip,
                  smartlogger_port, modbus_slave_id, battery_soc, power_ac, temp, active_model_id, meter_control_mode)
                 VALUES (?, ?, ?, ?, 'offline', ?, ?, ?, ?, 0, 0, 25, 'AI', 'SMART')");
-            $dev->execute([$uid, 'ElvoControll Demo', 'DEMO-CM5-001', 'smartlogger', 'modbus_tcp', '192.168.0.10', 502, 205]);
+            $dev->execute([$uid, 'ElvoControll Demo', 'DEMO-CM5-001', 'smartlogger', 'modbus_tcp', '192.168.8.10', 502, 205]);
             $dev->execute([$uid, 'Demo Striedač (Huawei)', 'DEMO-CM5-002', 'hybrid', 'modbus_rtu', '', 502, 1]);
 
             error_log('[DB] Demo dáta vložené: demo@elvosolar.sk / demo123 (2 zariadenia)');

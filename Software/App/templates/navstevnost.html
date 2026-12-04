@@ -104,7 +104,8 @@
         <h1>📊 Návštevnosť &amp; Performance</h1>
     </div>
     <div class="nav-links">
-        <a href="<?php echo $vBase; ?>/">Riadiace centrum</a>
+        <a href="<?php echo $vBase; ?>/">Admin menu</a>
+        <a href="javascript:history.back()">Späť</a>
         <a href="<?php echo $vBase; ?>/profile">Profil</a>
         <a href="<?php echo $vBase; ?>/logout" class="logout">Odhlásiť</a>
     </div>
@@ -181,7 +182,7 @@
                 <div class="perf-row"><span>Výkon FVE</span><strong><?php echo number_format((float)($p['power_kw'] ?? 0), 2, ',', ' '); ?> kW</strong></div>
                 <div class="perf-row"><span>Priemerné SOC batérie</span><strong><?php echo round((float)($p['soc_avg'] ?? 0)); ?> %</strong></div>
                 <div class="perf-row"><span>Účty spolu</span><strong><?php echo (int)($p['users'] ?? 0); ?></strong></div>
-                <div class="perf-row"><span>Admini / Manažéri</span><strong><?php echo (int)($p['admins'] ?? 0); ?> / <?php echo (int)($p['managers'] ?? 0); ?></strong></div>
+                <div class="perf-row"><span>Admini</span><strong><?php echo (int)($p['admins'] ?? 0); ?></strong></div>
             </div>
         </div>
     </div>
@@ -244,7 +245,7 @@
                                 <input type="hidden" name="csrf" value="<?php echo htmlspecialchars($csrf ?? ''); ?>">
                                 <input type="hidden" name="user_id" value="<?php echo (int)($u['id'] ?? 0); ?>">
                                 <select name="role">
-                                    <?php foreach (['admin' => 'Admin', 'manazer' => 'Manažér', 'editor' => 'Editor', 'user' => 'Používateľ', 'blocked' => 'Zablokovaný'] as $rVal => $rLbl): ?>
+                                    <?php foreach (['admin' => 'Admin', 'editor' => 'Editor', 'user' => 'Používateľ', 'demo' => 'Demo', 'blocked' => 'Zablokovaný'] as $rVal => $rLbl): ?>
                                         <option value="<?php echo $rVal; ?>" <?php echo (($u['role'] ?? '') === $rVal) ? 'selected' : ''; ?>><?php echo $rLbl; ?></option>
                                     <?php endforeach; ?>
                                 </select>
@@ -255,28 +256,15 @@
                 <?php endforeach; ?>
                 </tbody>
             </table>
-            <p class="note">Roly mení iba admin a len s odomknutými úpravami. Meno, e-mail a heslo admin nevidí — iba profil, rolu a oprávnenia. Manažér nemá grafy ani performance, ale môže upravovať zariadenia a schvaľovať povolenia editorovi.</p>
+            <p class="note">Roly mení iba admin a len s odomknutými úpravami. Meno, e-mail a heslo admin nevidí — iba profil, rolu a oprávnenia.</p>
         </div>
     </div>
 
     <div class="forms">
         <div class="card">
-            <h2>➕ Vytvoriť manažéra</h2>
-            <form method="post" action="<?php echo $vBase; ?>/navstevnost/create-manager">
-                <input type="hidden" name="csrf" value="<?php echo htmlspecialchars($csrf ?? ''); ?>">
-                <div class="field"><label>Meno</label><input type="text" name="username" required maxlength="100"></div>
-                <div class="field"><label>E-mail</label><input type="email" name="email" required maxlength="190"></div>
-                <div class="field"><label>Heslo (min. 8 znakov)</label><input type="password" name="password" required minlength="8"></div>
-                <button type="submit" class="btn green">VYTVORIŤ MANAŽÉRA</button>
-            </form>
-            <p class="note">Manažér sa prihlasuje e-mailom a heslom (2FA kódom) rovnako ako ostatní.</p>
-        </div>
-
-        <div class="card">
             <h2>ℹ️ Ako to funguje</h2>
             <div class="perf-list">
                 <div class="perf-row"><span>Admin</span><strong>grafy + performance + kód</strong></div>
-                <div class="perf-row"><span>Manažér</span><strong>bez grafov, všetko upraví</strong></div>
                 <div class="perf-row"><span>Editor</span><strong>pridá zariadenia, úpravy len s povolením</strong></div>
                 <div class="perf-row"><span>Používateľ</span><strong>len svoje zariadenia</strong></div>
             </div>

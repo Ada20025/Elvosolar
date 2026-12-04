@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS devices (
     min_power_pct FLOAT DEFAULT 0,
     max_power_pct FLOAT DEFAULT 100,
     connection_type VARCHAR(20) DEFAULT 'modbus_tcp',
-    smartlogger_ip VARCHAR(50) DEFAULT '192.168.0.10',
+    smartlogger_ip VARCHAR(50) DEFAULT '192.168.8.10',
     smartlogger_port INT DEFAULT 502,
     modbus_slave_id INT DEFAULT 205,
     min_okte_price_cz_eur FLOAT DEFAULT 0,

@@ -3,375 +3,635 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FusionSolar | Elvosolar riadiace centrum</title>
+    <title>ElvoControll | Admin menu</title>
     <link rel="icon" type="image/png" href="/templates/ElvosolarLogo1.png">
     <link rel="manifest" href="/manifest.json">
     <link rel="apple-touch-icon" href="/templates/ElvosolarLogoBlack.png">
-    <link href="https://fonts.googleapis.com/css2?family=Segoe+UI:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <script src="/templates/lucide.min.js"></script>
     <style>
         *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
         :root {
-            --fs-navy-dark: #000c20;
-            --fs-navy-mid: #071e48;
-            --fs-blue-accent: #0088ff;
-            --fs-blue-hover: #0066cc;
-            --fs-green: #10b981;
-            --fs-red: #ef4444;
-            --fs-orange: #f97316;
-            --fs-yellow: #eab308;
-            --fs-bg: #edf1f7;
+            --paper: #f6f4ef;
+            --ink: #14131a;
+            --ink-2: #2c2a33;
+            --muted: #7a7683;
+            --line: #e5e0d5;
+            --card: #ffffff;
+            --accent: #5b4bff;
+            --accent-soft: #eeebff;
+            --ok: #0f9d76;
+            --ok-soft: #e6f7f1;
+            --bad: #e0454b;
+            --bad-soft: #fdeced;
+            --warn: #d98b13;
+            --warn-soft: #fdf3e2;
+            --radius: 18px;
         }
 
         body {
-            font-family: 'Segoe UI', 'Plus Jakarta Sans', sans-serif;
-            background-color: var(--fs-bg);
-            color: #0f172a;
+            font-family: 'Sora', system-ui, sans-serif;
+            background: var(--paper);
+            color: var(--ink);
             min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
         }
 
-        /* 1. TOP NAV */
-        .fs-nav {
-            height: 56px;
-            background: #000c20;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        a { color: inherit; }
+
+        .shell { display: flex; min-height: 100vh; }
+
+        /* ---------- ĽAVÝ PANEL ---------- */
+        .rail {
+            width: 246px;
+            flex-shrink: 0;
+            background: var(--ink);
+            color: #f4f2ee;
+            padding: 26px 18px 20px;
             display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 0 24px;
-            color: #ffffff;
+            flex-direction: column;
+            gap: 26px;
             position: sticky;
             top: 0;
-            z-index: 100;
+            height: 100vh;
         }
 
-        .fs-nav-left { display: flex; align-items: center; gap: 16px; }
-        .fs-brand-img { height: 28px; object-fit: contain; }
-        .fs-nav-divider { color: #334155; }
+        .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; }
+        .brand img { height: 26px; object-fit: contain; }
 
-        .fs-menu-links { display: flex; align-items: center; gap: 18px; margin-left: 10px; }
-        .fs-menu-link {
-            color: #94a3b8;
-            font-size: 13px;
-            font-weight: 600;
-            padding: 18px 0;
-            cursor: pointer;
-            position: relative;
-            background: none;
-            border: none;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            transition: all 0.2s;
-        }
-        .fs-menu-link:hover, .fs-menu-link.active { color: #38bdf8; }
-        .fs-menu-link.active::after {
-            content: '';
-            position: absolute;
-            bottom: 0;
-            left: 0;
-            right: 0;
-            height: 3px;
-            background: #38bdf8;
-            box-shadow: 0 0 10px #38bdf8;
-        }
-
-        .fs-nav-right { display: flex; align-items: center; gap: 12px; }
-        .admin-badge-btn {
-            background: rgba(0, 136, 255, 0.12);
-            border: 1px solid rgba(0, 136, 255, 0.35);
-            color: #e2e8f0;
-            padding: 6px 14px;
-            border-radius: 6px;
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        /* 2. HERO S REÁLNOU FOTKOU Fotovoltika1.jpg */
-        .fs-hero {
-            background:
-                linear-gradient(135deg, rgba(0, 12, 32, 0.94) 0%, rgba(7, 30, 72, 0.88) 100%),
-                url('/templates/Fotovoltika1.jpg') center/cover no-repeat;
-            position: relative;
-            padding: 35px 35px 50px 35px;
-            color: #fff;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-            box-shadow: inset 0 -25px 30px -10px rgba(0,0,0,0.6);
-        }
-
-        .fs-hero-inner {
-            max-width: 1760px;
-            margin: 0 auto;
-            display: grid;
-            grid-template-columns: 1.3fr 1fr 1.2fr;
-            gap: 32px;
-        }
-
-        .fs-section-title {
-            font-size: 14px;
-            font-weight: 700;
-            letter-spacing: 0.5px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-bottom: 20px;
-            color: #f1f5f9;
+        .rail-label {
+            font-size: 9.5px;
+            letter-spacing: .18em;
             text-transform: uppercase;
+            color: #6f6a7c;
+            padding: 0 10px;
+            margin-bottom: 8px;
         }
 
-        .fs-kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; }
-        .fs-kpi-item { display: flex; align-items: center; gap: 12px; }
-        .fs-kpi-circle-icon {
-            width: 42px;
-            height: 42px;
-            border-radius: 8px;
-            border: 1px solid rgba(255, 255, 255, 0.18);
-            background: rgba(255, 255, 255, 0.05);
+        .rail-nav { display: flex; flex-direction: column; gap: 3px; }
+
+        .rail-link {
             display: flex;
             align-items: center;
-            justify-content: center;
-            color: #38bdf8;
-            flex-shrink: 0;
-        }
-
-        .fs-kpi-val { font-size: 22px; font-weight: 800; color: #ffffff; font-family: 'JetBrains Mono', monospace; }
-        .fs-kpi-unit { font-size: 11px; font-weight: 600; color: #94a3b8; margin-left: 3px; }
-        .fs-kpi-label { font-size: 11px; color: #94a3b8; margin-top: 1px; }
-
-        /* Donut Charts */
-        .fs-donut-panel { display: flex; align-items: center; gap: 20px; }
-        .fs-donut-wrapper { position: relative; width: 126px; height: 126px; flex-shrink: 0; }
-        .fs-donut-center-text { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-        .fs-donut-center-val { font-size: 24px; font-weight: 800; color: #fff; font-family:'JetBrains Mono'; }
-        .fs-donut-center-sub { font-size: 10px; color: #94a3b8; }
-
-        .fs-legend-list { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-        .fs-legend-item {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 6px 10px;
-            border-radius: 6px;
-            background: rgba(255,255,255,0.03);
-            border: 1px solid rgba(255,255,255,0.06);
-            font-size: 12px;
-            cursor: pointer;
-        }
-        .fs-legend-item:hover { background: rgba(255,255,255,0.08); }
-        .fs-legend-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
-
-        /* 3. HLAVNÁ TABUĽKA */
-        .fs-main-content {
-            max-width: 1760px;
-            margin: -24px auto 40px auto;
-            padding: 0 24px;
-            position: relative;
-            z-index: 2;
-        }
-
-        .fs-card-table {
-            background: #ffffff;
-            border-radius: 8px;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
-            padding: 24px;
-            border: 1px solid #cbd5e1;
-        }
-
-        .fs-filter-bar { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; flex-wrap: wrap; }
-        .fs-input, .fs-select {
-            border: 1px solid #cbd5e1;
-            border-radius: 6px;
-            padding: 7px 12px;
-            font-size: 13px;
-            outline: none;
-            background: #fff;
-            color: #1e293b;
-            height: 36px;
-        }
-
-        .fs-btn-primary {
-            background: var(--fs-blue-accent);
-            color: #fff;
-            border: none;
-            padding: 0 18px;
-            height: 36px;
-            border-radius: 6px;
-            font-size: 13px;
-            font-weight: 700;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .fs-btn-primary:hover { background: var(--fs-blue-hover); }
-
-        .fs-btn-secondary {
-            background: #f1f5f9;
-            color: #475569;
-            border: 1px solid #cbd5e1;
-            padding: 0 14px;
-            height: 36px;
-            border-radius: 6px;
-            font-size: 13px;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 11px;
+            font-size: 12.5px;
             font-weight: 600;
-            cursor: pointer;
-        }
-
-        .fs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-        .fs-table th {
-            text-align: left;
-            padding: 12px 14px;
-            background-color: #f8fafc;
-            color: #475569;
-            font-weight: 700;
-            border-top: 1px solid #e2e8f0;
-            border-bottom: 2px solid #e2e8f0;
-        }
-        .fs-table td { padding: 14px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
-        .fs-table tr:hover td { background-color: #f8fafc; }
-
-        .fs-status-dot {
-            width: 11px;
-            height: 11px;
-            border-radius: 50%;
-            display: inline-block;
-        }
-        .fs-status-dot.normal {
-            background-color: var(--fs-green);
-            box-shadow: 0 0 8px rgba(16, 185, 129, 0.85);
-        }
-        .fs-status-dot.fault {
-            background-color: var(--fs-red);
-            box-shadow: 0 0 10px rgba(239, 68, 68, 0.9);
-            animation: pulseAlert 1.4s infinite;
-        }
-
-        @keyframes pulseAlert {
-            0%, 100% { transform: scale(1); opacity: 1; }
-            50% { transform: scale(1.35); opacity: 0.45; }
-        }
-
-        .error-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 5px 12px;
-            border-radius: 6px;
-            font-size: 11px;
-            font-weight: 700;
-        }
-        .error-pill.normal { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-        .error-pill.fault { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
-
-        .fs-site-thumb { width: 48px; height: 32px; border-radius: 4px; object-fit: cover; border: 1px solid #cbd5e1; }
-
-        .fs-site-link {
-            color: #0284c7;
+            color: #a7a2b2;
             text-decoration: none;
-            font-weight: 700;
+            border: 0;
+            background: none;
             cursor: pointer;
+            width: 100%;
+            text-align: left;
+            transition: background .18s, color .18s;
         }
-        .fs-site-link:hover { text-decoration: underline; }
+        .rail-link:hover { background: rgba(255,255,255,.06); color: #fff; }
+        .rail-link.active { background: rgba(91,75,255,.24); color: #fff; }
+        .rail-link.active .dot { background: #b9b1ff; }
+        .rail-link i { width: 15px; height: 15px; opacity: .9; }
+        .rail-link .dot { width: 5px; height: 5px; border-radius: 50%; background: transparent; margin-left: auto; }
 
-        /* ===== RESPONSIVE: vsetky velkosti zariadeni ===== */
-        @media (max-width: 1024px) {
-            .fs-kpi-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 10px !important; }
-            .fs-hero-inner { grid-template-columns: 1fr !important; }
-            .fs-menu-links .fs-menu-link { padding: 6px 8px !important; font-size: 11px !important; }
-            .fs-menu-links .fs-menu-link span, .fs-menu-links .fs-menu-link { white-space: normal !important; }
+        .rail-sep { height: 1px; background: rgba(255,255,255,.08); margin: 4px 6px; }
+
+        .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+
+        .who {
+            display: flex; align-items: center; gap: 10px;
+            background: rgba(255,255,255,.05);
+            border: 1px solid rgba(255,255,255,.07);
+            border-radius: 13px;
+            padding: 10px 11px;
         }
-        @media (max-width: 768px) {
-            .fs-nav {
-                flex-direction: column !important;
-                align-items: stretch !important;
-                gap: 8px !important;
-                padding: 10px 12px !important;
-                height: auto !important;
-                min-height: 56px !important;
-            }
-            .fs-nav-left { flex-wrap: wrap !important; gap: 8px !important; }
-            .fs-nav-right { flex-wrap: wrap !important; gap: 8px !important; justify-content: flex-start !important; }
-            .fs-nav-divider { display: none !important; }
-            .fs-brand-img { height: 24px !important; }
-            .fs-menu-links { flex-wrap: wrap !important; gap: 4px !important; margin-left: 0 !important; }
-            .fs-menu-links .fs-menu-link { font-size: 10.5px !important; padding: 6px 0 !important; }
-            .fs-hero { padding: 18px 14px 32px 14px !important; }
-            .fs-section-title { margin-bottom: 12px !important; }
-            .fs-kpi-grid { grid-template-columns: 1fr 1fr !important; }
-            .fs-donut-panel { margin-top: 8px !important; }
-            .fs-table-wrap, .sites-table { font-size: 11px !important; }
+        .who-mark {
+            width: 32px; height: 32px; border-radius: 10px;
+            background: linear-gradient(140deg, #5b4bff, #8f7dff);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 12px; font-weight: 800; color: #fff; flex-shrink: 0;
         }
-        @media (max-width: 480px) {
-            .fs-kpi-grid { grid-template-columns: 1fr !important; }
-            .fs-menu-links .fs-menu-link { font-size: 10px !important; padding: 5px 0 !important; }
-            .fs-brand-img { max-height: 22px !important; height: 22px !important; }
-            .fs-hero { padding: 14px 12px 28px 12px !important; }
-            .admin-badge-btn { font-size: 11px !important; padding: 5px 8px !important; }
+        .who-name { font-size: 11.5px; font-weight: 700; color: #fff; line-height: 1.25; word-break: break-all; }
+        .who-role { font-size: 10px; color: #8f8a9c; }
+
+        .rail-out {
+            display: flex; align-items: center; gap: 8px;
+            font-size: 11.5px; font-weight: 600; color: #ff8f93;
+            text-decoration: none; padding: 8px 12px; border-radius: 10px;
+            transition: background .18s;
         }
+        .rail-out:hover { background: rgba(224,69,75,.14); }
+
+        /* ---------- ZBALENÝ BOK (len ikony) ---------- */
+        .rail-toggle {
+            position: absolute; top: 20px; right: 10px;
+            width: 26px; height: 26px; border-radius: 8px;
+            background: rgba(255,255,255,.07); border: 0; cursor: pointer;
+            color: #b6b1c4; display: flex; align-items: center; justify-content: center;
+            transition: background .18s, color .18s;
+        }
+        .rail-toggle:hover { background: rgba(255,255,255,.14); color: #fff; }
+        .rail-toggle i { width: 14px; height: 14px; }
+        html.rail-mini .rail { width: 76px; padding: 26px 10px 20px; }
+        html.rail-mini .brand { display: none; }
+        html.rail-mini .rail-label { display: none; }
+        html.rail-mini .rail-link { font-size: 0; justify-content: center; padding: 10px 0; }
+        html.rail-mini .rail-link i { width: 17px; height: 17px; }
+        html.rail-mini .rail-link .dot { display: none; }
+        html.rail-mini .who { justify-content: center; padding: 8px 4px; }
+        html.rail-mini .who-name, html.rail-mini .who-role { display: none; }
+        html.rail-mini .rail-out { justify-content: center; padding: 8px 0; font-size: 0; }
+        html.rail-mini .rail-out i { width: 17px; height: 17px; }
+        html.rail-mini .rail-toggle i { transform: rotate(180deg); }
+        html.rail-mini .rail-toggle { right: 50%; transform: translateX(50%); top: 16px; }
+        html.rail-mini .rail { padding-top: 52px; }
+
+
+        /* ---------- OBSAH ---------- */
+        .stage { flex: 1; min-width: 0; padding: 26px 30px 40px; }
+
+        .topbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-bottom: 20px; }
+        .eyebrow { font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+        h1 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin-top: 4px; }
+        .subtitle { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+        .top-actions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+
+        .btn {
+            display: inline-flex; align-items: center; gap: 7px;
+            border-radius: 11px; font-size: 12px; font-weight: 700;
+            padding: 10px 15px; cursor: pointer; border: 1px solid transparent;
+            text-decoration: none; transition: transform .15s, box-shadow .15s, background .15s;
+            font-family: inherit;
+        }
+        .btn:active { transform: translateY(1px); }
+        .btn-primary { background: var(--ink); color: #fff; }
+        .btn-primary:hover { background: #24222c; }
+        .btn-accent { background: var(--accent); color: #fff; box-shadow: 0 8px 20px -10px rgba(91,75,255,.9); }
+        .btn-accent:hover { background: #4a3bf0; }
+        .btn-ghost { background: #fff; border-color: var(--line); color: var(--ink-2); }
+        .btn-ghost:hover { background: #faf8f3; }
+        .btn i { width: 15px; height: 15px; }
+
+        /* ---------- NOTIFIKÁCIA / ZÁMOK ---------- */
+        .strip {
+            display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+            border-radius: 13px; padding: 11px 14px;
+            font-size: 12px; font-weight: 600;
+            margin-bottom: 18px; border: 1px solid transparent;
+        }
+        .strip.ok { background: var(--ok-soft); border-color: #c6e9dd; color: #0b6b52; }
+        .strip.locked { background: var(--bad-soft); border-color: #f6cdd0; color: #a72a2f; }
+        .strip.info { background: var(--accent-soft); border-color: #dbd5ff; color: #3d31c4; }
+        .strip i { width: 15px; height: 15px; }
+        .strip form { display: inline-flex; gap: 7px; align-items: center; margin: 0; }
+        .strip input[type=password] {
+            width: 132px; padding: 7px 10px; border-radius: 9px; font-size: 12px;
+            border: 1px solid #e2b4b7; background: #fff; color: var(--ink); outline: none;
+            font-family: inherit;
+        }
+        .strip button {
+            border-radius: 9px; border: 0; padding: 7px 13px; font-size: 11px;
+            font-weight: 800; cursor: pointer; letter-spacing: .03em;
+            font-family: inherit;
+        }
+        .strip .pill-btn { background: #a72a2f; color: #fff; }
+        .strip .ghost-btn { background: transparent; border: 1px solid #c9b9b9; color: #4b3f3f; }
+
+        /* ---------- KPI ---------- */
+        .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
+
+        .tile {
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            padding: 16px 16px 15px;
+            display: flex; flex-direction: column; gap: 12px;
+            position: relative; overflow: hidden;
+        }
+        .tile::after {
+            content: ''; position: absolute; inset: 0 0 auto 0; height: 3px;
+            background: var(--tone, var(--accent)); opacity: .8;
+        }
+        .tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .tile-label { font-size: 10.5px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+        .tile-ico {
+            width: 30px; height: 30px; border-radius: 9px;
+            background: var(--tone-soft, var(--accent-soft));
+            color: var(--tone, var(--accent));
+            display: flex; align-items: center; justify-content: center;
+        }
+        .tile-ico i { width: 15px; height: 15px; }
+        .tile-val { font-family: 'IBM Plex Mono', monospace; font-size: 23px; font-weight: 600; letter-spacing: -.03em; }
+        .tile-unit { font-size: 11px; color: var(--muted); font-weight: 500; margin-left: 3px; }
+
+        /* ---------- PANELY ---------- */
+        .panels { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; margin-bottom: 16px; }
+
+        .card {
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            padding: 18px;
+        }
+        .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+        .card-title { font-size: 12.5px; font-weight: 700; letter-spacing: .01em; }
+        .card-tag { font-size: 10px; font-weight: 700; color: var(--muted); background: #f4f1ea; border-radius: 7px; padding: 4px 8px; }
+
+        .bar {
+            display: flex; height: 14px; border-radius: 99px; overflow: hidden;
+            background: #eee9df; margin: 4px 0 14px;
+        }
+        .bar span { display: block; height: 100%; }
+        .bar .ok { background: var(--ok); }
+        .bar .bad { background: var(--bad); }
+
+        .split-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .legend-row {
+            display: flex; align-items: center; gap: 9px;
+            border: 1px solid var(--line); border-radius: 12px;
+            padding: 9px 11px; cursor: pointer; background: #fff;
+            transition: border-color .16s, background .16s;
+        }
+        .legend-row:hover { border-color: #d6cfc0; background: #fbfaf6; }
+        .legend-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+        .legend-name { font-size: 11px; font-weight: 600; color: var(--ink-2); }
+        .legend-val { font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 600; margin-left: auto; }
+
+        .big-number { font-family: 'IBM Plex Mono', monospace; font-size: 34px; font-weight: 600; letter-spacing: -.04em; line-height: 1; }
+        .big-caption { font-size: 11px; color: var(--muted); margin-top: 6px; }
+
+        .err-list { display: flex; flex-direction: column; gap: 9px; margin-top: 14px; }
+        .err-row { display: flex; align-items: center; gap: 10px; font-size: 11px; }
+        .err-row .legend-name { flex-shrink: 0; width: 108px; }
+        .err-track { flex: 1; height: 6px; border-radius: 99px; background: #f0ece3; overflow: hidden; }
+        .err-fill { height: 100%; border-radius: 99px; }
+        .err-val { font-family: 'IBM Plex Mono', monospace; font-size: 11px; width: 54px; text-align: right; color: var(--ink-2); }
+
+        /* ---------- ZOZNAM ---------- */
+        .toolbar { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-bottom: 14px; }
+
+        .field {
+            display: flex; align-items: center; gap: 8px;
+            background: #fff; border: 1px solid var(--line); border-radius: 11px;
+            padding: 0 12px; height: 38px;
+        }
+        .field i { width: 14px; height: 14px; color: var(--muted); }
+        .field input, .field select {
+            border: 0; outline: 0; background: transparent;
+            font-size: 12px; font-family: inherit; color: var(--ink); height: 100%;
+        }
+        .field input { width: 260px; }
+        .field select { cursor: pointer; padding-right: 4px; }
+
+        .table-wrap { overflow-x: auto; margin: 0 -6px; }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 860px; }
+
+        thead th {
+            text-align: left; font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase;
+            color: var(--muted); font-weight: 700; padding: 0 10px 10px; white-space: nowrap;
+            border-bottom: 1px solid var(--line);
+        }
+
+        tbody td { padding: 12px 10px; border-bottom: 1px solid #f1ede4; vertical-align: middle; }
+        tbody tr:last-child td { border-bottom: 0; }
+        tbody tr { transition: background .14s; }
+        tbody tr:hover { background: #fbfaf6; }
+        tbody tr.row-click { cursor: pointer; }
+        tbody tr.row-click:hover .dev-link { color: var(--accent); }
+
+        .mono { font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; }
+
+        .status-chip {
+            display: inline-flex; align-items: center; gap: 6px;
+            font-size: 10.5px; font-weight: 700; padding: 4px 9px; border-radius: 99px;
+        }
+        .status-chip .status-dot { width: 6px; height: 6px; border-radius: 50%; }
+        .status-chip.normal { background: var(--ok-soft); color: #0b6b52; }
+        .status-chip.normal .status-dot { background: var(--ok); }
+        .status-chip.fault { background: var(--bad-soft); color: #a72a2f; }
+        .status-chip.fault .status-dot { background: var(--bad); animation: pulse 1.6s infinite; }
+
+        @keyframes pulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(224,69,75,.45); }
+            50% { box-shadow: 0 0 0 4px rgba(224,69,75,0); }
+        }
+
+        .thumb { width: 44px; height: 30px; border-radius: 7px; object-fit: cover; border: 1px solid var(--line); display: block; }
+
+        .dev-link { font-weight: 700; color: var(--ink); text-decoration: none; }
+        .dev-link:hover { color: var(--accent); }
+
+        .msg { font-size: 11.5px; color: var(--ink-2); line-height: 1.4; }
+        .msg.fault { color: #a72a2f; }
+        .msg.ok { color: #0b6b52; }
+
+        .row-actions { display: flex; gap: 2px; justify-content: flex-end; align-items: center; }
+
+        .icon-btn {
+            background: none; border: 0; cursor: pointer; padding: 6px; border-radius: 8px;
+            color: var(--muted); display: inline-flex; transition: background .15s, color .15s;
+        }
+        .icon-btn:hover { background: #f1ede4; color: var(--ink); }
+        .icon-btn i { width: 15px; height: 15px; }
+        .icon-btn.led { color: #c98b1a; }
+
+        .list-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
+        .list-foot strong { color: var(--ink); font-family: 'IBM Plex Mono', monospace; }
+
+        /* ---------- POVOLENIA ---------- */
+        .perm-card { margin-top: 16px; }
+        .perm-title { font-size: 13px; font-weight: 700; }
+        .perm-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+        .perm-actions { display: flex; gap: 6px; justify-content: flex-end; }
+        .mini-btn {
+            border-radius: 8px; font-size: 10.5px; font-weight: 700; padding: 6px 11px;
+            cursor: pointer; border: 1px solid transparent; font-family: inherit;
+        }
+        .mini-btn.primary { background: var(--accent); color: #fff; }
+        .mini-btn.ghost { background: #fff; border-color: var(--line); color: var(--ink-2); }
+
+        .empty { color: var(--muted); font-size: 12px; padding: 14px 10px; }
+        .empty-block {
+            text-align: center; padding: 46px 16px;
+            border: 1px dashed #e0dacd; border-radius: 14px; background: #fcfbf7;
+        }
+        .empty-block i { width: 26px; height: 26px; color: #b7b1a4; }
+        .empty-block p { font-size: 13px; font-weight: 700; margin-top: 12px; }
+        .empty-block span { display: block; font-size: 11.5px; color: var(--muted); margin-top: 5px; }
+
+        /* ---------- RESET ---------- */
+        .btn.danger { background: #fff; color: var(--bad); border-color: #f0ccd0; }
+        .btn.danger:hover { background: var(--bad-soft); }
+        .btn.danger.active { background: var(--bad); color: #fff; border-color: var(--bad); }
+        .btn-danger-solid { background: var(--bad); color: #fff; }
+        .btn-danger-solid:hover { background: #c9343a; }
+
+        .reset-panel {
+            border: 1px solid #f0ccd0;
+            background: #fff5f5;
+            border-radius: 14px;
+            padding: 13px 15px;
+            margin-bottom: 14px;
+            display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+        }
+        .reset-panel .reset-info { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #8c2429; }
+        .reset-panel .reset-info i { width: 16px; height: 16px; }
+        .reset-panel .reset-actions { margin-left: auto; display: flex; gap: 8px; }
+        .reset-note { flex-basis: 100%; font-size: 10.5px; color: #a8676a; }
+        .toolbar-end { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .reset-col { width: 38px; }
+        .reset-check { width: 16px; height: 16px; accent-color: var(--bad); cursor: pointer; display: block; }
+        tbody tr.selected { background: #fff5f5; }
+
+        .modal-back {
+            position: fixed; inset: 0; background: rgba(20,19,26,.55);
+            display: flex; align-items: center; justify-content: center;
+            padding: 18px; z-index: 500; backdrop-filter: blur(2px);
+        }
+        .modal {
+            background: #fff; border-radius: 20px; padding: 24px;
+            width: 100%; max-width: 420px; border: 1px solid #f0ccd0;
+            box-shadow: 0 24px 60px -20px rgba(0,0,0,.4);
+            text-align: center;
+        }
+        .modal-ico {
+            width: 46px; height: 46px; border-radius: 14px; margin: 0 auto 12px;
+            background: var(--bad-soft); color: var(--bad);
+            display: flex; align-items: center; justify-content: center;
+        }
+        .modal-ico i { width: 22px; height: 22px; }
+        .modal h3 { font-size: 16px; font-weight: 800; margin-bottom: 8px; }
+        .modal p { font-size: 12px; color: var(--ink-2); line-height: 1.55; }
+        .modal-list {
+            text-align: left; margin: 12px 0; max-height: 150px; overflow-y: auto;
+            border: 1px solid var(--line); border-radius: 11px; padding: 9px 11px;
+            font-size: 11px; color: var(--ink-2);
+        }
+        .modal-list div { padding: 3px 0; border-bottom: 1px solid #f4f1ea; }
+        .modal-list div:last-child { border-bottom: 0; }
+        .modal-actions { display: flex; gap: 9px; margin-top: 16px; }
+        .modal-actions .btn { flex: 1; justify-content: center; }
 
         .hidden { display: none !important; }
+
+        /* ---------- RESPONSIVE ---------- */
+        @media (max-width: 1180px) {
+            .tiles { grid-template-columns: repeat(2, 1fr); }
+            .panels { grid-template-columns: 1fr; }
+        }
+
+        @media (max-width: 900px) {
+            .shell { display: block; }
+            .rail {
+                width: auto; height: auto; position: static;
+                padding: 14px 14px 10px; gap: 12px;
+            }
+            .rail-label, .rail-sep { display: none; }
+            .rail-nav { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; }
+            .rail-link { width: auto; white-space: nowrap; padding: 8px 12px; }
+            .rail-link .dot { display: none; }
+            .rail-foot { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+            .who { padding: 8px 10px; }
+            .stage { padding: 18px 14px 32px; }
+            h1 { font-size: 21px; }
+            .field input { width: 150px; }
+        }
+
+        @media (max-width: 560px) {
+            .tiles { grid-template-columns: 1fr; }
+            .split-legend { grid-template-columns: 1fr; }
+            .top-actions { width: 100%; }
+            .btn { flex: 1; justify-content: center; }
+            .field { flex: 1; }
+            .field input { width: 100%; }
+        }
+
+        /* ================= V2 — vizuálny upgrade ================= */
+        body {
+            background:
+                radial-gradient(900px 460px at 4% -10%, rgba(91,75,255,.14), transparent 62%),
+                radial-gradient(780px 430px at 102% -4%, rgba(15,157,118,.12), transparent 60%),
+                radial-gradient(760px 420px at 55% 112%, rgba(217,139,19,.10), transparent 62%),
+                var(--paper);
+            background-attachment: fixed;
+        }
+        .stage { padding: 26px 30px 48px; }
+
+        /* --- hero hlavička --- */
+        .topbar {
+            position: relative; overflow: hidden;
+            background:
+                radial-gradient(620px 260px at 94% -70%, rgba(111,93,255,.85), transparent 72%),
+                radial-gradient(420px 220px at 12% 130%, rgba(15,157,118,.28), transparent 70%),
+                linear-gradient(135deg, #16141d 0%, #1e1a2b 52%, #171320 100%);
+            border: 1px solid rgba(255,255,255,.07);
+            border-radius: 22px; padding: 24px 26px; margin-bottom: 18px;
+            box-shadow: 0 36px 66px -52px rgba(20,19,26,.95), inset 0 1px 0 rgba(255,255,255,.08);
+        }
+        .topbar .eyebrow { color: #a49dc7; letter-spacing: .22em; }
+        .topbar h1 { color: #fff; font-size: 27px; letter-spacing: -.03em; }
+        .topbar .subtitle { color: #b3adc6; }
+        .topbar .btn-accent {
+            background: linear-gradient(135deg, #7a68ff, #4b3bd6);
+            border-color: transparent;
+            box-shadow: 0 16px 30px -16px rgba(111,93,255,.95);
+        }
+        .topbar .btn-accent:hover { filter: brightness(1.06); }
+        .topbar .btn-ghost {
+            background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.16); color: #fff;
+        }
+        .topbar .btn-ghost:hover { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.3); }
+
+        /* --- KPI dlaždice --- */
+        .tiles { gap: 15px; }
+        .tile {
+            border-radius: 20px; padding: 17px 18px 16px;
+            background: linear-gradient(180deg, #fff 0%, #fffdfa 100%);
+            box-shadow: 0 24px 46px -44px rgba(20,19,26,.75);
+            transition: transform .18s ease, box-shadow .18s ease;
+        }
+        .tile:hover { transform: translateY(-2px); box-shadow: 0 32px 50px -40px rgba(20,19,26,.8); }
+        .tile::after {
+            height: 4px; opacity: 1;
+            background: linear-gradient(90deg, var(--tone, var(--accent)), rgba(255,255,255,0) 88%);
+        }
+        .tile-ico {
+            width: 36px; height: 36px; border-radius: 11px;
+            background: var(--tone, var(--accent)); color: #fff;
+            box-shadow: 0 12px 20px -14px var(--tone, var(--accent));
+        }
+        .tile-ico i { width: 17px; height: 17px; }
+        .tile-label { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: #8f8a99; }
+        .tile-val { font-size: 27px; }
+
+        /* --- karty / panely --- */
+        .panels { align-items: start; }
+        .card {
+            position: relative; overflow: hidden;
+            background: linear-gradient(180deg, #fff 0%, #fffdfb 100%);
+            border-radius: 20px;
+            box-shadow: 0 26px 50px -46px rgba(20,19,26,.7);
+        }
+        .card-head { position: relative; }
+        .card-title { display: flex; align-items: center; gap: 9px; }
+        .title-ico {
+            width: 24px; height: 24px; border-radius: 8px; flex-shrink: 0;
+            display: inline-flex; align-items: center; justify-content: center;
+            background: var(--accent-soft); color: var(--accent);
+        }
+        .title-ico.ok { background: var(--ok-soft); color: #0b8a68; }
+        .title-ico.bad { background: var(--bad-soft); color: #cf3a40; }
+        .title-ico i { width: 14px; height: 14px; }
+        .card-tag {
+            font-size: 9.5px; font-weight: 700; color: #a39d8e;
+            letter-spacing: .1em; text-transform: uppercase;
+            background: transparent; padding: 0;
+        }
+        .bar {
+            height: 18px; border-radius: 99px; gap: 2px;
+            box-shadow: inset 0 1px 2px rgba(20,19,26,.09);
+        }
+        .bar .ok { background: linear-gradient(90deg, #19b98a, #0c8f6b); box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+        .bar .bad { background: linear-gradient(90deg, #f06a6f, #cf3339); box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
+        .legend-row {
+            background: linear-gradient(180deg, #fff, #fcfbf8);
+            transition: border-color .16s, transform .16s, box-shadow .16s;
+        }
+        .legend-row:hover { transform: translateY(-1px); box-shadow: 0 12px 22px -20px rgba(20,19,26,.8); }
+        .legend-row:nth-child(1) { background: linear-gradient(135deg, #effaf5, #fff 72%); border-color: #d3ece2; }
+        .legend-row:nth-child(2) { background: linear-gradient(135deg, #fdeff0, #fff 72%); border-color: #f6d8da; }
+        .legend-dot { width: 9px; height: 9px; }
+        .err-track { height: 7px; box-shadow: inset 0 1px 2px rgba(20,19,26,.06); }
+        .err-fill { display: block; height: 100%; }
+
+        /* --- zoznam zariadení --- */
+        .field {
+            height: 40px; box-shadow: 0 10px 20px -20px rgba(20,19,26,.9);
+            transition: border-color .15s, box-shadow .15s;
+        }
+        .field:focus-within { border-color: #cfc7b6; box-shadow: 0 0 0 3px rgba(91,75,255,.10); }
+        .btn { border-radius: 12px; }
+        .table-wrap { margin: 0 -6px; }
+        thead th { padding-bottom: 12px; }
+        tbody td { padding: 13px 10px; }
+        tbody tr[data-status="fault"] { background: linear-gradient(90deg, rgba(224,69,75,.06), transparent 42%); }
+        tbody tr.row-click:hover { background: #fbf8f2; }
+        .thumb {
+            width: 50px; height: 34px; border-radius: 9px; border-color: #efe8da;
+            box-shadow: 0 8px 16px -12px rgba(20,19,26,.9);
+        }
+        .dev-link { font-size: 12.8px; letter-spacing: -.01em; }
+        .status-chip { padding: 5px 10px; letter-spacing: .01em; }
+        .status-chip .status-dot { box-shadow: 0 0 0 3px rgba(255,255,255,.65); }
+
+        /* --- bočný panel --- */
+        .rail {
+            background: linear-gradient(180deg, #131118 0%, #1a1626 58%, #110f18 100%);
+            box-shadow: inset -1px 0 0 rgba(255,255,255,.05);
+        }
+        .rail-link { border-radius: 11px; }
+        .rail-link.active {
+            background: linear-gradient(135deg, rgba(111,93,255,.42), rgba(111,93,255,.16));
+            box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 12px 22px -18px rgba(111,93,255,.9);
+        }
+        .who-mark { background: linear-gradient(135deg, #7a68ff, #4b3bd6); }
+
+        @media (max-width: 900px) {
+            .stage { padding: 16px 14px 34px; }
+            .topbar { border-radius: 18px; padding: 18px; }
+            .topbar h1 { font-size: 22px; }
+        }
+        @media (max-width: 560px) {
+            .tiles { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+            .tile { padding: 13px 13px 12px; border-radius: 16px; }
+            .tile-ico { width: 28px; height: 28px; border-radius: 9px; }
+            .tile-ico i { width: 14px; height: 14px; }
+            .tile-label { font-size: 8.5px; letter-spacing: .04em; }
+            .tile-val { font-size: 20px; }
+            .tile-unit { font-size: 10px; }
+        }
     </style>
 </head>
 <body>
+<script>try{if(localStorage.getItem('elvoRailMini')==='1')document.documentElement.classList.add('rail-mini');}catch(e){}</script>
 
-    <!-- PHP BACKEND: DÁTA Z DB A KATEGÓRIE PRE 2. KOLIESKO -->
+    <!-- PHP BACKEND: DÁTA Z DB A KATEGÓRIE PRE ROZDELENIE CHÝB -->
     <?php
         $base_url = htmlspecialchars($base_path ?? '');
-        $is_manager = !empty($is_manager);
-        $role_label = $is_manager ? 'Manažér' : 'Admin';
+        $role_label = 'Admin';
         $editorRequests = $requests ?? [];
         $rawDevices = $devices ?? [];
 
-        if (empty($rawDevices)) {
-            $devicesList = [
-                [
-                    'id' => 1,
-                    'name' => 'Striedač FTV Hala A (SUN2000-100KTL)',
-                    'serial_number' => 'SN-HW-2101004921',
-                    'status' => 'normal',
-                    'power_kw' => 84.50,
-                    'yield_today_kwh' => 312.40,
-                    'error_code' => 'OK: Menovitá prevádzka bez chýb',
-                    'error_category' => null
-                ],
-                [
-                    'id' => 2,
-                    'name' => 'Striedač FTV Hala B (SUN2000-50KTL)',
-                    'serial_number' => 'SN-HW-2101008872',
-                    'status' => 'fault',
-                    'power_kw' => 0.00,
-                    'yield_today_kwh' => 0.00,
-                    'error_code' => 'E04-BUS: RS485 Komunikačný Timeout',
-                    'error_category' => 'rs485'
-                ],
-                [
-                    'id' => 3,
-                    'name' => 'Riadiaca jednotka Gateway Elvo-CM5',
-                    'serial_number' => 'SN-GW-9048102391',
-                    'status' => 'fault',
-                    'power_kw' => 0.00,
-                    'yield_today_kwh' => 0.00,
-                    'error_code' => 'OFFLINE: Zariadenie neodpovedá na sieť',
-                    'error_category' => 'offline'
-                ],
-                [
-                    'id' => 4,
-                    'name' => 'Striedač FTV Administratíva (SUN2000-30KTL)',
-                    'serial_number' => 'SN-HW-1013901824',
-                    'status' => 'normal',
-                    'power_kw' => 24.20,
-                    'yield_today_kwh' => 98.10,
-                    'error_code' => 'OK: Menovitá prevádzka bez chýb',
-                    'error_category' => null
-                ]
-            ];
-        } else {
-            $devicesList = [];
+        // Realny stav: online podla posledneho kontaktu, nie podla stareho stlpca status
+        $rawDevices = array_map(function ($elvoRow) {
+            $elvoSeen = (int)($elvoRow['comm_ts'] ?? 0);
+            $elvoAge = $elvoSeen > 0 ? (time() - $elvoSeen) : null;
+            $elvoOnline = !empty($elvoRow['real_online']);
+            $elvoErr = (string)($elvoRow['error_code'] ?? ($elvoRow['last_error'] ?? ''));
+            $elvoHasErr = ($elvoErr !== ''
+                && stripos($elvoErr, 'OFFLINE') === false
+                && stripos($elvoErr, 'Menovit') === false
+                && stripos($elvoErr, 'bez ch') === false);
+            if (!$elvoOnline) {
+                $elvoRow['status'] = 'offline';
+                $elvoRow['error_code'] = 'OFFLINE: ' . ($elvoAge === null
+                    ? 'zariadenie sa ešte neozvalo'
+                    : ('bez kontaktu ' . ($elvoAge >= 3600 ? floor($elvoAge / 3600) . ' h' : max(1, floor($elvoAge / 60)) . ' min')));
+                $elvoRow['error_category'] = 'offline';
+            } elseif ($elvoHasErr) {
+                $elvoRow['status'] = 'fault';
+                $elvoRow['error_code'] = $elvoErr;
+            } else {
+                $elvoRow['status'] = 'normal';
+                $elvoRow['error_code'] = 'OK: Menovitá prevádzka bez chýb';
+                $elvoRow['error_category'] = null;
+            }
+            return $elvoRow;
+        }, $rawDevices);
+
+        $devicesList = [];
+        if (!empty($rawDevices)) {
             foreach ($rawDevices as $idx => $row) {
                 $rawStatus = strtolower($row['status'] ?? 'offline');
                 $isNormal = ($rawStatus === 'normal' || $rawStatus === 'ok');
@@ -401,11 +661,20 @@
                     'power_kw' => (float)($row['power_ac'] ?? $row['power_kw'] ?? 0),
                     'yield_today_kwh' => (float)($row['yield_today_kwh'] ?? 0),
                     'total_kwh' => (float)($row['total_kwh'] ?? 0),
+                    'ip_address' => (string)($row['ip_address'] ?? ''),
                     'error_code' => $errFromDb,
                     'error_category' => $cat
                 ];
             }
         }
+
+        // Poruchove zariadenia idu v zozname navrch
+        usort($devicesList, function ($a, $b) {
+            $rankA = ($a['status'] === 'normal') ? 1 : 0;
+            $rankB = ($b['status'] === 'normal') ? 1 : 0;
+            if ($rankA !== $rankB) return $rankA <=> $rankB;
+            return strcasecmp($a['name'], $b['name']);
+        });
 
         $totalDevs = count($devicesList);
         $countNormal = 0;
@@ -431,392 +700,423 @@
             $sumDailyYield += $dev['yield_today_kwh'];
             $sumTotalKwh += (float)($dev['total_kwh'] ?? 0);
         }
-        // Celková produkcia: skutočná hodnota z DB, žiadne natvrdo zadané číslo.
+        // Celková produkcia: skutočná hodnota z DB.
         $sumTotalMwh = $sumTotalKwh / 1000;
 
-        // 2. Koliesko = 100% tvoria iba chyby!
-        $totalErrors = max($countFault, 1);
-        $pctRs485 = ($errRs485 / $totalErrors) * 251.2;
-        $pctOffline = ($errOffline / $totalErrors) * 251.2;
-        $pctOther = ($errOther / $totalErrors) * 251.2;
+        $shareNormal = $totalDevs > 0 ? ($countNormal / $totalDevs) * 100 : 0;
+        $shareFault = $totalDevs > 0 ? ($countFault / $totalDevs) * 100 : 0;
+        $shareRs485 = $countFault > 0 ? ($errRs485 / $countFault) * 100 : 0;
+        $shareOffline = $countFault > 0 ? ($errOffline / $countFault) * 100 : 0;
+        $shareOther = $countFault > 0 ? ($errOther / $countFault) * 100 : 0;
+        $userInitial = strtoupper(substr((string)($_SESSION['username'] ?? 'R'), 0, 1));
     ?>
 
-    <!-- 1. HORNÁ LIŠTA -->
-    <header class="fs-nav">
-        <div class="fs-nav-left">
-            <a href="<?php echo $base_url; ?>/dashboard">
-                <img src="/templates/ElvosolarLogo1.png" alt="Elvosolar Logo" class="fs-brand-img">
+    <div class="shell">
+
+        <!-- ĽAVÝ PANEL -->
+        <aside class="rail">
+            <button class="rail-toggle" onclick="toggleRail()" title="Zbaliť / rozbaliť menu" aria-label="Zbaliť menu">
+                <i data-lucide="chevrons-left"></i>
+            </button>
+            <a href="<?php echo $base_url; ?>/dashboard" class="brand">
+                <img src="/templates/ElvosolarLogo1.png" alt="Elvosolar">
             </a>
-            <span class="fs-nav-divider">|</span>
-            <div style="font-size:13px;font-weight:700;color:#e2e8f0;display:flex;align-items:center;gap:6px;">
-                <i data-lucide="layout-grid" style="width:16px;height:16px;color:#38bdf8;"></i> Riadiace centrum zariadení
-            </div>
 
-            <nav class="fs-menu-links">
-                <button onclick="location.reload()" class="fs-menu-link active">
-                    <i data-lucide="cpu" style="width:14px;height:14px;"></i> Domov
-                </button>
-                <a href="<?php echo $base_url; ?>/dashboard" class="fs-menu-link" style="color:#38bdf8;">
-                    <i data-lucide="layout-dashboard" style="width:14px;height:14px;"></i> Dashboard
-                </a>
-                <a href="<?php echo $base_url; ?>/setup" class="fs-menu-link" style="color:#34d399;">
-                    <i data-lucide="plus-circle" style="width:14px;height:14px;"></i> Pridať zariadenie
-                </a>
-                <?php if (!$is_manager): ?>
-                <a href="<?php echo $base_url; ?>/navstevnost" class="fs-menu-link" style="color:#a78bfa;">
-                    <i data-lucide="bar-chart-3" style="width:14px;height:14px;"></i> Návštevnosť
-                </a>
-                <?php endif; ?>
-            </nav>
-        </div>
-
-        <div class="fs-nav-right">
-            <div class="admin-badge-btn">
-                <i data-lucide="shield-check" style="width:15px;height:15px;color:#38bdf8;"></i>
-                <span><?php echo $role_label; ?> (<?php echo htmlspecialchars($_SESSION['username'] ?? 'Root'); ?>)</span>
-            </div>
-            <a href="<?php echo $base_url; ?>/logout" style="color:#ef4444;text-decoration:none;display:flex;align-items:center;gap:4px;font-size:12px;font-weight:700;padding:6px 10px;">
-                <i data-lucide="log-out" style="width:14px;height:14px;"></i> Odhlásiť
-            </a>
-        </div>
-    </header>
-
-    <?php if ($is_manager): ?>
-    <!-- Manažér: všetko ako admin okrem návštevnosti, úpravy povolené bez kódu -->
-    <div style="background:#0b3b2e;border-bottom:1px solid rgba(16,185,129,0.35);color:#a7f3d0;padding:10px 24px;font-size:12px;font-weight:700;display:flex;align-items:center;gap:8px;">
-        <i data-lucide="briefcase" style="width:15px;height:15px;"></i>
-        Režim Manažér — rovnaký prehľad ako admin (bez návštevnosti). Zariadenia a nastavenia môžeš upravovať bez kódu.
-    </div>
-    <?php else: ?>
-    <!-- Admin: úpravy sa odomykajú kódom -->
-    <div style="background:<?php echo elvo_admin_edit_locked() ? '#4a1d1d' : '#0b3b2e'; ?>;border-bottom:1px solid <?php echo elvo_admin_edit_locked() ? 'rgba(239,68,68,0.35)' : 'rgba(16,185,129,0.35)'; ?>;color:<?php echo elvo_admin_edit_locked() ? '#fecaca' : '#a7f3d0'; ?>;padding:10px 24px;font-size:12px;font-weight:700;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <?php if (elvo_admin_edit_locked()): ?>
-            <i data-lucide="lock" style="width:15px;height:15px;"></i>
-            <span>Úpravy sú zamknuté — zadaj admin kód:</span>
-            <form method="post" action="<?php echo $base_url; ?>/admin/unlock" style="display:flex;gap:8px;align-items:center;margin:0;">
-                <input type="hidden" name="back" value="/">
-                <input type="password" name="code" placeholder="Admin kód" autocomplete="off" style="background:#020617;border:1px solid #475569;color:#fff;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;">
-                <button type="submit" style="background:#0891b2;border:0;color:#fff;border-radius:8px;padding:6px 14px;font-size:11px;font-weight:900;cursor:pointer;">ODOMKNÚŤ</button>
-            </form>
-        <?php else: ?>
-            <i data-lucide="unlock" style="width:15px;height:15px;"></i>
-            <span>Úpravy sú odomknuté (do <?php echo date('H:i', elvo_admin_edit_until()); ?>).</span>
-            <form method="post" action="<?php echo $base_url; ?>/admin/lock" style="margin:0;">
-                <input type="hidden" name="back" value="/">
-                <button type="submit" style="background:transparent;border:1px solid #64748b;color:#e2e8f0;border-radius:8px;padding:5px 12px;font-size:11px;font-weight:800;cursor:pointer;">ZAMKNÚŤ</button>
-            </form>
-        <?php endif; ?>
-    </div>
-    <?php endif; ?>
-
-    <!-- 2. DARK HERO (1. Koliesko = Všetky zariadenia, 2. Koliesko = IBA CHYBY) -->
-    <section class="fs-hero">
-        <div class="fs-hero-inner">
-
-            <!-- Stĺpec 1: Výkon & Energetika -->
             <div>
-                <div class="fs-section-title">
-                    <i data-lucide="zap" style="width:15px;height:15px;color:#38bdf8;"></i>
-                    <span>Výkon & Energetika</span>
+                <div class="rail-label">Prehľad</div>
+                <nav class="rail-nav">
+                    <button onclick="location.reload()" class="rail-link active">
+                        <i data-lucide="cpu"></i> Admin menu
+                        <span class="dot"></span>
+                    </button>
+                    <a href="<?php echo $base_url; ?>/monitoring" class="rail-link">
+                        <i data-lucide="activity"></i> Monitoring
+                    </a>
+                    <a href="<?php echo $base_url; ?>/dashboard" class="rail-link">
+                        <i data-lucide="layout-dashboard"></i> User menu
+                    </a>
+                    <a href="<?php echo $base_url; ?>/setup" class="rail-link">
+                        <i data-lucide="plus-circle"></i> Pridať zariadenie
+                    </a>
+                    <a href="<?php echo $base_url; ?>/navstevnost" class="rail-link">
+                        <i data-lucide="bar-chart-3"></i> Návštevnosť
+                    </a>
+                </nav>
+            </div>
+
+            <div class="rail-sep"></div>
+
+            <div class="rail-foot">
+                <div class="who">
+                    <div class="who-mark"><?php echo htmlspecialchars($userInitial); ?></div>
+                    <div>
+                        <div class="who-name"><?php echo htmlspecialchars($_SESSION['username'] ?? 'Root'); ?></div>
+                        <div class="who-role"><?php echo $role_label; ?></div>
+                    </div>
                 </div>
-                <div class="fs-kpi-grid">
-                    <div class="fs-kpi-item">
-                        <div class="fs-kpi-circle-icon"><i data-lucide="activity"></i></div>
-                        <div>
-                            <div>
-                                <span class="fs-kpi-val"><?php echo number_format($sumLivePower, 2, ',', ' '); ?></span>
-                                <span class="fs-kpi-unit">kW</span>
-                            </div>
-                            <div class="fs-kpi-label">Aktuálny celkový výkon</div>
-                        </div>
-                    </div>
+                <a href="<?php echo $base_url; ?>/logout" class="rail-out">
+                    <i data-lucide="log-out" style="width:14px;height:14px;"></i> Odhlásiť sa
+                </a>
+            </div>
+        </aside>
 
-                    <div class="fs-kpi-item">
-                        <div class="fs-kpi-circle-icon"><i data-lucide="sun"></i></div>
-                        <div>
-                            <div>
-                                <span class="fs-kpi-val"><?php echo number_format($sumDailyYield, 2, ',', ' '); ?></span>
-                                <span class="fs-kpi-unit">kWh</span>
-                            </div>
-                            <div class="fs-kpi-label">Výnos dnes celkom</div>
-                        </div>
-                    </div>
+        <!-- HLAVNÁ ČASŤ -->
+        <div class="stage">
 
-                    <div class="fs-kpi-item">
-                        <div class="fs-kpi-circle-icon"><i data-lucide="euro"></i></div>
-                        <div>
-                            <div>
-                                <span class="fs-kpi-val"><?php echo number_format($sumDailyYield * 0.14, 2, ',', ' '); ?></span>
-                                <span class="fs-kpi-unit">€</span>
-                            </div>
-                            <div class="fs-kpi-label">Dnešná úspora / výnos</div>
-                        </div>
-                    </div>
-
-                    <div class="fs-kpi-item">
-                        <div class="fs-kpi-circle-icon"><i data-lucide="database"></i></div>
-                        <div>
-                            <div>
-                                <span class="fs-kpi-val"><?php echo number_format($sumTotalMwh, 2, ',', ' '); ?></span>
-                                <span class="fs-kpi-unit">MWh</span>
-                            </div>
-                            <div class="fs-kpi-label">Celková produkcia FTV</div>
-                        </div>
-                    </div>
+            <div class="topbar">
+                <div>
+                    <div class="eyebrow">Zariadenia</div>
+                    <h1>Admin menu</h1>
+                    <div class="subtitle">Stav, výkon a diagnostika všetkých lokalít na jednom mieste.</div>
+                </div>
+                <div class="top-actions">
+                    <a href="<?php echo $base_url; ?>/setup" class="btn btn-accent">
+                        <i data-lucide="plus-circle"></i> Pridať zariadenie
+                    </a>
+                    <button class="btn btn-ghost" onclick="location.reload()">
+                        <i data-lucide="rotate-cw"></i> Obnoviť
+                    </button>
                 </div>
             </div>
 
-            <!-- Stĺpec 2: 1. Koliesko = Celkový stav zariadení -->
-            <div>
-                <div class="fs-section-title">
-                    <i data-lucide="pie-chart" style="width:15px;height:15px;color:#38bdf8;"></i>
-                    <span>Celkový stav zariadení</span>
-                </div>
-                <div class="fs-donut-panel">
-                    <div class="fs-donut-wrapper">
-                        <svg viewBox="0 0 100 100" style="transform: rotate(-90deg); width:100%; height:100%;">
-                            <circle cx="50" cy="50" r="40" fill="transparent" stroke="rgba(255,255,255,0.1)" stroke-width="12"></circle>
-                            <circle cx="50" cy="50" r="40" fill="transparent" stroke="#ef4444" stroke-width="12"
-                                    stroke-dasharray="251.2"
-                                    stroke-dashoffset="<?php echo 251.2 - (($countFault / max($totalDevs, 1)) * 251.2); ?>"></circle>
-                            <circle cx="50" cy="50" r="40" fill="transparent" stroke="#10b981" stroke-width="12"
-                                    stroke-dasharray="251.2"
-                                    stroke-dashoffset="<?php echo 251.2 - (($countNormal / max($totalDevs, 1)) * 251.2); ?>"
-                                    style="transform: rotate(<?php echo ($countFault / max($totalDevs, 1)) * 360; ?>deg); transform-origin: center;"></circle>
-                        </svg>
-                        <div class="fs-donut-center-text">
-                            <span class="fs-donut-center-val"><?php echo $totalDevs; ?></span>
-                            <span class="fs-donut-center-sub">Spolu</span>
-                        </div>
+            <!-- KPI DLAŽDICE -->
+            <section class="tiles">
+                <div class="tile" style="--tone:#5b4bff;--tone-soft:#eeebff;">
+                    <div class="tile-head">
+                        <span class="tile-label">Aktuálny výkon</span>
+                        <span class="tile-ico"><i data-lucide="activity"></i></span>
                     </div>
-
-                    <div class="fs-legend-list">
-                        <div class="fs-legend-item" onclick="filterByStatus('normal')">
-                            <div><span class="fs-legend-dot" style="background:#10b981;"></span> V prevádzke (Online)</div>
-                            <strong style="color:#10b981;font-family:'JetBrains Mono';"><?php echo $countNormal; ?></strong>
-                        </div>
-                        <div class="fs-legend-item" onclick="filterByStatus('fault')">
-                            <div><span class="fs-legend-dot" style="background:#ef4444;"></span> Porucha / Výpadok</div>
-                            <strong style="color:#ef4444;font-family:'JetBrains Mono';"><?php echo $countFault; ?></strong>
-                        </div>
+                    <div>
+                        <span class="tile-val"><?php echo number_format($sumLivePower, 2, ',', ' '); ?></span>
+                        <span class="tile-unit">kW</span>
                     </div>
                 </div>
-            </div>
 
-            <!-- Stĺpec 3: 2. KOLIESKO = ROZDELENIE IBA V RÁMCI VŠETKÝCH ERROROV! -->
-            <div>
-                <div class="fs-section-title">
-                    <i data-lucide="alert-triangle" style="width:15px;height:15px;color:#f87171;"></i>
-                    <span>Rozdelenie typov chýb (Iba errory)</span>
+                <div class="tile" style="--tone:#d98b13;--tone-soft:#fdf3e2;">
+                    <div class="tile-head">
+                        <span class="tile-label">Výnos dnes</span>
+                        <span class="tile-ico"><i data-lucide="sun"></i></span>
+                    </div>
+                    <div>
+                        <span class="tile-val"><?php echo number_format($sumDailyYield, 2, ',', ' '); ?></span>
+                        <span class="tile-unit">kWh</span>
+                    </div>
                 </div>
-                <div class="fs-donut-panel">
-                    <div class="fs-donut-wrapper">
-                        <svg viewBox="0 0 100 100" style="transform: rotate(-90deg); width:100%; height:100%;">
-                            <circle cx="50" cy="50" r="40" fill="transparent" stroke="rgba(255,255,255,0.1)" stroke-width="12"></circle>
-                            <?php if ($countFault > 0): ?>
-                                <!-- Segment 1: RS485 (Červená) -->
-                                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#ef4444" stroke-width="12"
-                                        stroke-dasharray="251.2"
-                                        stroke-dashoffset="<?php echo 251.2 - $pctRs485; ?>"></circle>
 
-                                <!-- Segment 2: Offline (Oranžová) -->
-                                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#f97316" stroke-width="12"
-                                        stroke-dasharray="251.2"
-                                        stroke-dashoffset="<?php echo 251.2 - $pctOffline; ?>"
-                                        style="transform: rotate(<?php echo ($pctRs485 / 251.2) * 360; ?>deg); transform-origin: center;"></circle>
+                <div class="tile" style="--tone:#0f9d76;--tone-soft:#e6f7f1;">
+                    <div class="tile-head">
+                        <span class="tile-label">Dnešná úspora</span>
+                        <span class="tile-ico"><i data-lucide="euro"></i></span>
+                    </div>
+                    <div>
+                        <span class="tile-val"><?php echo number_format($sumDailyYield * 0.14, 2, ',', ' '); ?></span>
+                        <span class="tile-unit">€</span>
+                    </div>
+                </div>
 
-                                <!-- Segment 3: Ostatné (Žltá) -->
-                                <?php if ($errOther > 0): ?>
-                                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#eab308" stroke-width="12"
-                                        stroke-dasharray="251.2"
-                                        stroke-dashoffset="<?php echo 251.2 - $pctOther; ?>"
-                                        style="transform: rotate(<?php echo (($pctRs485 + $pctOffline) / 251.2) * 360; ?>deg); transform-origin: center;"></circle>
-                                <?php endif; ?>
-                            <?php else: ?>
-                                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#10b981" stroke-width="12"></circle>
-                            <?php endif; ?>
-                        </svg>
-                        <div class="fs-donut-center-text">
-                            <span class="fs-donut-center-val" style="color:<?php echo $countFault > 0 ? '#f87171' : '#10b981'; ?>;">
-                                <?php echo $countFault; ?>
-                            </span>
-                            <span class="fs-donut-center-sub">Chýb spolu</span>
-                        </div>
+                <div class="tile" style="--tone:#3f4652;--tone-soft:#eef0f3;">
+                    <div class="tile-head">
+                        <span class="tile-label">Celková produkcia</span>
+                        <span class="tile-ico"><i data-lucide="database"></i></span>
+                    </div>
+                    <div>
+                        <span class="tile-val"><?php echo number_format($sumTotalMwh, 2, ',', ' '); ?></span>
+                        <span class="tile-unit">MWh</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- STAV + CHYBY -->
+            <section class="panels">
+                <div class="card">
+                    <div class="card-head">
+                        <div class="card-title"><span class="title-ico ok"><i data-lucide="activity"></i></span> Stav zariadení</div>
+                        <div class="card-tag"><?php echo $totalDevs; ?> celkom</div>
                     </div>
 
-                    <div class="fs-legend-list">
-                        <?php if ($countFault > 0): ?>
-                            <div class="fs-legend-item" onclick="filterByKeyword('RS485')">
-                                <div><span class="fs-legend-dot" style="background:#ef4444;"></span> RS485 Timeout</div>
-                                <strong style="color:#ef4444;font-family:'JetBrains Mono';"><?php echo $errRs485; ?> (<?php echo round(($errRs485/$countFault)*100); ?>%)</strong>
-                            </div>
-                            <div class="fs-legend-item" onclick="filterByKeyword('OFFLINE')">
-                                <div><span class="fs-legend-dot" style="background:#f97316;"></span> Zariadenie offline</div>
-                                <strong style="color:#f97316;font-family:'JetBrains Mono';"><?php echo $errOffline; ?> (<?php echo round(($errOffline/$countFault)*100); ?>%)</strong>
-                            </div>
-                            <?php if ($errOther > 0): ?>
-                            <div class="fs-legend-item">
-                                <div><span class="fs-legend-dot" style="background:#eab308;"></span> Iné poruchy</div>
-                                <strong style="color:#eab308;font-family:'JetBrains Mono';"><?php echo $errOther; ?></strong>
-                            </div>
-                            <?php endif; ?>
-                        <?php else: ?>
-                            <div class="fs-legend-item">
-                                <div><span class="fs-legend-dot" style="background:#10b981;"></span> Žiadne aktívne chyby</div>
-                                <strong style="color:#10b981;">0%</strong>
-                            </div>
+                    <div class="bar">
+                        <span class="ok" style="width:<?php echo round($shareNormal, 2); ?>%"></span>
+                        <span class="bad" style="width:<?php echo round($shareFault, 2); ?>%"></span>
+                    </div>
+
+                    <div class="split-legend">
+                        <div class="legend-row" onclick="filterByStatus('normal')">
+                            <span class="legend-dot" style="background:var(--ok);"></span>
+                            <span class="legend-name">V prevádzke</span>
+                            <span class="legend-val" style="color:var(--ok);"><?php echo $countNormal; ?></span>
+                        </div>
+                        <div class="legend-row" onclick="filterByStatus('fault')">
+                            <span class="legend-dot" style="background:var(--bad);"></span>
+                            <span class="legend-name">Porucha / výpadok</span>
+                            <span class="legend-val" style="color:var(--bad);"><?php echo $countFault; ?></span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-head">
+                        <div class="card-title"><span class="title-ico bad"><i data-lucide="alert-triangle"></i></span> Diagnostika chýb</div>
+                        <div class="card-tag">iba aktívne chyby</div>
+                    </div>
+
+                    <div class="big-number" style="color:<?php echo $countFault > 0 ? 'var(--bad)' : 'var(--ok)'; ?>;"><?php echo $countFault; ?></div>
+                    <div class="big-caption"><?php echo $countFault > 0 ? 'zariadení hlási problém' : 'žiadna aktívna chyba'; ?></div>
+
+                    <?php if ($countFault > 0): ?>
+                    <div class="err-list">
+                        <div class="err-row" onclick="filterByKeyword('RS485')" style="cursor:pointer;">
+                            <span class="legend-name">RS485 timeout</span>
+                            <span class="err-track"><span class="err-fill" style="width:<?php echo round($shareRs485, 1); ?>%;background:var(--bad);"></span></span>
+                            <span class="err-val"><?php echo $errRs485; ?> · <?php echo round($shareRs485); ?>%</span>
+                        </div>
+                        <div class="err-row" onclick="filterByKeyword('OFFLINE')" style="cursor:pointer;">
+                            <span class="legend-name">Offline</span>
+                            <span class="err-track"><span class="err-fill" style="width:<?php echo round($shareOffline, 1); ?>%;background:var(--warn);"></span></span>
+                            <span class="err-val"><?php echo $errOffline; ?> · <?php echo round($shareOffline); ?>%</span>
+                        </div>
+                        <?php if ($errOther > 0): ?>
+                        <div class="err-row">
+                            <span class="legend-name">Iné poruchy</span>
+                            <span class="err-track"><span class="err-fill" style="width:<?php echo round($shareOther, 1); ?>%;background:#9a93a3;"></span></span>
+                            <span class="err-val"><?php echo $errOther; ?> · <?php echo round($shareOther); ?>%</span>
+                        </div>
                         <?php endif; ?>
                     </div>
+                    <?php else: ?>
+                    <div class="err-list">
+                        <div class="err-row">
+                            <span class="legend-name">Všetko v poriadku</span>
+                            <span class="err-track"><span class="err-fill" style="width:100%;background:var(--ok);"></span></span>
+                            <span class="err-val">0 %</span>
+                        </div>
+                    </div>
+                    <?php endif; ?>
                 </div>
-            </div>
+            </section>
+
+            <!-- ZOZNAM ZARIADENÍ -->
+            <section class="card">
+                <div class="card-head" style="margin-bottom:14px;">
+                    <div class="card-title"><span class="title-ico"><i data-lucide="server"></i></span> Zariadenia</div>
+                    <div class="card-tag"><?php echo $totalDevs; ?> v systéme</div>
+                </div>
+                <div id="resetPanel" class="reset-panel hidden">
+                    <div class="reset-info">
+                        <i data-lucide="alert-triangle"></i>
+                        <span>Vymazanie z DB — vybraných: <strong id="resetCount">0</strong></span>
+                    </div>
+                    <div class="reset-actions">
+                        <button class="btn btn-danger-solid" onclick="askResetSelected()">
+                            <i data-lucide="trash-2"></i> Vymazať vybrané
+                        </button>
+                        <button class="btn btn-ghost" onclick="toggleResetMode(false)">
+                            <i data-lucide="x"></i> Zrušiť
+                        </button>
+                    </div>
+                    <div class="reset-note">Vymaže sa databáza priamo v zariadení aj záznam z databázy. Túto akciu nie je možné vrátiť.</div>
+                </div>
+
+                <div class="toolbar">
+                    <label class="field">
+                        <i data-lucide="search"></i>
+                        <input type="text" id="filterKeyword" placeholder="Názov, SN alebo chyba…" oninput="applyFilters()">
+                    </label>
+
+                    <label class="field">
+                        <i data-lucide="sliders-horizontal"></i>
+                        <select id="filterStatus" onchange="applyFilters()">
+                            <option value="">Všetky stavy</option>
+                            <option value="normal">Iba v prevádzke</option>
+                            <option value="fault">Iba s chybou</option>
+                        </select>
+                    </label>
+
+                    <button class="btn btn-ghost" onclick="resetFilters()">
+                        <i data-lucide="x"></i> Zrušiť filtre
+                    </button>
+
+                    <div class="toolbar-end">
+                        <button class="btn btn-ghost" id="btnUpdateDevices" onclick="askUpdateDevices()">
+                            <i data-lucide="refresh-cw"></i> Aktualizovať FW
+                        </button>
+                        <button class="btn danger" id="btnResetMode" onclick="toggleResetMode()">
+                            <i data-lucide="trash-2"></i> Vymazať z DB
+                        </button>
+                    </div>
+                </div>
+
+                <?php if (empty($devicesList)): ?>
+                <div class="empty-block">
+                    <i data-lucide="inbox"></i>
+                    <p>Zatiaľ tu nie sú žiadne zariadenia</p>
+                    <span>Pridaj ich tlačidlom „Pridať zariadenie“ — potom sa tu zobrazia.</span>
+                </div>
+                <?php else: ?>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th class="reset-col" style="display:none;">Výber</th>
+                                <th style="width:118px;">Stav</th>
+                                <th style="width:60px;">Náhľad</th>
+                                <th>Zariadenie</th>
+                                <th>Sériové číslo</th>
+                                <th>IP adresa</th>
+                                <th>Diagnostika</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sitesTableBody">
+                            <?php foreach ($devicesList as $dev):
+                                $st = $dev['status'];
+                                $isNormal = ($st === 'normal');
+                                $errText = $dev['error_code'];
+                                $power = number_format($dev['power_kw'], 2, ',', ' ') . ' kW';
+                                $yield = number_format($dev['yield_today_kwh'], 2, ',', ' ') . ' kWh';
+                                $deviceLink = "admin_device.html?id=" . urlencode($dev['id']);
+                            ?>
+                            <tr class="row-click" onclick="location.href='<?php echo $deviceLink; ?>'"
+                                data-status="<?php echo $st; ?>"
+                                data-name="<?php echo htmlspecialchars(strtolower($dev['name'])); ?>"
+                                data-sn="<?php echo htmlspecialchars(strtolower($dev['serial_number'])); ?>"
+                                data-err="<?php echo htmlspecialchars(strtolower($errText)); ?>">
+                                <td class="reset-col" style="display:none;">
+                                    <input type="checkbox" class="reset-check" value="<?php echo (int)$dev['id']; ?>"
+                                           data-name="<?php echo htmlspecialchars($dev['name']); ?>"
+                                           onclick="event.stopPropagation()"
+                                           onchange="updateResetCount(this)">
+                                </td>
+                                <td>
+                                    <span class="status-chip <?php echo $isNormal ? 'normal' : 'fault'; ?>">
+                                        <span class="status-dot"></span>
+                                        <?php echo $isNormal ? 'Online' : 'Chyba'; ?>
+                                    </span>
+                                </td>
+                                <td>
+                                    <img src="/templates/Fotovoltika1.jpg" alt="Náhľad zariadenia" class="thumb">
+                                </td>
+                                <td>
+                                    <a href="<?php echo $deviceLink; ?>" class="dev-link"><?php echo htmlspecialchars($dev['name']); ?></a>
+                                </td>
+                                <td class="mono" style="color:var(--muted);"><?php echo htmlspecialchars($dev['serial_number']); ?></td>
+                                <td class="mono"><?php echo htmlspecialchars(($dev['ip_address'] ?? '') !== '' ? $dev['ip_address'] : '—'); ?></td>
+                                <td>
+                                    <div class="msg <?php echo $isNormal ? 'ok' : 'fault'; ?>"><?php echo htmlspecialchars($errText); ?></div>
+                                </td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <?php endif; ?>
+
+                <div class="list-foot">
+                    <div>Zobrazených zariadení: <strong id="footerCount"><?php echo count($devicesList); ?></strong></div>
+                </div>
+            </section>
+
+            <!-- POVOLENIA EDITORA -->
+            <?php if (!empty($is_admin)): ?>
+            <section class="card perm-card">
+                <div class="card-head" style="margin-bottom:8px;">
+                    <div>
+                        <div class="perm-title">Povolenia editora</div>
+                        <div class="perm-sub">Editor môže upraviť zariadenie len po schválení. Povolenie platí 24 hodín.</div>
+                    </div>
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Editor</th>
+                                <th>Zariadenie</th>
+                                <th>Stav</th>
+                                <th>Platnosť</th>
+                                <th style="text-align:right;">Akcia</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php if (empty($editorRequests)): ?>
+                                <tr><td colspan="5" class="empty">Žiadne žiadosti.</td></tr>
+                            <?php else: foreach ($editorRequests as $er):
+                                $erGranted = (($er['status'] ?? '') === 'approved') && !empty($er['granted_until']) && strtotime((string)$er['granted_until']) > time();
+                                $erPending = (($er['status'] ?? '') === 'pending');
+                            ?>
+                                <tr>
+                                    <td style="font-weight:700;"><?php echo $is_admin ? ('Editor #' . (int)$er['editor_id']) : htmlspecialchars((string)($er['editor_name'] ?? ('Editor #' . (int)$er['editor_id']))); ?></td>
+                                    <td><?php echo htmlspecialchars((string)($er['device_name'] ?? ('Zariadenie #' . (int)$er['device_id']))); ?></td>
+                                    <td><?php echo $erGranted ? '✅ Povolené' : ($erPending ? '⏳ Čaká' : '🚫 Zamietnuté'); ?></td>
+                                    <td class="mono"><?php echo $erGranted ? date('d.m. H:i', strtotime((string)$er['granted_until'])) : '—'; ?></td>
+                                    <td>
+                                        <form method="post" action="<?php echo $base_url; ?>/editor/perm" class="perm-actions">
+                                            <input type="hidden" name="csrf" value="<?php echo htmlspecialchars(elvo_admin_csrf()); ?>">
+                                            <input type="hidden" name="id" value="<?php echo (int)$er['id']; ?>">
+                                            <?php if ($erPending): ?>
+                                                <button name="action" value="approve" class="mini-btn primary">Povoliť 24h</button>
+                                                <button name="action" value="reject" class="mini-btn ghost">Zamietnuť</button>
+                                            <?php elseif ($erGranted): ?>
+                                                <button name="action" value="revoke" class="mini-btn ghost">Odobrať</button>
+                                            <?php else: ?>
+                                                <button name="action" value="approve" class="mini-btn primary">Povoliť 24h</button>
+                                            <?php endif; ?>
+                                        </form>
+                                    </td>
+                                </tr>
+                            <?php endforeach; endif; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            <?php endif; ?>
 
         </div>
-    </section>
+    </div>
 
-    <!-- 3. TABUĽKA ZARIADENÍ (KLIKNUTIE OTVÁRA admin_device.html) -->
-    <main class="fs-main-content">
-        <div class="fs-card-table">
-
-            <div class="fs-filter-bar">
-                <input type="text" id="filterKeyword" placeholder="Hľadať podľa názvu, SN alebo chyby..." class="fs-input" style="min-width: 320px;" oninput="applyFilters()">
-
-                <select id="filterStatus" class="fs-select" onchange="applyFilters()">
-                    <option value="">Všetky stavy (Všetko)</option>
-                    <option value="normal">Iba v norme (🟢 Online)</option>
-                    <option value="fault">Iba s chybou (🔴 Poruchy)</option>
-                </select>
-
-                <div style="margin-left:auto;display:flex;gap:10px;align-items:center;">
-                    <a href="<?php echo $base_url; ?>/setup" style="display:inline-flex;align-items:center;gap:8px;background:linear-gradient(135deg,#10b981,#059669);color:#fff;text-decoration:none;font-weight:800;font-size:12px;padding:10px 18px;border-radius:10px;box-shadow:0 4px 14px rgba(16,185,129,0.35);transition:all 0.2s;" onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 6px 20px rgba(16,185,129,0.45)'" onmouseout="this.style.transform='';this.style.boxShadow='0 4px 14px rgba(16,185,129,0.35)'">
-                        <i data-lucide="plus-circle" style="width:16px;height:16px;"></i> PRIDAŤ NOVÉ ZARIADENIE
-                    </a>
-                    <button class="fs-btn-primary" onclick="applyFilters()"><i data-lucide="search" style="width:14px;height:14px;"></i> Hľadať</button>
-                    <button class="fs-btn-secondary" onclick="resetFilters()">Reset</button>
-                </div>
+    <!-- DRUHÉ POTVRDENIE RESETU -->
+    <div id="resetModal" class="modal-back hidden">
+        <div class="modal">
+            <div class="modal-ico"><i data-lucide="trash-2"></i></div>
+            <h3>Naozaj natrvalo vymazať?</h3>
+            <p>Vymaže sa <strong>databáza priamo v zariadení</strong> aj <strong>záznam zariadenia z databázy</strong>. Táto akcia sa nedá vrátiť.</p>
+            <div class="modal-list" id="resetModalList"></div>
+            <div class="modal-actions">
+                <button class="btn btn-ghost" onclick="closeResetModal()">
+                    <i data-lucide="x"></i> NIE, NECHAŤ
+                </button>
+                <button class="btn btn-danger-solid" id="resetConfirmBtn" onclick="doResetSelected()">
+                    <i data-lucide="trash-2"></i> ÁNO, VYMAZAŤ
+                </button>
             </div>
-
-            <table class="fs-table">
-                <thead>
-                    <tr>
-                        <th style="width:60px;">Stav</th>
-                        <th style="width:70px;">Náhľad</th>
-                        <th>Názov zariadenia (Klik pre admin_device)</th>
-                        <th>Sériové číslo (SN)</th>
-                        <th>Výkon / Dnešná výroba</th>
-                        <th>Diagnostické hlásenie z DB</th>
-                        <th style="text-align:right;">Správa</th>
-                    </tr>
-                </thead>
-                <tbody id="sitesTableBody">
-                    <?php foreach ($devicesList as $dev):
-                        $st = $dev['status'];
-                        $isNormal = ($st === 'normal');
-                        $errText = $dev['error_code'];
-                        $power = number_format($dev['power_kw'], 2, ',', ' ') . ' kW';
-                        $yield = number_format($dev['yield_today_kwh'], 2, ',', ' ') . ' kWh';
-                        $deviceLink = "admin_device.html?id=" . urlencode($dev['id']);
-                    ?>
-                    <tr data-status="<?php echo $st; ?>"
-                        data-name="<?php echo htmlspecialchars(strtolower($dev['name'])); ?>"
-                        data-sn="<?php echo htmlspecialchars(strtolower($dev['serial_number'])); ?>"
-                        data-err="<?php echo htmlspecialchars(strtolower($errText)); ?>">
-                        <td>
-                            <span class="fs-status-dot <?php echo $isNormal ? 'normal' : 'fault'; ?>" title="<?php echo $isNormal ? 'Online' : 'Chyba'; ?>"></span>
-                        </td>
-                        <td>
-                            <img src="/templates/Fotovoltika1.jpg" alt="Zariadenie" class="fs-site-thumb">
-                        </td>
-                        <td>
-                            <!-- OTVÁRA admin_device.html -->
-                            <a href="<?php echo $deviceLink; ?>" class="fs-site-link">
-                                <?php echo htmlspecialchars($dev['name']); ?>
-                            </a>
-                        </td>
-                        <td style="font-family:'JetBrains Mono';font-size:12px;color:#64748b;">
-                            <?php echo htmlspecialchars($dev['serial_number']); ?>
-                        </td>
-                        <td style="font-family:'JetBrains Mono';font-weight:700;">
-                            <?php echo $power; ?> <span style="color:#94a3b8;font-weight:400;">/</span> <?php echo $yield; ?>
-                        </td>
-                        <td>
-                            <span class="error-pill <?php echo $isNormal ? 'normal' : 'fault'; ?>">
-                                <i data-lucide="<?php echo $isNormal ? 'check-circle' : 'alert-octagon'; ?>" style="width:13px;height:13px;"></i>
-                                <?php echo htmlspecialchars($errText); ?>
-                            </span>
-                        </td>
-                        <td style="text-align:right;white-space:nowrap;">
-                            <!-- Premenovanie a baterka dostupné aj manažérovi -->
-                            <button type="button" onclick="renameAdminDevice(<?php echo (int)$dev['id']; ?>)" title="Premenovať zariadenie" aria-label="Premenovať zariadenie" style="background:none;border:0;color:#0284c7;cursor:pointer;padding:4px;vertical-align:middle;">
-                                <i data-lucide="pencil" style="width:16px;height:16px;"></i>
-                            </button>
-                            <button type="button" onclick="toggleAdminLed(<?php echo (int)$dev['id']; ?>)" title="Baterka — svetlo" aria-label="Baterka — svetlo" style="background:none;border:0;color:#f59e0b;cursor:pointer;padding:4px;vertical-align:middle;">
-                                <i data-lucide="flashlight" style="width:16px;height:16px;"></i>
-                            </button>
-                            <a href="<?php echo $deviceLink; ?>" style="color:#0284c7;text-decoration:none;margin-left:2px;">
-                                <i data-lucide="chevron-right" style="width:18px;height:18px;cursor:pointer;"></i>
-                            </a>
-                        </td>
-                    </tr>
-                    <?php endforeach; ?>
-                </tbody>
-            </table>
-
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:20px;font-size:12px;color:#64748b;">
-                <div>Počet aktívnych zariadení: <strong id="footerCount" style="color:#1e293b;"><?php echo count($devicesList); ?></strong></div>
-                <div>Elvosolar Diagnostics Engine &bull; Ready</div>
-            </div>
-
         </div>
-    </main>
+    </div>
 
-    <!-- POVOLENIA PRE EDITORA -->
-    <?php if ($is_admin || $is_manager): ?>
-    <section style="max-width:1760px;margin:0 auto 26px;padding:0 24px;">
-        <div class="fs-card-table">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
-                <div>
-                    <div style="font-size:14px;font-weight:900;color:#0f172a;">🔐 Povolenia editora</div>
-                    <div style="font-size:11px;color:#64748b;font-weight:600;">Editor môže upraviť zariadenie len po schválení. Povolenie platí 24 hodín.</div>
-                </div>
+    <!-- POTVRDENIE AKTUALIZACIE -->
+    <div id="updateModal" class="modal-back hidden">
+        <div class="modal">
+            <div class="modal-ico"><i data-lucide="refresh-cw"></i></div>
+            <h3>Aktualizovať FW?</h3>
+            <p id="updateModalIntro">Zariadenie dostane pokyn stiahnuť najnovší kód z GitHubu a reštartovať sa.</p>
+            <div class="modal-list" id="updateModalList"></div>
+            <p style="font-size:11px;color:var(--muted);line-height:1.5;">Databáza a nastavenia ostanú zachované. Priebeh nájdeš v logu zariadenia.</p>
+            <div class="modal-actions">
+                <button class="btn btn-ghost" onclick="closeUpdateModal()">
+                    <i data-lucide="x"></i> NIE, NECHAŤ
+                </button>
+                <button class="btn btn-primary" id="updateConfirmBtn" onclick="doUpdateSelected()">
+                    <i data-lucide="refresh-cw"></i> ÁNO, AKTUALIZOVAŤ FW
+                </button>
             </div>
-            <table class="fs-table">
-                <thead><tr><th>Editor</th><th>Zariadenie</th><th>Stav</th><th>Platnosť</th><th style="text-align:right;">Akcia</th></tr></thead>
-                <tbody>
-                    <?php if (empty($editorRequests)): ?>
-                        <tr><td colspan="5" style="color:#94a3b8;">Žiadne žiadosti.</td></tr>
-                    <?php else: foreach ($editorRequests as $er):
-                        $erGranted = (($er['status'] ?? '') === 'approved') && !empty($er['granted_until']) && strtotime((string)$er['granted_until']) > time();
-                        $erPending = (($er['status'] ?? '') === 'pending');
-                    ?>
-                        <tr>
-                            <td style="font-weight:700;"><?php echo $is_admin ? ('Editor #' . (int)$er['editor_id']) : htmlspecialchars((string)($er['editor_name'] ?? ('Editor #' . (int)$er['editor_id']))); ?></td>
-                            <td><?php echo htmlspecialchars((string)($er['device_name'] ?? ('Zariadenie #' . (int)$er['device_id']))); ?></td>
-                            <td><?php echo $erGranted ? '✅ Povolené' : ($erPending ? '⏳ Čaká' : '🚫 Zamietnuté'); ?></td>
-                            <td style="font-family:'JetBrains Mono',monospace;font-size:11px;"><?php echo $erGranted ? date('d.m. H:i', strtotime((string)$er['granted_until'])) : '—'; ?></td>
-                            <td style="text-align:right;">
-                                <form method="post" action="<?php echo $base_url; ?>/editor/perm" style="display:inline-flex;gap:6px;margin:0;">
-                                    <input type="hidden" name="csrf" value="<?php echo htmlspecialchars(elvo_admin_csrf()); ?>">
-                                    <input type="hidden" name="id" value="<?php echo (int)$er['id']; ?>">
-                                    <?php if ($erPending): ?>
-                                        <button name="action" value="approve" class="fs-btn-primary" style="padding:6px 12px;font-size:10px;">Povoliť 24h</button>
-                                        <button name="action" value="reject" class="fs-btn-secondary" style="padding:6px 12px;font-size:10px;">Zamietnuť</button>
-                                    <?php elseif ($erGranted): ?>
-                                        <button name="action" value="revoke" class="fs-btn-secondary" style="padding:6px 12px;font-size:10px;">Odobrať</button>
-                                    <?php else: ?>
-                                        <button name="action" value="approve" class="fs-btn-primary" style="padding:6px 12px;font-size:10px;">Povoliť 24h</button>
-                                    <?php endif; ?>
-                                </form>
-                            </td>
-                        </tr>
-                    <?php endforeach; endif; ?>
-                </tbody>
-            </table>
         </div>
-    </section>
-    <?php endif; ?>
+    </div>
 
     <script>
         lucide.createIcons();
+
+        function toggleRail() {
+            const on = document.documentElement.classList.toggle('rail-mini');
+            try { localStorage.setItem('elvoRailMini', on ? '1' : '0'); } catch (e) {}
+        }
+
 
         // Filtrovanie tabuľky
         function applyFilters() {
@@ -856,6 +1156,155 @@
             applyFilters();
         }
 
+        // ===== RESET: vyber zariadení a dvojité potvrdenie =====
+        let resetMode = false;
+
+        function toggleResetMode(force) {
+            if (!document.getElementById('btnResetMode') && typeof force !== 'boolean') return;
+            resetMode = (typeof force === 'boolean') ? force : !resetMode;
+            document.querySelectorAll('.reset-col').forEach(el => {
+                el.style.display = resetMode ? '' : 'none';
+            });
+            const panel = document.getElementById('resetPanel');
+            if (panel) panel.classList.toggle('hidden', !resetMode);
+            const btn = document.getElementById('btnResetMode');
+            if (btn) btn.classList.toggle('active', resetMode);
+            if (!resetMode) {
+                document.querySelectorAll('.reset-check').forEach(cb => {
+                    cb.checked = false;
+                    const tr = cb.closest('tr');
+                    if (tr) tr.classList.remove('selected');
+                });
+            }
+            updateResetCount();
+        }
+
+        function selectedResetBoxes() {
+            return Array.from(document.querySelectorAll('.reset-check:checked'));
+        }
+
+        function updateResetCount(box) {
+            if (box) {
+                const tr = box.closest('tr');
+                if (tr) tr.classList.toggle('selected', box.checked);
+            }
+            const n = selectedResetBoxes().length;
+            const el = document.getElementById('resetCount');
+            if (el) el.textContent = n;
+        }
+
+        function askResetSelected() {
+            const boxes = selectedResetBoxes();
+            if (!boxes.length) {
+                alert('Najprv zaškrtni zariadenia, ktoré chceš vymazať.');
+                return;
+            }
+            document.getElementById('resetModalList').innerHTML = boxes.map(box =>
+                '<div>• ' + box.getAttribute('data-name') + '</div>'
+            ).join('');
+            document.getElementById('resetModal').classList.remove('hidden');
+        }
+
+        function closeResetModal() {
+            document.getElementById('resetModal').classList.add('hidden');
+        }
+
+        async function doResetSelected() {
+            const boxes = selectedResetBoxes();
+            if (!boxes.length) { closeResetModal(); return; }
+            const btn = document.getElementById('resetConfirmBtn');
+            btn.disabled = true;
+            btn.innerHTML = '⏳ VYMAZÁVAM…';
+
+            let ok = 0, failed = [];
+            for (const box of boxes) {
+                const id = box.value;
+                const name = box.getAttribute('data-name');
+                try {
+                    const res = await fetch('<?php echo $base_url; ?>/api/device/' + encodeURIComponent(id) + '/reset', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        credentials: 'same-origin',
+                        body: JSON.stringify({confirm: true})
+                    });
+                    const d = await res.json().catch(() => ({}));
+                    if (d.status === 'success') { ok++; } else { failed.push(name + ' — ' + (d.message || 'chyba')); }
+                } catch (e) {
+                    failed.push(name + ' — server neodpovedá');
+                }
+            }
+
+            btn.disabled = false;
+            btn.innerHTML = 'ÁNO, VYMAZAŤ';
+            closeResetModal();
+
+            if (failed.length) {
+                alert('Vymazané: ' + ok + '\nNevymazané:\n' + failed.join('\n'));
+            }
+            if (ok > 0) {
+                location.reload();
+            }
+        }
+
+        // ===== AKTUALIZACIA: pokyn pre CM5 stiahnut najnovsi kod z GitHubu =====
+        let updateTargets = [];
+
+        function askUpdateDevices() {
+            const boxes = Array.from(document.querySelectorAll('#sitesTableBody .reset-check'));
+            if (!boxes.length) {
+                alert('K tomuto účtu nie je priradené žiadne zariadenie.');
+                return;
+            }
+            const selected = boxes.filter(cb => cb.checked);
+            updateTargets = (selected.length ? selected : boxes).map(cb => ({
+                id: cb.value,
+                name: cb.getAttribute('data-name') || ('ID ' + cb.value)
+            }));
+            document.getElementById('updateModalIntro').textContent = selected.length
+                ? 'Vybrané zariadenia dostanú pokyn stiahnuť najnovší kód z GitHubu a reštartovať sa.'
+                : 'Všetky zariadenia dostanú pokyn stiahnuť najnovší kód z GitHubu a reštartovať sa.';
+            document.getElementById('updateModalList').innerHTML = updateTargets.map(d =>
+                '<div>• ' + d.name + '</div>'
+            ).join('');
+            document.getElementById('updateModal').classList.remove('hidden');
+        }
+
+        function closeUpdateModal() {
+            document.getElementById('updateModal').classList.add('hidden');
+        }
+
+        async function doUpdateSelected() {
+            if (!updateTargets.length) { closeUpdateModal(); return; }
+            const btn = document.getElementById('updateConfirmBtn');
+            btn.disabled = true;
+            btn.innerHTML = '⏳ ODOSIELAM…';
+
+            let ok = 0, failed = [];
+            try {
+                const res = await fetch('<?php echo $base_url; ?>/api/admin/devices/update', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ids: updateTargets.map(d => parseInt(d.id, 10))})
+                });
+                const d = await res.json().catch(() => ({}));
+                if (d.status === 'success') {
+                    ok = d.queued || 0;
+                    failed = d.failed || [];
+                } else {
+                    failed.push(d.message || 'server požiadavku odmietol');
+                }
+            } catch (e) {
+                failed.push('server neodpovedá');
+            }
+
+            btn.disabled = false;
+            btn.innerHTML = 'ÁNO, AKTUALIZOVAŤ FW';
+            closeUpdateModal();
+
+            alert('Aktualizované: ' + ok + '\nNeaktualizované:' + (failed.length ? '\n' + failed.join('\n') : ' –'));
+        }
+
         function resetFilters() {
             document.getElementById('filterKeyword').value = '';
             document.getElementById('filterStatus').value = '';
@@ -881,26 +1330,6 @@
                     alert('Chyba: ' + (d.message || d.error || 'nepodarilo sa uložiť'));
                 }
             } catch (e) { alert('Chyba pri ukladaní'); }
-        }
-
-        // Baterka (LED svetlo) pre konkrétne zariadenie
-        async function toggleAdminLed(id) {
-            const val = prompt('Jas baterky 1–100 (0 = vypnúť):', '100');
-            if (val === null) return;
-            const brightness = Math.max(0, Math.min(100, parseInt(val, 10) || 0));
-            try {
-                const res = await fetch('<?php echo $base_url; ?>/api/device/' + id + '/led', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({mode: brightness > 0 ? 'flashlight' : 'off', brightness: brightness})
-                });
-                const d = await res.json().catch(() => ({}));
-                if (d.status === 'success') {
-                    alert(brightness > 0 ? 'Baterka svieti na ' + brightness + ' %.' : 'Baterka je vypnutá.');
-                } else {
-                    alert('Chyba: ' + (d.message || 'nepodarilo sa odoslať'));
-                }
-            } catch (e) { alert('Chyba pri odosielaní'); }
         }
     </script>
 </body>

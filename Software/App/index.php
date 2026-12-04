@@ -204,10 +204,10 @@ if (!function_exists('elvo_promote_admin_if_listed')) {
 if (!function_exists('elvo_role_manages')) {
     // kto smie spravovať zariadenia (manažér smie všetko okrem admin kódu)
     function elvo_role_manages($role) {
-        return in_array((string)$role, ['admin', 'manazer'], true);
+        return ((string)$role) === 'admin';
     }
     function elvo_role_label($role) {
-        $map = ['admin' => 'Admin', 'manazer' => 'Manažér', 'editor' => 'Editor', 'user' => 'Používateľ', 'demo' => 'Demo', 'blocked' => 'Zablokovaný'];
+        $map = ['admin' => 'Admin', 'editor' => 'Editor', 'user' => 'Používateľ', 'demo' => 'Demo', 'blocked' => 'Zablokovaný'];
         return $map[(string)$role] ?? (string)$role;
     }
 }
@@ -812,7 +812,7 @@ if (isset($pdo) && !$migrations_done) {
         if (!in_array('active_model_id', $cols)) $pdo->exec("ALTER TABLE devices ADD COLUMN active_model_id VARCHAR(10) DEFAULT '1'");
         if (!in_array('night_sleep', $cols)) $pdo->exec("ALTER TABLE devices ADD COLUMN night_sleep TINYINT DEFAULT 0");
         if (!in_array('connection_type', $cols)) $pdo->exec("ALTER TABLE devices ADD COLUMN connection_type VARCHAR(20) DEFAULT 'modbus_tcp'");
-        if (!in_array('smartlogger_ip', $cols)) $pdo->exec("ALTER TABLE devices ADD COLUMN smartlogger_ip VARCHAR(50) DEFAULT '192.168.0.10'");
+        if (!in_array('smartlogger_ip', $cols)) $pdo->exec("ALTER TABLE devices ADD COLUMN smartlogger_ip VARCHAR(50) DEFAULT '192.168.8.10'");
         if (!in_array('smartlogger_port', $cols)) $pdo->exec("ALTER TABLE devices ADD COLUMN smartlogger_port INTEGER DEFAULT 502");
         if (!in_array('modbus_slave_id', $cols)) $pdo->exec("ALTER TABLE devices ADD COLUMN modbus_slave_id INTEGER DEFAULT 205");
         if (!in_array('min_okte_price_cz_eur', $cols)) $pdo->exec("ALTER TABLE devices ADD COLUMN min_okte_price_cz_eur FLOAT DEFAULT 0");
@@ -939,7 +939,7 @@ CREATE TABLE IF NOT EXISTS users (
             min_power_pct FLOAT DEFAULT 0,
             max_power_pct FLOAT DEFAULT 100,
             connection_type VARCHAR(20) DEFAULT 'modbus_tcp',
-            smartlogger_ip VARCHAR(50) DEFAULT '192.168.0.10',
+            smartlogger_ip VARCHAR(50) DEFAULT '192.168.8.10',
             smartlogger_port INTEGER DEFAULT 502,
             modbus_slave_id INTEGER DEFAULT 205,
             min_okte_price_cz_eur FLOAT DEFAULT 0,
@@ -971,7 +971,7 @@ if (isset($pdo) && !$migrations_done) {
                 $pdo->prepare("INSERT INTO users (username, email, password_hash, role, email_verified) VALUES (?, ?, ?, 'demo', 1)")
                      ->execute(['Demo ElvoSolar', 'demo@elvosolar.sk', $demoHash]);
                 $demoUserId = $pdo->lastInsertId();
-                $pdo->prepare("INSERT INTO devices (user_id, name, serial_number, brand_id, category_id, model_id, sub_type, status, min_power_pct, max_power_pct, active_model_id, connection_type, smartlogger_ip, smartlogger_port, modbus_slave_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'offline', 0, 100, 'AI', 'modbus_tcp', '192.168.0.10', 502, 205)")
+                $pdo->prepare("INSERT INTO devices (user_id, name, serial_number, brand_id, category_id, model_id, sub_type, status, min_power_pct, max_power_pct, active_model_id, connection_type, smartlogger_ip, smartlogger_port, modbus_slave_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'offline', 0, 100, 'AI', 'modbus_tcp', '192.168.8.10', 502, 205)")
                      ->execute([$demoUserId, 'ElvoControll Demo', 'DEMO-CM5-001', 'huawei', 'smartlogger', 'smartlogger3000a', 'smartlogger']);
             }
         } else {
@@ -1228,7 +1228,7 @@ if (!function_exists('get_json_input')) {
 // admin má úpravy zamknuté, kým nezadá kód (manažér upravuje bez kódu)
 // POZOR: bežné ovládanie zariadenia (Zap/Vyp/Smart AI, ON/OFF, model, min/max)
 // nesmie byť za týmto zámkom — inak klik v appke ticho zlyhá (403) a v DB sa nič nezmení.
-$elvo_routine_control = (bool)preg_match('#^/api/device/\d+/(meter|control|model|power-limits|led|rename)$#', $path);
+$elvo_routine_control = (bool)preg_match('#^/api/device/\d+/(meter|control|model|power-limits|led|rename|reset|remove)$#', $path);
 if ($method !== 'GET' && (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') !== '1') && elvo_admin_edit_locked() && !$elvo_routine_control) {
     $elvoWritePaths = ['/api/device/', '/api/devices', '/api/system/', '/api/admin/', '/api/cm5/register', '/api/user/claim-device'];
     foreach ($elvoWritePaths as $elvoWp) {
@@ -2290,7 +2290,7 @@ if ($path === '/editor/request' && $method === 'POST') {
 elseif ($path === '/editor/perm' && $method === 'POST') {
     if (!isset($_SESSION['user_id'])) { header("Location: " . $base_path . "/login"); exit; }
     $permRole = (string)($_SESSION['role'] ?? '');
-    if (!in_array($permRole, ['admin', 'manazer'], true)) { header("Location: " . $base_path . "/"); exit; }
+    if ($permRole !== 'admin') { header("Location: " . $base_path . "/"); exit; }
     if (!hash_equals(elvo_admin_csrf(), (string)($_POST['csrf'] ?? ''))) {
         flash('Neplatný token — skús znova.', 'error');
         header("Location: " . $base_path . "/"); exit;
@@ -2380,36 +2380,12 @@ elseif ($path === '/navstevnost/role' && $method === 'POST') {
     }
     $vUid = (int)($_POST['user_id'] ?? 0);
     $vNewRole = (string)($_POST['role'] ?? '');
-    if ($vUid > 0 && in_array($vNewRole, ['admin', 'manazer', 'editor', 'user', 'demo', 'blocked'], true)) {
+    if ($vUid > 0 && in_array($vNewRole, ['admin', 'editor', 'user', 'demo', 'blocked'], true)) {
         if ($vUid === (int)$_SESSION['user_id'] && $vNewRole !== 'admin') {
             flash('Vlastný admin účet si nemôžeš zablokovať.', 'error');
         } else {
             $pdo->prepare("UPDATE users SET role = ? WHERE id = ?")->execute([$vNewRole, $vUid]);
             flash('Rola účtu bola zmenená na ' . elvo_role_label($vNewRole) . '.', 'success');
-        }
-    }
-    header("Location: " . $base_path . "/navstevnost"); exit;
-}
-
-// vytvorenie manažérskeho účtu (admin, po odomknutí)
-elseif ($path === '/navstevnost/create-manager' && $method === 'POST') {
-    if (!isset($_SESSION['user_id']) || ($_SESSION['role'] ?? '') !== 'admin') { header("Location: " . $base_path . "/"); exit; }
-    if (!hash_equals(elvo_admin_csrf(), (string)($_POST['csrf'] ?? '')) || elvo_admin_edit_locked()) {
-        flash('Najprv zadaj admin kód (hore na stránke).', 'error');
-        header("Location: " . $base_path . "/navstevnost"); exit;
-    }
-    $vName = trim((string)($_POST['username'] ?? ''));
-    $vEmail = trim((string)($_POST['email'] ?? ''));
-    $vPass = (string)($_POST['password'] ?? '');
-    if ($vName === '' || !filter_var($vEmail, FILTER_VALIDATE_EMAIL) || strlen($vPass) < 8) {
-        flash('Vyplň meno, platný e-mail a heslo aspoň 8 znakov.', 'error');
-    } else {
-        try {
-            $pdo->prepare("INSERT INTO users (username, email, password_hash, role, email_verified) VALUES (?, ?, ?, 'manazer', 1)")
-                ->execute([$vName, $vEmail, password_hash($vPass, PASSWORD_BCRYPT)]);
-            flash('Manažér ' . $vName . ' bol vytvorený.', 'success');
-        } catch (Throwable $e) {
-            flash('Účet s týmto e-mailom už existuje.', 'error');
         }
     }
     header("Location: " . $base_path . "/navstevnost"); exit;
@@ -2450,7 +2426,6 @@ elseif ($path === '/' || $path === '') {
     $user_row = $stmt->fetch();
     $home_role = (string)($user_row['role'] ?? '');
     $is_admin = ($home_role === 'admin');
-    $is_manager = ($home_role === 'manazer');
 
     if ($home_role === 'editor') {
         // editor: iba zoznam zariadení a stav porúch
@@ -2463,8 +2438,34 @@ elseif ($path === '/' || $path === '') {
             foreach ($stER->fetchAll() as $eRow) $my_requests[(int)$eRow['device_id']] = $eRow;
         } catch (Throwable $e) { /* tabuľka ešte neexistuje */ }
         render_template('editor.html', ['devices' => $all_devices, 'requests' => $my_requests, 'flash' => get_flash_messages()]);
-    } elseif ($is_admin || $is_manager) {
+    } elseif ($is_admin) {
         $all_devices = $pdo->query("SELECT d.*, u.username FROM devices d LEFT JOIN users u ON d.user_id = u.id ORDER BY d.id DESC")->fetchAll();
+        // REALNY STAV: rozhoduje posledny kontakt (last_seen / telemetria / poll CM5), nie ulozeny stlpec status
+        $elvoTelAt = [];
+        try {
+            foreach ($pdo->query("SELECT device_id, MAX(timestamp) AS ts FROM telemetry GROUP BY device_id")->fetchAll() as $elvoTRow) {
+                $elvoTelAt[(int)$elvoTRow['device_id']] = strtotime((string)$elvoTRow['ts']);
+            }
+        } catch (Throwable $eTel) { /* tabulka moze chybat */ }
+        $elvoPollAt = 0;
+        try {
+            $stPollAt = $pdo->prepare("SELECT `value` FROM system_settings WHERE `key` = 'cm5_last_poll' LIMIT 1");
+            $stPollAt->execute();
+            $rPollAt = $stPollAt->fetch();
+            if ($rPollAt && !empty($rPollAt['value'])) {
+                $jPollAt = json_decode((string)$rPollAt['value'], true);
+                if (is_array($jPollAt) && !empty($jPollAt['at'])) $elvoPollAt = (int)strtotime((string)$jPollAt['at']);
+            }
+        } catch (Throwable $ePollAt) { /* ignore */ }
+        foreach ($all_devices as &$elvoD) {
+            $elvoCands = [];
+            if (!empty($elvoD['last_seen'])) $elvoCands[] = (int)strtotime((string)$elvoD['last_seen']);
+            if (!empty($elvoTelAt[(int)$elvoD['id']])) $elvoCands[] = $elvoTelAt[(int)$elvoD['id']];
+            $elvoD['comm_ts'] = $elvoCands ? max($elvoCands) : 0;
+            // online = kontakt za poslednych 30 minut (CM5 posiela telemetriu kazdych 15 min)
+            $elvoD['real_online'] = ($elvoD['comm_ts'] > 0 && (time() - $elvoD['comm_ts']) < 1800) ? 1 : 0;
+        }
+        unset($elvoD);
         elvo_editor_table($pdo);
         $editor_requests = [];
         try {
@@ -2474,7 +2475,6 @@ elseif ($path === '/' || $path === '') {
             'devices' => $all_devices,
             'all_devices' => $all_devices,
             'is_admin' => $is_admin,
-            'is_manager' => $is_manager,
             'requests' => $editor_requests,
         ]);
     } elseif (count($devices) === 0) {
@@ -2483,6 +2483,61 @@ elseif ($path === '/' || $path === '') {
         header("Location: " . $base_path . "/dashboard");
         exit;
     }
+}
+
+elseif (($path === '/monitoring' || $path === '/monitoring.html') && $method === 'GET') {
+    // MONITORING: dohlad nad tym, ci vsetky zariadenia bezia a posielaju data
+    if (!isset($_SESSION['user_id'])) { header("Location: " . $base_path . "/login"); exit; }
+    $stmtMRole = $pdo->prepare("SELECT role FROM users WHERE id = ?");
+    $stmtMRole->execute([$_SESSION['user_id']]);
+    $mRoleRow = $stmtMRole->fetch();
+    // monitoring je VYLUCNE pre admina (editor, pouzivatel ani demo sem nemaju pristup)
+    $mIsAdmin = ($mRoleRow && (string)($mRoleRow['role'] ?? '') === 'admin');
+    if (!$mIsAdmin) {
+        http_response_code(403);
+        render_template('monitoring.html', ['denied' => true, 'devices' => [], 'telemetry_today' => [], 'poll_at' => 0]);
+        exit;
+    }
+    $mDevices = $pdo->query("SELECT d.*, u.username FROM devices d LEFT JOIN users u ON d.user_id = u.id ORDER BY d.name ASC")->fetchAll();
+    // posledny kontakt z telemetrie
+    $mTelAt = [];
+    try {
+        foreach ($pdo->query("SELECT device_id, MAX(timestamp) AS ts FROM telemetry GROUP BY device_id")->fetchAll() as $mTelRow) {
+            $mTelAt[(int)$mTelRow['device_id']] = (int)strtotime((string)$mTelRow['ts']);
+        }
+    } catch (Throwable $eTelAt) { /* tabulka moze chybat */ }
+    // kolko dat doslo dnes
+    $mTelToday = [];
+    try {
+        $stmtMToday = $pdo->prepare("SELECT device_id, COUNT(*) AS c FROM telemetry WHERE timestamp >= ? GROUP BY device_id");
+        $stmtMToday->execute([date('Y-m-d 00:00:00')]);
+        foreach ($stmtMToday->fetchAll() as $mTodayRow) $mTelToday[(int)$mTodayRow['device_id']] = (int)$mTodayRow['c'];
+    } catch (Throwable $eTelToday) { /* ignore */ }
+    // posledna kontrola z CM5
+    $mPollAt = 0;
+    try {
+        $stmtMPoll = $pdo->prepare("SELECT `value` FROM system_settings WHERE `key` = 'cm5_last_poll' LIMIT 1");
+        $stmtMPoll->execute();
+        $mPollRow = $stmtMPoll->fetch();
+        if ($mPollRow && !empty($mPollRow['value'])) {
+            $mPollJson = json_decode((string)$mPollRow['value'], true);
+            if (is_array($mPollJson) && !empty($mPollJson['at'])) $mPollAt = (int)strtotime((string)$mPollJson['at']);
+        }
+    } catch (Throwable $ePoll) { /* ignore */ }
+    // realny stav: rozhoduje posledny kontakt (last_seen / telemetria), nie ulozeny stlpec status
+    foreach ($mDevices as &$mDev) {
+        $mCand = [];
+        if (!empty($mDev['last_seen'])) $mCand[] = (int)strtotime((string)$mDev['last_seen']);
+        if (!empty($mTelAt[(int)$mDev['id']])) $mCand[] = (int)$mTelAt[(int)$mDev['id']];
+        $mDev['comm_ts'] = $mCand ? max($mCand) : 0;
+        $mDev['real_online'] = ($mDev['comm_ts'] > 0 && (time() - $mDev['comm_ts']) < 1800) ? 1 : 0;
+    }
+    unset($mDev);
+    render_template('monitoring.html', [
+        'devices' => $mDevices,
+        'telemetry_today' => $mTelToday,
+        'poll_at' => $mPollAt,
+    ]);
 }
 
 elseif ($path === '/stiahnut' || $path === '/install') {
@@ -2602,7 +2657,7 @@ elseif ($path === '/login') {
             // admin, manažér, editor, bežný používateľ aj demo
             // Blokované sú len neznáme/zablokované roly — demo nikdy.
             $is_demo_account = strtolower(trim((string)($user['email'] ?? ''))) === 'demo@elvosolar.sk';
-            $role_allowed = $is_demo_account || in_array($user_role, ['admin', 'manazer', 'editor', 'user', 'demo'], true);
+            $role_allowed = $is_demo_account || in_array($user_role, ['admin', 'editor', 'user', 'demo'], true);
             
             if ($user && $role_allowed && password_verify($password, $user['password_hash'])) {
                 // Až PO overení hesla: povolený e-mail (ADMIN_EMAILS, predvolene
@@ -3018,6 +3073,105 @@ elseif ($path === '/api/admin/terminal-command' && $method === 'POST') {
 }
 
 // MANUÁLNY ZÁPIS VÝKONU cez web (skúška 2 / ovládanie) — ide cez cloud do CM5
+// --- RESET ZARIADENIA (len admin): vymaz DB v zariadeni + zmaz riadok z DB cloudu ---
+elseif (preg_match('#^/api/device/(\d+)/reset$#', $path, $mRst) && $method === 'POST') {
+    if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlaseny'], 401);
+    $rstId = intval($mRst[1]);
+    try {
+        $stRole = $pdo->prepare("SELECT role FROM users WHERE id = ?");
+        $stRole->execute([$_SESSION['user_id']]);
+        $rstRole = $stRole->fetch();
+        if (!$rstRole || ($rstRole['role'] ?? '') !== 'admin') {
+            send_json(['status' => 'error', 'message' => 'Reset moze spravit len admin'], 403);
+        }
+        $stDev = $pdo->prepare("SELECT id, name, serial_number FROM devices WHERE id = ? LIMIT 1");
+        $stDev->execute([$rstId]);
+        $rstDev = $stDev->fetch();
+        if (!$rstDev) send_json(['status' => 'error', 'message' => 'Zariadenie neexistuje'], 404);
+        $rstSerial = trim((string)($rstDev['serial_number'] ?? ''));
+
+        // 1) pokyn pre zariadenie: vycisti svoju lokalnu DB (doručí sa aj po zmazani riadku)
+        $rstWipeQueued = false;
+        if ($rstSerial !== '') {
+            try {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS device_wipes (serial_number VARCHAR(100) PRIMARY KEY, requested_at DATETIME DEFAULT CURRENT_TIMESTAMP, delivered_at DATETIME NULL, done_at DATETIME NULL)");
+                $pdo->prepare("INSERT INTO device_wipes (serial_number, requested_at, delivered_at, done_at) VALUES (?, NOW(), NULL, NULL) ON DUPLICATE KEY UPDATE requested_at = NOW(), delivered_at = NULL, done_at = NULL")
+                    ->execute([$rstSerial]);
+                $rstWipeQueued = true;
+            } catch (Exception $eW) { $rstWipeQueued = false; }
+        }
+
+        // 2) vymaz z cloud DB
+        try { $pdo->prepare("DELETE FROM telemetry WHERE device_id = ?")->execute([$rstId]); } catch (Exception $e1) {}
+        try { $pdo->prepare("DELETE FROM device_alerts WHERE device_id = ?")->execute([$rstId]); } catch (Exception $e2) {}
+        try { $pdo->prepare("DELETE FROM editor_requests WHERE device_id = ?")->execute([$rstId]); } catch (Exception $e3) {}
+        try { $pdo->prepare("DELETE FROM system_settings WHERE `key` = ?")->execute(['last_cmd_result_dev_' . $rstId]); } catch (Exception $e4) {}
+        if ($rstSerial !== '') {
+            try { $pdo->prepare("DELETE FROM cm5_config WHERE serial_number = ?")->execute([$rstSerial]); } catch (Exception $e5) {}
+        }
+        $pdo->prepare("DELETE FROM devices WHERE id = ?")->execute([$rstId]);
+
+        send_json([
+            'status' => 'success',
+            'removed' => $rstId,
+            'name' => $rstDev['name'],
+            'serial' => $rstSerial,
+            'device_wipe' => $rstWipeQueued,
+            'message' => 'Zariadenie bolo vymazane z databazy' . ($rstWipeQueued ? ' a zariadenie dostalo pokyn vycistit svoju databazu.' : '.'),
+        ]);
+    } catch (Exception $e) {
+        send_json(['status' => 'error', 'message' => 'Chyba: ' . $e->getMessage()], 500);
+    }
+}
+
+// --- AKTUALIZACIA ZARIADENIA (len admin): pokyn pre CM5 stiahnut najnovsi kod z GitHubu ---
+elseif ($path === '/api/admin/devices/update' && $method === 'POST') {
+    if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
+    try {
+        $stRoleUp = $pdo->prepare("SELECT role FROM users WHERE id = ? LIMIT 1");
+        $stRoleUp->execute([(int)$_SESSION['user_id']]);
+        $upRole = $stRoleUp->fetch();
+        if (!$upRole || (string)($upRole['role'] ?? '') !== 'admin') {
+            send_json(['status' => 'error', 'message' => 'Aktualizáciu môže spustiť len admin'], 403);
+        }
+
+        $upIn = get_json_input();
+        $upIds = $upIn['ids'] ?? [];
+        if (!is_array($upIds) || !$upIds) {
+            send_json(['status' => 'error', 'message' => 'Nie je vybrané žiadne zariadenie'], 400);
+        }
+
+        $upQueued = 0;
+        $upFailed = [];
+        foreach ($upIds as $upId) {
+            $upId = intval($upId);
+            if ($upId <= 0) continue;
+            $stUp = $pdo->prepare("SELECT id, name FROM devices WHERE id = ? LIMIT 1");
+            $stUp->execute([$upId]);
+            $upDev = $stUp->fetch();
+            if (!$upDev) { $upFailed[] = 'ID ' . $upId . ' — zariadenie neexistuje'; continue; }
+            $upErr = elvo_queue_cm5_command($pdo, $upId, [
+                'action' => 'update',
+                'cmd_key' => 'update_' . $upId . '_' . time(),
+            ]);
+            if ($upErr) {
+                $upFailed[] = $upDev['name'] . ' — ' . implode('; ', $upErr);
+            } else {
+                $upQueued++;
+            }
+        }
+
+        send_json([
+            'status' => 'success',
+            'queued' => $upQueued,
+            'failed' => $upFailed,
+            'message' => 'Pokyn na aktualizáciu odoslaný pre ' . $upQueued . ' zariadení.',
+        ]);
+    } catch (Exception $e) {
+        send_json(['status' => 'error', 'message' => 'Chyba: ' . $e->getMessage()], 500);
+    }
+}
+
 // --- ZMAZANIE ZARIADENIA ---
 elseif (preg_match('#^/api/device/(\d+)/remove$#', $path, $mRem) && $method === 'POST') {
     if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
@@ -3175,6 +3329,55 @@ elseif (preg_match('#^/api/device/(\d+)/led$#', $path, $matches) && $method === 
     }
 }
 
+// --- OVERENIE KONFIGURACIE ZARIADENIA (Wi-Fi / Ethernet / SIM) PO TESTE ---
+elseif (preg_match('#^/api/device/(\d+)/net-check$#', $path, $matches) && $method === 'POST') {
+    if (!isset($_SESSION['user_id']) && (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') !== '1')) {
+        send_json(['status' => 'error', 'message' => 'Neprihlaseny pouzivatel'], 401);
+    }
+    $data = get_json_input();
+    $devId = intval($matches[1]);
+    $cmd_serial = trim($data['serial'] ?? '');
+    try {
+        $stmt = $pdo->prepare("SELECT id FROM devices WHERE id = ?");
+        $stmt->execute([$devId]);
+        if (!$stmt->fetch()) {
+            send_json(['status' => 'error', 'message' => 'Zariadenie nenajdene'], 404);
+        }
+        $target_id = $devId;
+        if ($cmd_serial !== '') {
+            try {
+                $stS = $pdo->prepare("SELECT id FROM devices WHERE serial_number = ? ORDER BY id DESC LIMIT 1");
+                $stS->execute([$cmd_serial]);
+                $rowS = $stS->fetch();
+                if ($rowS) { $target_id = intval($rowS['id']); }
+            } catch (Exception $eS2) { /* fallback na devId */ }
+        }
+        if (!in_array('admin_command', $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN))) {
+            $pdo->exec("ALTER TABLE devices ADD COLUMN admin_command TEXT NULL");
+        }
+        $cmd_key = 'net_' . $target_id . '_' . time();
+        $cmd = json_encode([
+            'action' => 'net_check',
+            'net_type' => (string)($data['net_type'] ?? 'eth'),
+            'ssid' => (string)($data['ssid'] ?? ''),
+            'cmd_key' => $cmd_key,
+        ]);
+        $pdo->prepare("UPDATE devices SET admin_command = ? WHERE id = ?")->execute([$cmd, $target_id]);
+        elvo_set_setting($pdo, 'last_cmd_result_dev_' . $target_id, json_encode([
+            'at' => date('c'), 'command_id' => $target_id, 'cmd_key' => $cmd_key,
+            'status' => 'sent', 'message' => 'Overenie konfiguracie odoslane - cakam na zariadenie',
+        ]));
+        send_json([
+            'status' => 'success',
+            'target_device_id' => $target_id,
+            'cmd_key' => $cmd_key,
+            'message' => 'Zariadenie dostalo pokyn overit konfiguraciu.',
+        ]);
+    } catch (Exception $e) {
+        send_json(['status' => 'error', 'message' => 'Chyba: ' . $e->getMessage()], 500);
+    }
+}
+
 // --- POSLEDNÝ VÝSLEDOK PRÍKAZU (kľúč = serial CM5) ---
 elseif (preg_match('#^/api/device/(\d+)/last-cmd-result$#', $path, $matches) && $method === 'GET') {
     if (!isset($_SESSION['user_id'])) { send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401); }
@@ -3237,6 +3440,43 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
     $ledStateRaw = elvo_get_setting($pdo, 'led_state_' . intval($device_id));
     $ledState = $ledStateRaw !== null ? json_decode($ledStateRaw, true) : null;
 
+    // === STAV KOMUNIKÁCIE — rozhoduje posledná reálna odpoveď zariadenia ===
+    // CM5 posiela telemetriu každých 15 min, preto tolerancia 2 intervaly (30 min).
+    // abs(): timestamp z DB môže byť v inom pásme než time() servera (posun o hodiny);
+    // bez toho by "práve odpovedalo" vyšlo ako záporné číslo = OFFLINE.
+    $elvoComm = (function() use ($latest) {
+        if (!$latest) return ['ok' => false, 'age' => null];
+        $age = abs(time() - strtotime((string)$latest['timestamp']));
+        return ['ok' => $age < 1800, 'age' => $age];
+    })();
+
+    // === BOX (CM5) JE ONLINE, AJ KEĎ PRÁVE NEPOSIELA TELEMETRIU ===
+    // Admin vidí zariadenie Online podľa posledného pollu — dashboard musí ukazovať to isté,
+    // inak je používateľ offline a admin online pri tom istom zariadení.
+    $elvoBoxSeen = 0;
+    if (!empty($device['last_seen'])) { $elvoBoxSeen = (int)strtotime((string)$device['last_seen']); }
+    try {
+        $stPoll = $pdo->prepare("SELECT `value` FROM system_settings WHERE `key` = 'cm5_last_poll' LIMIT 1");
+        $stPoll->execute();
+        $pollRaw = $stPoll->fetchColumn();
+        if ($pollRaw) {
+            $pollJson = json_decode((string)$pollRaw, true);
+            if (is_array($pollJson)) {
+                $pollAt = (int)strtotime((string)($pollJson['at'] ?? ''));
+                if ($pollAt > 0) $elvoBoxSeen = max($elvoBoxSeen, $pollAt);
+            }
+        }
+    } catch (Exception $ePoll) { /* staršia schéma bez system_settings */ }
+    $elvoBoxOnline = ($elvoBoxSeen > 0) && (abs(time() - $elvoBoxSeen) < 180);
+    $elvoCommOk = $elvoComm['ok'] || $elvoBoxOnline;
+
+    // SN SmartLoggera (NIE SN CM5): box posiela ESN z registra 40713,
+    // staršie boxy ho majú uložené vo fw_version ("Model … SN …").
+    $elvoSlSn = trim((string)($device['smartlogger_sn'] ?? ''));
+    if ($elvoSlSn === '' && preg_match('/\bSN\s+([A-Za-z0-9\-]+)/', (string)($device['fw_version'] ?? ''), $mSn)) {
+        $elvoSlSn = $mSn[1];
+    }
+
     send_json([
         // REALNE DATA IBA - ziadne fake fallbacky (3840/84 boli fake)
         'total_live_power' => $latest ? (float)$latest['power_ac'] : 0,
@@ -3273,20 +3513,24 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         // Aktívny model z DB — jediný zdroj pravdy pre PC aj mobil
         'active_model_id' => ($device['active_model_id'] ?? 'AI') ?: 'AI',
         'name' => $device['name'] ?? '',
+        'serial_number' => $device['serial_number'] ?? '',
+        // SN SmartLoggera zo zariadenia (ESN), nie SN CM5
+        'smartlogger_sn' => $elvoSlSn,
         'connection_type' => $device['connection_type'] ?? 'modbus_tcp',
         'brand_id' => $device['brand_id'] ?? '',
         'brand' => strtoupper($device['brand_id'] ?? ''),
         'slave_id' => $device['modbus_slave_id'] ?? $device['slave_id'] ?? 0,
         'smartlogger_ip' => $device['smartlogger_ip'] ?? '',
-        'is_online' => (($device['status'] ?? '') === 'online') || ($latest && (float)$latest['power_ac'] > 0),
+        'is_online' => $elvoCommOk || (($device['status'] ?? '') === 'online'),
         'has_smart_meter' => (bool)($device['has_smart_meter'] ?? false),
         // stav svetla z DB
         'led_on' => is_array($ledState) ? (bool)($ledState['on'] ?? false) : null,
         'led_brightness' => is_array($ledState) && isset($ledState['brightness']) ? intval($ledState['brightness']) : null,
         // odpovedalo za posledných 15 min?
         'last_telemetry_at' => $latest ? $latest['timestamp'] : null,
-        'comm_ok' => (function() use ($latest) { if (!$latest) return false; $d = time() - strtotime($latest['timestamp']); return $d >= 0 && $d < 900; })(),
-        'last_comm_sec' => $latest ? max(0, time() - strtotime($latest['timestamp'])) : null,
+        'comm_ok' => $elvoCommOk,
+        'box_online' => $elvoBoxOnline,
+        'last_comm_sec' => $elvoComm['age'],
         // typ zariadenia podľa DB
         'is_smartlogger' => (strpos(strtolower($device['sub_type'] ?? ''), 'smartlogger') !== false) || (strpos(strtolower($device['category_id'] ?? ''), 'smartlogger') !== false),
         // Firmware verzia (z Modbus — ak CM5 posiela)
@@ -3294,11 +3538,21 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         // stav zariadenia (status_msg z CM5)
         'status_msg' => $latest ? (string)($latest['status_msg'] ?? '') : '',
         // zariadenia nahlásené CM5
-        'connected_devices' => (function() use ($device) {
+        'connected_devices' => (function() use ($device, $elvoSlSn) {
             $raw = $device['connected_devices'] ?? null;
             if (!$raw) return [];
             $a = json_decode($raw, true);
-            return is_array($a) ? $a : [];
+            if (!is_array($a)) return [];
+            $own = (string)($device['serial_number'] ?? '');
+            if ($elvoSlSn !== '' && $own !== '') {
+                foreach ($a as &$cd) {
+                    if (is_array($cd) && (string)($cd['serial_number'] ?? '') === $own) {
+                        $cd['serial_number'] = $elvoSlSn;
+                    }
+                }
+                unset($cd);
+            }
+            return $a;
         })(),
     ]);
 }
@@ -3420,6 +3674,34 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
         $sStmt = $pdo->prepare("SELECT serial_number FROM devices WHERE serial_number = ? LIMIT 1");
         $sStmt->execute([$serial]);
         if (!$sStmt->fetch()) {
+            // RESET: riadok zariadenia uz bol zmazany — doruc pokyn vycistit lokalnu DB
+            $wipeRow = null;
+            try {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS device_wipes (serial_number VARCHAR(100) PRIMARY KEY, requested_at DATETIME DEFAULT CURRENT_TIMESTAMP, delivered_at DATETIME NULL, done_at DATETIME NULL)");
+                $wSt = $pdo->prepare("SELECT serial_number, done_at FROM device_wipes WHERE serial_number = ? LIMIT 1");
+                $wSt->execute([$serial]);
+                $wipeRow = $wSt->fetch();
+            } catch (Exception $eW2) { }
+            if ($wipeRow && empty($wipeRow['done_at'])) {
+                $pdo->prepare("UPDATE device_wipes SET delivered_at = NOW() WHERE serial_number = ?")->execute([$serial]);
+                elvo_cm5_poll_note($pdo, $serial, 'reset_db');
+                send_json([
+                    'status' => 'success',
+                    'command' => 'reset_db',
+                    'config' => ['action' => 'reset_db', 'cmd_key' => 'wipe_' . time()],
+                ]);
+            }
+            if ($wipeRow && !empty($wipeRow['done_at'])) {
+                // Zariadenie je po resete — 24 h ho nepustime samo-pre-registrovat spat do DB
+                try {
+                    $wChk = $pdo->prepare("SELECT serial_number FROM device_wipes WHERE serial_number = ? AND done_at > DATE_SUB(NOW(), INTERVAL 24 HOUR) LIMIT 1");
+                    $wChk->execute([$serial]);
+                    if ($wChk->fetch()) {
+                        elvo_cm5_poll_note($pdo, $serial, 'wiped');
+                        send_json(['status' => 'wiped']);
+                    }
+                } catch (Exception $eW3) { }
+            }
             // SETUP BEZ KÁBLA: riadok vytvorený setupom nemá serial (prehliadač ho nepozná),
             // ale čaká na ňom príkaz. Previažeme ho na serial, ktorým sa CM5 hlási →
             // príkaz sa doručí (inak by ostal visieť na riadku, ktorý CM5 nikdy nečíta).
@@ -3532,7 +3814,14 @@ elseif ($path === '/api/cm5/result' && $method === 'POST') {
         $dStmt = $pdo->prepare("SELECT id FROM devices WHERE serial_number = ? LIMIT 1");
         $dStmt->execute([$serial]);
         $dev = $dStmt->fetch();
-        if (!$dev) { send_json(['status' => 'unknown_device']); }
+        if (!$dev) {
+            // zariadenie uz nie je v DB (reset) — potvrd, ze vycistilo svoju lokalnu DB
+            try {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS device_wipes (serial_number VARCHAR(100) PRIMARY KEY, requested_at DATETIME DEFAULT CURRENT_TIMESTAMP, delivered_at DATETIME NULL, done_at DATETIME NULL)");
+                $pdo->prepare("UPDATE device_wipes SET done_at = NOW() WHERE serial_number = ? AND done_at IS NULL")->execute([$serial]);
+            } catch (Exception $eWr) { }
+            send_json(['status' => 'wiped']);
+        }
         // uložíme posledný výsledok príkazu
         $res = $data['result'] ?? [];
         $payload = json_encode([
@@ -3568,10 +3857,14 @@ elseif ($path === '/api/report-ip' && $method === 'POST') {
     $ip = trim($data['ip'] ?? '');
     $serial = trim($data['serial'] ?? '');
     if ($ip && $serial) {
-        // cm5_config zrusena (setup iba kablom) - keepalive len potvrdi
+        // IP, ktoru zariadenie nahlasuje (admin tabulka ju zobrazuje)
         try {
-            $stmt = $pdo->prepare("UPDATE devices SET last_seen = NOW() WHERE serial_number = ?");
-            $stmt->execute([$serial]);
+            $ipCols = $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array('ip_address', $ipCols)) $pdo->exec("ALTER TABLE devices ADD COLUMN ip_address VARCHAR(64) DEFAULT ''");
+        } catch (Exception $eIpCol) { /* ignore */ }
+        try {
+            $stmt = $pdo->prepare("UPDATE devices SET last_seen = NOW(), ip_address = ? WHERE serial_number = ?");
+            $stmt->execute([$ip, $serial]);
         } catch (Exception $e) { /* ignore */ }
     }
     send_json(['status' => 'success']);
@@ -3660,6 +3953,14 @@ elseif ($path === '/api/cloud/sync-telemetry' && $method === 'POST') {
                     $stmtC->execute([json_encode(array_slice($data['connected_devices'], 0, 64)), $device_id]);
                 }
             } catch (Exception $eC) { /* ignore */ }
+            // SN SmartLoggera (ESN z registra 40713) — NIE SN CM5
+            try {
+                if (!in_array('smartlogger_sn', $dcols ?? [])) $pdo->exec("ALTER TABLE devices ADD COLUMN smartlogger_sn VARCHAR(64) DEFAULT ''");
+                $slSnIn = trim((string)($data['smartlogger_sn'] ?? ''));
+                if ($slSnIn !== '') {
+                    $pdo->prepare("UPDATE devices SET smartlogger_sn = ? WHERE id = ?")->execute([substr($slSnIn, 0, 64), $device_id]);
+                }
+            } catch (Exception $eSn) { /* ignore */ }
             // alerty pri každej telemetrii
             try { eval_device_alerts($pdo, [$device_id]); } catch (Exception $eA) { /* ignore */ }
             
@@ -3876,7 +4177,7 @@ elseif ($path === '/api/user/mail-diag' && $method === 'GET') {
     // Diagnostika mailov: ukáže, čo appka na hostingu naozaj načítala (bez hesla).
     if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
     $diagRole = (string)($_SESSION['role'] ?? '');
-    if (!in_array($diagRole, ['admin', 'manazer'], true)) {
+    if ($diagRole !== 'admin') {
         send_json(['status' => 'error', 'message' => 'Diagnostika je len pre admina a manažéra'], 403);
     }
     require_once __DIR__ . '/mail_helper.php';
@@ -4184,6 +4485,132 @@ elseif ($path === '/device-logout' && $method === 'GET') {
     }
     header("Location: " . $base_path . "/login");
     exit;
+}
+
+// =============================================================================
+// HESLO Z E-MAILU PRE VLASTNIKA ZARIADENIA (krok 4 wizardu)
+// Instalater zada e-mail zakaznika -> server posle jednorazove heslo (kod).
+// Zakaznik ho nadiktuje instalaterovi a ten ho potvrdi -> zariadenie patri jemu.
+// =============================================================================
+elseif ($path === '/api/setup/send-owner-password' && $method === 'POST') {
+    $elvoSpData = get_json_input();
+    $elvoSpEmail = strtolower(trim((string)($elvoSpData['email'] ?? '')));
+    $elvoSpIsSetup = (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') === '1');
+    if (!$elvoSpIsSetup && !elvo_role_manages($_SESSION['role'] ?? '')) {
+        send_json(['status' => 'error', 'message' => 'Nepovoleny pristup'], 403);
+    }
+    if ($elvoSpEmail === '' || !filter_var($elvoSpEmail, FILTER_VALIDATE_EMAIL)) {
+        send_json(['status' => 'error', 'message' => 'Zadaj platny e-mail zakaznika.'], 400);
+    }
+    try {
+        $stSp = $pdo->prepare("SELECT id, username, email FROM users WHERE LOWER(email) = ? LIMIT 1");
+        $stSp->execute([$elvoSpEmail]);
+        $rowSp = $stSp->fetch();
+    } catch (Throwable $eSp) {
+        $rowSp = false;
+    }
+    if (!$rowSp) {
+        send_json([
+            'status' => 'error',
+            'exists' => false,
+            'message' => 'Ucet s e-mailom ' . $elvoSpEmail . ' neexistuje - zakaznik sa musi najprv zaregistrovat.',
+        ], 404);
+    }
+    $elvoSpCode = (string)random_int(100000, 999999);
+    $_SESSION['elvo_setup_pw'][$elvoSpEmail] = [
+        'hash' => password_hash($elvoSpCode, PASSWORD_DEFAULT),
+        'exp' => time() + 900,
+    ];
+    $elvoSpBody = '<p>Dobry den,</p>'
+        . '<p>instalater prave nastavuje vase zariadenie ElvoControll a potrebuje potvrdenie, ze zariadenie patri vasmu uctu.</p>'
+        . '<p>Vase jednorazove heslo (kod): <strong style="font-size:22px;letter-spacing:4px;">' . $elvoSpCode . '</strong></p>'
+        . '<p>Kod plati 15 minut. Nadiktujte ho instalaterovi - on ho zada do setupu.</p>';
+    // mail_helper sa v tejto vetve nikdy nenacital -> send_elvo_email() padol na
+    // fatal error a prehliadac dostal prazdnu odpoved ("Heslo sa nepodarilo odoslat.").
+    require_once __DIR__ . '/mail_helper.php';
+    try {
+        $elvoSpSent = send_elvo_email($rowSp['email'], 'Heslo pre nastavenie zariadenia | ElvoControll', 'Potvrdenie vlastnika zariadenia', $elvoSpBody, '#0891b2');
+    } catch (Throwable $eSpMail) {
+        $GLOBALS['elvo_mail_last_error'] = $eSpMail->getMessage();
+        $elvoSpSent = false;
+    }
+    if (!$elvoSpSent) {
+        $elvoSpWhy = trim((string)($GLOBALS['elvo_mail_last_error'] ?? ''));
+        send_json([
+            'status' => 'error',
+            'mail_sent' => false,
+            'error' => $elvoSpWhy,
+            'message' => 'E-mail sa nepodarilo odoslat' . ($elvoSpWhy !== '' ? ' (' . $elvoSpWhy . ')' : '') . '. Skus to znova o chvilu.',
+        ], 502);
+    }
+    send_json([
+        'status' => 'success',
+        'mail_sent' => true,
+        'expires_in' => 900,
+        'message' => 'Heslo sme poslali na ' . $rowSp['email'] . '. Zakaznik ti ho nadiktuje - zadaj ho nizsie a potvrd.',
+    ]);
+}
+elseif ($path === '/api/setup/verify-owner-password' && $method === 'POST') {
+    $elvoVpData = get_json_input();
+    $elvoVpEmail = strtolower(trim((string)($elvoVpData['email'] ?? '')));
+    $elvoVpCode = trim((string)($elvoVpData['code'] ?? ''));
+    $elvoVpIsSetup = (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') === '1');
+    if (!$elvoVpIsSetup && !elvo_role_manages($_SESSION['role'] ?? '')) {
+        send_json(['status' => 'error', 'message' => 'Nepovoleny pristup'], 403);
+    }
+    if ($elvoVpEmail === '' || $elvoVpCode === '') {
+        send_json(['status' => 'error', 'message' => 'Zadaj e-mail a heslo z e-mailu.'], 400);
+    }
+    $elvoVpEntry = $_SESSION['elvo_setup_pw'][$elvoVpEmail] ?? null;
+    if (!$elvoVpEntry || intval($elvoVpEntry['exp'] ?? 0) < time()) {
+        send_json(['status' => 'error', 'message' => 'Heslo vyprsalo (plati 15 minut). Klikni znova na POSLAT HESLO NA E-MAIL.'], 400);
+    }
+    if (!password_verify($elvoVpCode, (string)($elvoVpEntry['hash'] ?? ''))) {
+        send_json(['status' => 'error', 'message' => 'Heslo nesedi - skontroluj kod z e-mailu.'], 400);
+    }
+    unset($_SESSION['elvo_setup_pw'][$elvoVpEmail]);
+    send_json([
+        'status' => 'success',
+        'email' => $elvoVpEmail,
+        'message' => 'Vlastnik potvrdeny - zariadenie bude patrit tomuto uctu.',
+    ]);
+}
+
+// =============================================================================
+// OVERENIE E-MAILU ZÁKAZNÍKA POČAS SETUPU (krok 2 wizardu)
+// Admin pri inštalácii musí vedieť hneď, či taký účet existuje — nie až na konci.
+// =============================================================================
+elseif ($path === '/api/setup/check-owner' && $method === 'POST') {
+    $elvoChkData = get_json_input();
+    $elvoChkEmail = strtolower(trim((string)($elvoChkData['email'] ?? '')));
+    $elvoChkIsSetup = (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') === '1');
+    if (!$elvoChkIsSetup && !elvo_role_manages($_SESSION['role'] ?? '')) {
+        send_json(['status' => 'error', 'message' => 'Nepovolený prístup'], 403);
+    }
+    if ($elvoChkEmail === '' || !filter_var($elvoChkEmail, FILTER_VALIDATE_EMAIL)) {
+        send_json(['status' => 'error', 'exists' => false, 'message' => 'Zadaj platný e-mail (napr. zakaznik@firma.sk).'], 400);
+    }
+    try {
+        $stChk = $pdo->prepare("SELECT id, username, email FROM users WHERE LOWER(email) = ? LIMIT 1");
+        $stChk->execute([$elvoChkEmail]);
+        $rowChk = $stChk->fetch();
+    } catch (Throwable $eChk) {
+        $rowChk = false;
+    }
+    if (!$rowChk) {
+        send_json([
+            'status' => 'error',
+            'exists' => false,
+            'message' => 'Účet s e-mailom ' . $elvoChkEmail . ' neexistuje — zákazník sa musí najprv zaregistrovať.',
+        ], 404);
+    }
+    send_json([
+        'status' => 'success',
+        'exists' => true,
+        'user_id' => (int)$rowChk['id'],
+        'name' => (string)($rowChk['username'] ?? $rowChk['email']),
+        'email' => (string)$rowChk['email'],
+    ]);
 }
 
 elseif ($path === '/api/user/claim-device' && $method === 'POST') {

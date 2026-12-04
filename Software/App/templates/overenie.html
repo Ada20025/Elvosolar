@@ -122,7 +122,7 @@ $base_path = $base_path ?? '';
             </div>
             <h1>Overenie zariadenia</h1>
             <p class="sub">Toto zariadenie sa prihlasuje <strong>prvýkrát</strong>.<br>Poslali sme 6-miestny overovací kód na<br><span class="mask"><?php echo htmlspecialchars($mask_email ?? 'váš e-mail'); ?></span></p>
-            <p style="font-size:11px;color:#64748b;margin-top:10px;">Nenašiel si mail? Skontroluj aj priečinok <strong>SPAM</strong>.</p>
+            <p style="font-size:11px;color:#64748b;margin-top:10px;">Nenašli ste e-mail? Skontrolujte aj priečinok <strong>SPAM</strong>.</p>
 
             <form method="POST" action="<?php echo $base_path; ?>/verify-login" id="verifyForm" autocomplete="one-time-code">
                 <div class="code-row" id="codeRow">

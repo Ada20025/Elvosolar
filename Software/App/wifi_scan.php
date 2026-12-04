@@ -21,7 +21,7 @@ if (!$pdo) {
 $stW = $pdo->prepare("SELECT role FROM users WHERE id = ? LIMIT 1");
 $stW->execute([(int)$_SESSION['user_id']]);
 $wRow = $stW->fetch();
-if (!$wRow || !in_array((string)($wRow['role'] ?? ''), ['admin', 'manazer'], true)) {
+if (!$wRow || ((string)($wRow['role'] ?? '')) !== 'admin') {
     http_response_code(403);
     echo json_encode(['error' => 'Nemáte oprávnenie']);
     exit;

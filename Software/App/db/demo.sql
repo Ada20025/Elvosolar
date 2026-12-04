@@ -12,16 +12,16 @@
 
 INSERT IGNORE INTO users (username, email, password_hash, role, email_verified)
 VALUES ('Demo ElvoSolar', 'demo@elvosolar.sk',
-        '$2y$10$Bhc9wn9NiooWrJprXwOmEOj5hJ48EJGgFPs1iLWTvysS1h0Met5WK', 'user', 1);
+        '$2y$10$Bhc9wn9NiooWrJprXwOmEOj5hJ48EJGgFPs1iLWTvysS1h0Met5WK', 'demo', 1);
 
--- Ak bol účet zablokovaný predošlým vypnutím dema, tento skript ho odblokuje:
-UPDATE users SET role = 'user' WHERE email = 'demo@elvosolar.sk' AND role = 'blocked';
+-- Demo má vždy rolu 'demo' a nikdy nie je zablokované:
+UPDATE users SET role = 'demo' WHERE email = 'demo@elvosolar.sk' AND role IN ('blocked', 'user');
 
 INSERT INTO devices (user_id, name, serial_number, sub_type, status, connection_type,
                      smartlogger_ip, smartlogger_port, modbus_slave_id, battery_soc,
                      power_ac, temp, active_model_id, meter_control_mode)
 SELECT u.id, 'ElvoControll Demo', 'DEMO-CM5-001', 'smartlogger', 'offline', 'modbus_tcp',
-       '192.168.0.10', 502, 205, 0, 0, 25, 'AI', 'SMART'
+       '192.168.8.10', 502, 205, 0, 0, 25, 'AI', 'SMART'
 FROM users u
 WHERE u.email = 'demo@elvosolar.sk'
   AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.serial_number = 'DEMO-CM5-001');

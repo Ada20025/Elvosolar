@@ -1,5 +1,5 @@
-<?php // mqtt_dashboard.html — RUKA: ovládanie strojov cez MQTT (retained príkazy)
-// Kontext z render_template(): $csrf, $base_path ?>
+<?php // mqtt_dashboard.html — RUKA: ovládanie a monitoring strojov cez MQTT (retained)
+// Kontext z render_template(): $csrf, $base_path, $commands, $is_admin ?>
 <!DOCTYPE html>
 <html lang="sk">
 <head>
@@ -10,7 +10,7 @@
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{min-height:100vh;background:radial-gradient(1200px 800px at 50% -10%,#0e1a35 0%,#020617 55%);font-family:"Plus Jakarta Sans",system-ui,sans-serif;color:#e2e8f0;padding:20px}
-.wrap{max-width:960px;margin:0 auto}
+.wrap{max-width:1080px;margin:0 auto}
 h1{font-size:20px;font-weight:900;letter-spacing:-.02em;color:#f8fafc}
 .sub{font-size:10.5px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#06b6d4;margin:4px 0 18px}
 .card{background:rgba(2,6,23,.85);border:1px solid rgba(6,182,212,.25);border-radius:18px;padding:20px;margin-bottom:16px}
@@ -40,6 +40,15 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#052e16;border:1px solid #22c55e;color:#bbf7d0;padding:12px 20px;border-radius:12px;font-size:13px;font-weight:700;display:none;max-width:90vw;z-index:9}
 .toast.err{background:#450a0a;border-color:#f43f5e;color:#fecdd3}
 a.back{color:#67e8f9;font-size:12px;font-weight:800;text-decoration:none}
+.tel{font-size:11px;color:#94a3b8;font-weight:700;line-height:1.6}
+.tel b{color:#e2e8f0;font-weight:800}
+.res{font-size:10.5px;font-weight:700;margin-top:3px;max-width:240px;word-break:break-word}
+.res.ok{color:#4ade80}.res.err{color:#fb7185}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:end}
+.field label{display:block;font-size:9.5px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;color:#67e8f9;margin-bottom:5px}
+.field select,.field input{width:100%;background:#05070f;border:1px solid #334155;color:#fff;font-size:13px;font-weight:600;border-radius:10px;padding:10px 12px;outline:none;font-family:inherit}
+.field select:focus,.field input:focus{border-color:#06b6d4}
+.hint{font-size:11px;color:#94a3b8;margin-top:10px;font-weight:700}
 </style>
 </head>
 <body>
@@ -47,7 +56,7 @@ a.back{color:#67e8f9;font-size:12px;font-weight:800;text-decoration:none}
   <div class="row">
     <div>
       <h1>Ovládanie strojov</h1>
-      <div class="sub">Live · MQTT · retained príkazy</div>
+      <div class="sub">Live · MQTT · všetky príkazy a telemetria</div>
     </div>
     <a class="back" href="<?php echo htmlspecialchars(($base_path ?? '') . '/dashboard'); ?>">← Späť na dashboard</a>
   </div>
@@ -59,23 +68,48 @@ a.back{color:#67e8f9;font-size:12px;font-weight:800;text-decoration:none}
       <button style="background:#1e293b;color:#cbd5e1" onclick="refresh()">Obnoviť</button>
     </div>
     <table>
-      <thead><tr><th>Stroj</th><th>Názov</th><th>Stav</th><th>Aktuálne ovládanie</th></tr></thead>
+      <thead><tr><th>Stroj</th><th>Názov</th><th>Stav</th><th>Telemetria</th><th>Ovládanie</th></tr></thead>
       <tbody id="tbody">
-        <tr><td colspan="4" class="empty">Načítavam…</td></tr>
+        <tr><td colspan="5" class="empty">Načítavam…</td></tr>
       </tbody>
     </table>
   </div>
 
   <div class="card">
+    <h2>Rozšírené ovládanie</h2>
+    <div class="form">
+      <div class="field">
+        <label>Stroj</label>
+        <select id="devSelect"><option value="">— vyber stroj —</option></select>
+      </div>
+      <div class="field">
+        <label>Príkaz</label>
+        <select id="cmdSelect" onchange="buildFields()">
+          <?php foreach (($commands ?? []) as $cmdKey => $cmdDef): ?>
+            <?php if (!empty($cmdDef['admin']) && empty($is_admin)) continue; ?>
+            <option value="<?php echo htmlspecialchars($cmdKey); ?>" data-params="<?php echo htmlspecialchars(json_encode($cmdDef['params'] ?? [])); ?>"><?php echo htmlspecialchars(($cmdDef['label'] ?? $cmdKey) . ' · ' . $cmdKey); ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="field" id="paramBox"></div>
+      <div class="field">
+        <label>&nbsp;</label>
+        <button class="b-auto" id="sendBtn" onclick="sendAdvanced()">Odoslať príkaz</button>
+      </div>
+    </div>
+    <div class="hint" id="cmdHint"></div>
+  </div>
+
+  <div class="card">
     <h2>Ako to funguje</h2>
     <div class="help">
-      <b>Klik na tlačidlo</b> → príkaz (napr. STROJ_STOP) sa uloží na firemný server ako <b>retained správa</b>
-      a okamžite (do ~50&nbsp;ms) doručí do zariadenia CM5 v teréne. Zariadenie fyzicky prepne stroj a pošle
-      potvrdenie do kanála stavu — <b>zelená ikona</b> = beží, <b>červená</b> = stojí, <b>sivá</b> = zariadenie
-      offline (stratilo spojenie).<br>
-      <b>Skúška overenia:</b> 1) káblom — otvor na boxe <b>http://&lt;IP-boxu&gt;/mqtt</b> a skús tie isté
-      príkazy lokálne; 2) odtiaľto (cloud). Ak lokálne funguje a z cloudu nie → problém je v sieti.
-      Ak nefunguje ani lokálne → problém je v stroji.
+      <b>Klik na tlačidlo</b> → príkaz sa uloží na firemný server ako <b>retained správa</b>
+      a okamžite (do ~50&nbsp;ms) doručí do zariadenia CM5 v teréne. Zariadenie fyzicky prepne stroj
+      a pošle potvrdenie aj <b>celú telemetriu</b> (výkon, SOC, teplota, režim) do kanála stavu —
+      <b>zelená ikona</b> = beží, <b>červená</b> = stojí, <b>sivá</b> = zariadenie offline.
+      <br><b>Výsledok príkazu</b> vidíš pri stroji (✓ / ✗) — box potvrdzuje každý príkaz samostatne.
+      <br><b>Rozšírené príkazy:</b> výkon v %, režim meniča, model, nočný spánok, svetlo, nastavenia,
+      názov a servisné akcie. Tie isté príkazy fungujú aj lokálne káblom na <b>http://&lt;IP-boxu&gt;/mqtt</b>.
     </div>
   </div>
 </div>
@@ -86,6 +120,23 @@ var CSRF = <?php echo json_encode($csrf ?? ''); ?>;
 var BASE = <?php echo json_encode(($base_path ?? '')); ?>;
 var STATES = {};
 var NAMES = {};
+var RESULTS = {};
+
+var PARAM_LABELS = {
+  value: 'Hodnota',
+  mode: 'Režim svetla',
+  brightness: 'Jas (%)',
+  r: 'Červená (0–255)',
+  g: 'Zelená (0–255)',
+  b: 'Modrá (0–255)',
+  w: 'Biela (0–255)',
+  min_power_w: 'Min. výkon (W)',
+  max_power_w: 'Max. výkon (W)',
+  min_soc_pct: 'Min. SOC (%)',
+  max_soc_pct: 'Max. SOC (%)',
+  auto_mode: 'Auto režim',
+  night_sleep: 'Nočný spánok'
+};
 
 function $(id){ return document.getElementById(id); }
 
@@ -106,25 +157,18 @@ function stateLabel(s){
   return ['', s || 'NEZNÁMY'];
 }
 
-function cmdLabel(cmd){
-  if (cmd === 'STROJ_START') return 'Zapnutý (príkaz START)';
-  if (cmd === 'STROJ_STOP') return 'Vypnutý (príkaz STOP)';
-  if (cmd === 'STROJ_AUTO') return 'Režim AUTO';
-  return '—';
-}
-
-function sendCmd(serial, cmd){
+function sendCmd(serial, cmd, params){
   if (!confirm('Naozaj poslať ' + cmd + ' na stroj ' + serial + '?')) return;
   var btns = $('tbody').querySelectorAll('button');
   for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
   fetch(BASE + '/api/mqtt/publish', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Mqtt-Csrf': CSRF },
-    body: JSON.stringify({ serial: serial, command: cmd })
+    body: JSON.stringify({ serial: serial, command: cmd, params: params || {} })
   }).then(function(r){ return r.json(); }).then(function(d){
     if (d.status === 'success') { toast('✅ Príkaz ' + cmd + ' odoslaný na ' + serial); }
     else { toast('❌ ' + (d.message || 'Chyba odosielania'), true); }
-    refresh();
+    setTimeout(refresh, 600);
   }).catch(function(e){ toast('❌ Chyba spojenia: ' + e, true); })
   .finally(function(){
     var b2 = $('tbody').querySelectorAll('button');
@@ -136,20 +180,42 @@ function render(){
   var tb = $('tbody');
   var serials = Object.keys(STATES).sort();
   if (!serials.length) {
-    tb.innerHTML = '<tr><td colspan="4" class="empty">Zatiaľ žiadne stroje — stroj sa zobrazí, keď sa CM5 prvýkrát pripojí a pošle stav.</td></tr>';
+    tb.innerHTML = '<tr><td colspan="5" class="empty">Zatiaľ žiadne stroje — stroj sa zobrazí, keď sa CM5 prvýkrát pripojí a pošle stav.</td></tr>';
+    renderDeviceSelect([]);
     return;
   }
   var html = '';
   for (var i = 0; i < serials.length; i++) {
     var s = serials[i];
-    var st = (STATES[s] && STATES[s].state) ? STATES[s].state : '';
+    var stObj = STATES[s] || {};
+    var st = stObj.state || '';
+    var info = stObj.data || {};
     var cls = stateLabel(st)[0], label = stateLabel(st)[1];
-    var name = NAMES[s] || 'Stroj ' + s;
-    var ts = (STATES[s] && STATES[s].ts) ? new Date(STATES[s].ts * 1000).toLocaleTimeString('sk-SK') : '—';
+    var name = NAMES[s] || info.name || ('Stroj ' + s);
+    var ts = stObj.ts ? new Date(stObj.ts * 1000).toLocaleTimeString('sk-SK') : '—';
+
+    var tel = [];
+    if (info.power_ac != null) tel.push('Výkon <b>' + esc(fmt(info.power_ac)) + ' W</b>');
+    if (info.battery_soc != null) tel.push('SOC <b>' + esc(fmt(info.battery_soc)) + ' %</b>');
+    if (info.temp != null) tel.push('Teplota <b>' + esc(fmt(info.temp)) + ' °C</b>');
+    if (info.override) tel.push('Režim <b>' + esc(info.override) + '</b>');
+    if (info.model) tel.push('Model <b>' + esc(info.model) + '</b>');
+    if (info.night_sleep) tel.push('<b>Nočný spánok</b>');
+    var telHtml = tel.length ? tel.join('<br>') : '<span style="color:#64748b">—</span>';
+
+    var res = RESULTS[s];
+    var resHtml = '';
+    if (res && res.command) {
+      var okr = (res.status === 'success');
+      resHtml = '<div class="res ' + (okr ? 'ok' : 'err') + '">' + (okr ? '✓ ' : '✗ ')
+        + esc(res.command) + (res.message ? ': ' + esc(res.message) : '') + '</div>';
+    }
+
     html += '<tr>'
       + '<td class="ser">' + esc(s) + '</td>'
-      + '<td>' + esc(name) + '</td>'
+      + '<td>' + esc(name) + resHtml + '</td>'
       + '<td><span class="dot ' + cls + '"></span>' + esc(label) + ' <span class="st-label">' + esc(ts) + '</span></td>'
+      + '<td class="tel">' + telHtml + '</td>'
       + '<td><div class="btns">'
       + '<button class="b-on" onclick="sendCmd(' + JSON.stringify(s).replace(/"/g, '&quot;') + ', \'STROJ_START\')">Zapnúť</button>'
       + '<button class="b-off" onclick="sendCmd(' + JSON.stringify(s).replace(/"/g, '&quot;') + ', \'STROJ_STOP\')">Vypnúť</button>'
@@ -158,12 +224,116 @@ function render(){
       + '</tr>';
   }
   tb.innerHTML = html;
+  renderDeviceSelect(serials);
+}
+
+function fmt(v){
+  var n = Number(v);
+  if (!isFinite(n)) return String(v);
+  return (Math.round(n * 10) / 10).toString();
 }
 
 function esc(s){
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function renderDeviceSelect(serials){
+  var sel = $('devSelect');
+  var current = sel.value;
+  var html = '<option value="">— vyber stroj —</option>';
+  for (var i = 0; i < serials.length; i++) {
+    var s = serials[i];
+    var label = (NAMES[s] || (STATES[s] && STATES[s].data && STATES[s].data.name) || 'Stroj ' + s) + ' · ' + s;
+    html += '<option value="' + esc(s) + '">' + esc(label) + '</option>';
+  }
+  sel.innerHTML = html;
+  if (current && serials.indexOf(current) !== -1) sel.value = current;
+}
+
+function selectedDevice(){
+  var s = $('devSelect').value;
+  if (!s) { toast('Najprv vyber stroj', true); return ''; }
+  return s;
+}
+
+function buildFields(){
+  var sel = $('cmdSelect');
+  var opt = sel.options[sel.selectedIndex];
+  if (!opt) return;
+  var params = {};
+  try { params = JSON.parse(opt.getAttribute('data-params') || '{}'); } catch (e) { params = {}; }
+  var box = $('paramBox');
+  box.innerHTML = '';
+  var names = Object.keys(params);
+  if (!names.length) {
+    box.innerHTML = '<label>Parametre</label><div class="hint" style="margin:0">Príkaz nemá parametre.</div>';
+    $('cmdHint').textContent = '';
+    return;
+  }
+  for (var i = 0; i < names.length; i++) {
+    var name = names[i];
+    var rule = String(params[name]).split(':');
+    var wrap = document.createElement('div');
+    wrap.className = 'field';
+    var lbl = document.createElement('label');
+    lbl.textContent = PARAM_LABELS[name] || name;
+    var input;
+    if (rule[0] === 'enum' || rule[0] === 'bool') {
+      input = document.createElement('select');
+      var options = rule[0] === 'bool' ? ['1', '0'] : String(rule[1] || '').split(',');
+      for (var j = 0; j < options.length; j++) {
+        var o = document.createElement('option');
+        o.value = options[j];
+        o.textContent = rule[0] === 'bool' ? (options[j] === '1' ? 'Áno' : 'Nie') : options[j];
+        input.appendChild(o);
+      }
+    } else {
+      input = document.createElement('input');
+      if (rule[0] === 'text') {
+        input.type = 'text';
+      } else {
+        input.type = 'number';
+        if (rule[1] !== undefined && rule[1] !== '') input.min = rule[1];
+        if (rule[2] !== undefined && rule[2] !== '') input.max = rule[2];
+        input.step = rule[0] === 'int' ? '1' : 'any';
+      }
+    }
+    input.id = 'p_' + name;
+    input.setAttribute('data-name', name);
+    wrap.appendChild(lbl);
+    wrap.appendChild(input);
+    box.appendChild(wrap);
+  }
+  $('cmdHint').textContent = 'Parametre sa posielajú spolu s príkazom; box ich overí a potvrdí výsledok.';
+}
+
+function sendAdvanced(){
+  var serial = selectedDevice();
+  if (!serial) return;
+  var sel = $('cmdSelect');
+  var cmd = sel.value;
+  if (!cmd) { toast('Vyber príkaz', true); return; }
+  var params = {};
+  var inputs = $('paramBox').querySelectorAll('[data-name]');
+  for (var i = 0; i < inputs.length; i++) {
+    var name = inputs[i].getAttribute('data-name');
+    var v = inputs[i].value;
+    if (v !== '') params[name] = v;
+  }
+  if (!confirm('Poslať ' + cmd + ' na stroj ' + serial + '?')) return;
+  $('sendBtn').disabled = true;
+  fetch(BASE + '/api/mqtt/publish', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Mqtt-Csrf': CSRF },
+    body: JSON.stringify({ serial: serial, command: cmd, params: params })
+  }).then(function(r){ return r.json(); }).then(function(d){
+    if (d.status === 'success') { toast('✅ ' + cmd + ' odoslaný na ' + serial); }
+    else { toast('❌ ' + (d.message || 'Chyba'), true); }
+    setTimeout(refresh, 800);
+  }).catch(function(e){ toast('❌ Chyba spojenia: ' + e, true); })
+  .finally(function(){ $('sendBtn').disabled = false; });
 }
 
 function refresh(){
@@ -175,6 +345,7 @@ function refresh(){
     }
     STATES = d.states || {};
     NAMES = d.names || {};
+    RESULTS = d.results || {};
     var n = Object.keys(STATES).length;
     $('legend').textContent = 'Načítaných strojov: ' + n + ' · aktualizované ' + new Date().toLocaleTimeString('sk-SK');
     render();
@@ -183,6 +354,7 @@ function refresh(){
   });
 }
 
+buildFields();
 refresh();
 setInterval(refresh, 5000);
 </script>

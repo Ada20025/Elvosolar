@@ -1501,11 +1501,6 @@
 
             <!-- Right: baterka + nastavenia -->
             <div class="header-actions">
-                <div id="ledDock" class="led-dock">
-                    <button id="ledFlashlightBtn" onclick="openLedModal()" aria-label="Baterka" title="Baterka — svetlo" style="border:1px solid var(--border-card);background:var(--bg-card);color:var(--text-secondary);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:all .2s;box-shadow:0 6px 18px rgba(0,0,0,.35);">
-                        <i data-lucide="flashlight"></i>
-                    </button>
-                </div>
                 <div class="user-profile-container">
                     <!-- Zvoncek odstraneny — notifikacie chodia do systemovej listy -->
                     <div id="alertsPanel" class="user-dropdown-card hidden" style="width:320px;max-height:420px;overflow-y:auto;right:0;">
@@ -1522,6 +1517,11 @@
                         <i data-lucide="settings" style="width:18px;height:18px;color:var(--text-primary);"></i>
                     </button>
                     <div id="userDropdownMenu" class="user-dropdown-card hidden">
+                        <button onclick="history.back()" class="user-dropdown-btn">
+                            <i data-lucide="arrow-left" style="width:14px;height:14px;"></i>
+                            <span>Späť</span>
+                        </button>
+                        <div style="height:1px;background:var(--border-card);margin:4px 0;"></div>
                         <button onclick="toggleTheme()" class="user-dropdown-btn">
                             <i data-lucide="sun" style="width:14px;height:14px;"></i>
                             <span id="themeLabel">Svetlý režim</span>
@@ -1557,7 +1557,7 @@
     <nav class="nav-tabs-container">
         <div class="nav-tabs-inner">
             <button onclick="switchTab('dashboard')" id="tabBtnDashboard" class="nav-tab active">
-                <i data-lucide="layout-dashboard" style="width:14px;height:14px;"></i> Prehľad
+                <i data-lucide="layout-dashboard" style="width:14px;height:14px;"></i> Dashboard
             </button>
             <button onclick="switchTab('meter')" id="tabBtnMeter" class="nav-tab">
                 <i data-lucide="arrow-right-left" style="width:14px;height:14px;"></i> Riadenie
@@ -1570,11 +1570,6 @@
                 <i data-lucide="tree-palm" style="width:14px;height:14px;"></i> Dovolenka
             </button>
             -->
-            <?php if (isset($is_admin) && $is_admin): ?>
-            <button onclick="switchTab('terminal')" id="tabBtnTerminal" class="nav-tab">
-                <i data-lucide="terminal" style="width:14px;height:14px;"></i> Terminál
-            </button>
-            <?php endif; ?>
         </div>
     </nav>
 
@@ -1702,8 +1697,6 @@
                             <span style="font-size:11px;font-weight:800;color:var(--text-primary);text-transform:uppercase;letter-spacing:0.5px;display:flex;align-items:center;gap:6px;">
                                 <i data-lucide="layers" style="color:var(--accent-battery);width:14px;height:14px;"></i> <span id="invertersTitle">Zariadenia</span>
                             </span>
-                            <span id="deviceStatusBadge" style="font-size:8px;padding:2px 6px;border-radius:6px;font-weight:700;"></span>
-                            <span class="font-mono" id="busStatus" style="font-size:9px;color:var(--accent-battery);font-weight:700;">--</span>
                         </div>
                         <div id="invertersList">
                             <div style="text-align:center;padding:16px;color:var(--text-muted);font-size:11px;">Načítavam...</div>
@@ -2503,12 +2496,15 @@
             // Bez čísla by v texte vzniklo "NaN min" — vtedy berieme ako "žiadna odpoveď"
             const rawLastSec = data.last_comm_sec;
             const lastSec = (rawLastSec === null || rawLastSec === undefined || isNaN(Number(rawLastSec))) ? null : Number(rawLastSec);
-            // Klientska konzistencia: odpoved musi byt v rozsahu 0-15 min (ochrana proti timezone bugom servera)
-            if (commOk && (lastSec === null || lastSec < 0 || lastSec >= 900)) commOk = false;
-            if (!commOk && lastSec !== null && lastSec < 0) { /* casove skew -> povazuj za fresh */ commOk = Math.abs(lastSec) < 900; }
+            // Klientska konzistencia: server posiela absolutnu hodnotu; tolerancia 30 min
+            // (CM5 meria kazdych 15 min → 2 intervaly, inak online zariadenie blikalo na offline)
+            const COMM_WINDOW_SEC = 1800;
+            if (commOk && (lastSec === null || lastSec >= COMM_WINDOW_SEC)) commOk = false;
+            if (!commOk && lastSec !== null) { commOk = Math.abs(lastSec) < COMM_WINDOW_SEC; }
             let commText, commColor;
             if (commOk) {
-                if (lastSec !== null && lastSec < 60) { commText = 'Odpovedá (teraz)'; }
+                if (lastSec === null) { commText = 'Online (bez telemetrie)'; }
+                else if (lastSec < 60) { commText = 'Odpovedá (teraz)'; }
                 else { commText = 'Odpovedá (' + Math.floor(lastSec / 60) + ' min dozadu)'; }
                 commColor = 'var(--accent-battery)';
             } else if (lastSec !== null) {
@@ -2531,6 +2527,7 @@
                 cardLevel = statusIsError(devStatus) ? 'error' : (statusIsOk(devStatus) ? 'ok' : 'warn');
                 stateText = devStatus;
             }
+            else if (!hasReal) { cardLevel = 'ok'; stateText = 'Online'; }
             else if (power > 50 || soc >= 95) { cardLevel = 'ok'; stateText = (power > 50) ? '⚡ Výroba' : '🔋 Plná batéria'; }
             else { cardLevel = 'warn'; stateText = (soc > 30) ? 'Pohotovostný režim' : 'Nízky SOC'; }
             const stateColor = cardLevel === 'error' ? COLOR_ERR : (cardLevel === 'warn' ? COLOR_WARN : COLOR_OK);
@@ -2576,7 +2573,7 @@
             let rowsHtml = '';
             if (connected.length > 0) {
                 connected.forEach((cd, i) => {
-                    const cOk = perDevOk(cd);
+                    const cOk = commOk && perDevOk(cd);
                     const cName = cd.name || ('Striedač ' + (cd.slave_id !== undefined && cd.slave_id !== null ? cd.slave_id : (i + 1)));
                     const cIsLogger = isDevLogger(cd);
                     const cType = cIsLogger ? 'SmartLogger' : 'Striedač';
@@ -2596,8 +2593,8 @@
                                 <div style="display:flex;flex-direction:column;">
                                     <span style="font-size:12px;font-weight:800;color:var(--text-primary);">${cType}${cBrand ? ' · ' + escHtml(cBrand) : ''}</span>
                                     <span style="font-size:9px;color:var(--text-muted);display:flex;align-items:center;gap:4px;">
-                                        <i data-lucide="${cIcon}" style="width:9px;height:9px;color:var(--accent-solar);"></i>
-                                        ${escHtml(cName)} · ID ${escHtml(cSid)}
+                                        <i data-lucide="tag" style="width:9px;height:9px;color:var(--accent-solar);"></i>
+                                        ${escHtml(cName)} · SN: ${escHtml(cd.serial_number || data.serial_number || '—')}
                                     </span>
                                 </div>
                             </div>
@@ -2611,20 +2608,19 @@
                             <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Výkon:</span><strong class="font-mono">${Math.round(cd.power_ac || 0)} W</strong></div>
                             <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">SOC:</span><strong class="font-mono" style="color:var(--accent-battery);">${Math.round(cd.battery_soc || 0)}%</strong></div>
                             <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Slave ID:</span><strong class="font-mono">${cSid}</strong></div>
-                            <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Firmware:</span><strong class="font-mono" style="font-size:10px;color:${cd.fw_version ? 'var(--text-primary)' : '#64748b'};">${escHtml(cd.fw_version || '–')}</strong></div>
-                            <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Stav zariadenia:</span><strong class="font-mono" style="font-size:10px;color:${cStatusColor};">${escHtml(cStatusText)}</strong></div>
-                            <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Stav komunikácie:</span><strong class="font-mono" style="color:${cOk ? 'var(--accent-battery)' : '#ef4444'};font-size:10px;">${cOk ? 'Odpovedá' : 'Nereaguje'}</strong></div>
                         </div>
                     </div>`;
                 });
                 // Agregovany badge: ONLINE ak odpoveda aspon jedno pripojene zariadenie
                 if (statusBadge) {
-                    const anyOk = connected.some(perDevOk);
+                    const anyOk = commOk && connected.some(perDevOk);
                     statusBadge.textContent = anyOk ? 'ONLINE' : 'NO COMM';
                     statusBadge.style.background = anyOk ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.18)';
                     statusBadge.style.color = anyOk ? 'var(--accent-battery)' : '#ef4444';
                 }
             } else {
+                // SN SmartLoggera (ESN), nie SN CM5
+                const snShown = isLogger ? (data.smartlogger_sn || '') : (data.serial_number || '');
                 rowsHtml = `
                 <div style="display:flex;flex-direction:column;gap:4px;border-radius:14px;${cardTint(cardLevel)}">
                     <div class="inverter-status-row" style="cursor:default;">
@@ -2632,23 +2628,18 @@
                             <span class="pulse-dot ${dotClass(cardLevel)}"></span>
                             <div style="display:flex;flex-direction:column;">
                                 <span style="font-size:12px;font-weight:800;color:var(--text-primary);">${deviceType}${brandName ? ' · ' + escHtml(brandName) : ''}</span>
-                                <span style="font-size:9px;color:${stateColor};display:flex;align-items:center;gap:4px;">
-                                    <i data-lucide="${deviceIcon}" style="width:9px;height:9px;color:var(--accent-solar);"></i>
-                                    ${escHtml(stateText)}
+                                <span style="font-size:9px;font-weight:700;color:${commOk ? 'var(--accent-battery)' : '#ef4444'};display:flex;align-items:center;gap:4px;">
+                                    <i data-lucide="wifi" style="width:9px;height:9px;"></i>
+                                    ${commOk ? 'Online' : 'Offline'}
                                 </span>
                             </div>
                         </div>
-                        <div style="display:flex;align-items:center;gap:6px;">
-                            <span class="font-mono" style="font-size:10px;font-weight:700;color:${commOk ? 'var(--accent-battery)' : '#ef4444'};">${commOk ? 'ONLINE' : 'NO COMM'}</span>
-                        </div>
                     </div>
                     <div id="invD1" class="inverter-details-box info-open">
-                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Výkon:</span><strong class="font-mono" style="${hasReal ? '' : 'color:#64748b;'}">${hasReal ? Math.round(power) + ' W' : '0 W'}</strong></div>
-                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">SOC:</span><strong class="font-mono" style="color:${hasReal ? 'var(--accent-battery)' : '#64748b'};">${hasReal ? Math.round(soc) + '%' : '0%'}</strong></div>
-                                                    <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Výroba:</span><strong class="font-mono" style="${totalKwh !== null ? '' : 'color:#64748b;'}">${(totalKwh !== null ? totalKwh : 0).toFixed(1)} kWh</strong></div>
-                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Firmware:</span><strong class="font-mono" style="font-size:10px;color:${data.fw_version ? 'var(--text-primary)' : '#64748b'};">${escHtml(data.fw_version || '–')}</strong></div>
-                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Stav zariadenia:</span><strong class="font-mono" style="font-size:10px;color:${stateColor};">${escHtml(stateText)}</strong></div>
-                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Stav komunikácie:</span><strong class="font-mono" style="color:${commColor};font-size:10px;">${commText}</strong></div>
+                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Výkon:</span><strong class="font-mono" style="${hasReal ? '' : 'color:#64748b;'}">${hasReal ? Math.round(power) + ' W' : '– W'}</strong></div>
+                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">SOC:</span><strong class="font-mono" style="color:${hasReal ? 'var(--accent-battery)' : '#64748b'};">${hasReal ? Math.round(soc) + '%' : '– %'}</strong></div>
+                                                    <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Výroba:</span><strong class="font-mono" style="${totalKwh !== null ? '' : 'color:#64748b;'}">${totalKwh !== null ? totalKwh.toFixed(1) + ' kWh' : '– kWh'}</strong></div>
+                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">SN:</span><strong class="font-mono" style="${snShown ? '' : 'color:#64748b;'}">${snShown ? escHtml(snShown) : '–'}</strong></div>
                     </div>
                 </div>
                 `;
@@ -2664,7 +2655,7 @@
             if (busLatency) busLatency.textContent = realLatency;
             // Jednotny zdroj: rovnaky prah (hasReal = CM5 poslal telemetriu) ako v detailoch karty,
             // inak by horné KPI ukazovali čísla a tento riadok inú hodnotu (alebo naopak)
-            if (dailyProd) dailyProd.textContent = (totalKwh !== null ? totalKwh : 0).toFixed(1) + ' kWh';
+            if (dailyProd) dailyProd.textContent = totalKwh !== null ? totalKwh.toFixed(1) + ' kWh' : '– kWh';
             // Skry citacky (Latencia/Vyroba) ked je zariadenie offline
             const footerStats = document.getElementById('busFooterStats');
             if (footerStats) footerStats.style.display = isOnline ? 'grid' : 'none';
@@ -3225,6 +3216,10 @@
                 const powerW = num(data.total_live_power);
                 const socPct = num(data.avg_live_soc);
                 const savedEur = num(data.total_saved_eur);
+                // Karta ZARIADENIA + hlavička grafu sa naplnia HNEĎ po prijatí dát,
+                // nečakajú na zvyšok spracovania (inak ostáva "Načítavam...").
+                updateInvertersList(data);
+                updateChartHeader(data);
                 // Bez telemetrie ukaz posledne zname hodnoty zo zariadenia (nie falošnú nulu)
                 const lk = (!hasReal && data.last_known) ? data.last_known : null;
                 const lkSoc = lk ? num(lk.soc) : null;
@@ -3351,11 +3346,6 @@
 
 
 
-                // Update inverters in sidebar
-                updateInvertersList(data);
-                // Update chart header
-                updateChartHeader(data);
-
                 // Farebné stavy + info sa menia HNEĎ podľa čerstvej telemetrie (bez duplicitného requestu)
                 if (typeof applyDeviceStatus === 'function') applyDeviceStatus(data.comm_ok === true);
 
@@ -3396,7 +3386,12 @@
                     }
                 }
 
-            } catch (err) {}
+            } catch (err) {
+                const inv = document.getElementById('invertersList');
+                if (inv && inv.textContent.indexOf('Načítavam') !== -1) {
+                    inv.innerHTML = '<div style="text-align:center;padding:16px;color:var(--text-muted);font-size:11px;">Zariadenia sa nepodarilo načítať — obnov stránku.</div>';
+                }
+            }
         }
 
         async function fetchMeterData() {
@@ -4869,7 +4864,6 @@
     var STEPS = [
         {sel:null, title:'👋 Vitajte v ElvoControll', text:'Predstavíme vám pár vecí, aby ste sa rýchlo zorientovali. Kliknite ĎALEJ.'},
         {sel:'#deviceSelectDropdownBtn', title:'🖥️ Vaše zariadenie', text:'Tu je aktívne zariadenie. Kliknutím otvoríte zoznam — zariadenie prepnite alebo premenujte pomocou ceruzky.'},
-        {sel:'#ledFlashlightBtn', title:'🔆 Baterka', text:'Tlačidlo baterky zapne skutočné LED svetlo na aktívnom CM5 zariadení. Jas nastavíte v okne, ktoré sa otvorí. Každé zariadenie si pamätá svoj stav.'},
         {sel:'#tabBtnDashboard', title:'📋 Prehľad', text:'PREHĽAD ukazuje aktuálne dáta a grafy 48 hodín.'},
         {sel:'#tabBtnMeter', title:'⚙️ Riadenie', text:'RIADENIE slúži na nastavenie výkonu (ozubené koliesko), režimov a Smart Metera.'},
         {sel:'.okte-mini-card', title:'⚡ OKTE Spot', text:'Aktuálna spotová cena elektriny z trhu. Aktualizuje sa automaticky — vrátane záporných cien (hlboký disk).'},

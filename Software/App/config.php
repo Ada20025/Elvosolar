@@ -193,7 +193,7 @@ if (!$pdo) {
                 active_model_id VARCHAR(10) DEFAULT '1',
                 night_sleep INTEGER DEFAULT 0,
                 connection_type VARCHAR(20) DEFAULT 'modbus_tcp',
-                smartlogger_ip VARCHAR(50) DEFAULT '192.168.0.10',
+                smartlogger_ip VARCHAR(50) DEFAULT '192.168.8.10',
                 smartlogger_port INTEGER DEFAULT 502,
                 modbus_slave_id INTEGER DEFAULT 205,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -227,7 +227,7 @@ if (!$pdo) {
             $pdo->prepare("INSERT INTO users (username, email, password_hash, role, email_verified) VALUES ('admin', 'admin@elvosolar.sk', ?, 'admin', 1)")
                 ->execute([$admHash]);
             $admId = $pdo->lastInsertId();
-            $pdo->prepare("INSERT INTO devices (user_id, name, serial_number, brand, model_name, status, battery_soc, fve_power_w, connection_type, smartlogger_ip, smartlogger_port, modbus_slave_id) VALUES (?, 'ElvoSolar CM5 AI Smart EMS', 'CM5-ELVO-001', 'HUAWEI', 'SmartLogger 3000 / SUN2000', 'online', 84, 3840, 'modbus_tcp', '192.168.0.10', 502, 205)")
+            $pdo->prepare("INSERT INTO devices (user_id, name, serial_number, brand, model_name, status, battery_soc, fve_power_w, connection_type, smartlogger_ip, smartlogger_port, modbus_slave_id) VALUES (?, 'ElvoSolar CM5 AI Smart EMS', 'CM5-ELVO-001', 'HUAWEI', 'SmartLogger 3000 / SUN2000', 'online', 84, 3840, 'modbus_tcp', '192.168.8.10', 502, 205)")
                 ->execute([$admId]);
         }
     } catch (Exception $e2) {

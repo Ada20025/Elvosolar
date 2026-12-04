@@ -388,18 +388,36 @@ def _ping(ip, iface=None, timeout=2):
         return False
 
 
+def _iface_ipv4_all(iface):
+    """Vsetky IPv4 adresy rozhrania (eth0 moze mat DHCP adresu AJ adresu siete SmartLoggera)."""
+    try:
+        import subprocess
+        r = subprocess.run(['ip', '-4', '-o', 'addr', 'show', 'dev', str(iface)],
+                           capture_output=True, text=True, timeout=4)
+        out = []
+        for tok in (r.stdout or '').split():
+            if tok.count('.') == 3 and '/' in tok:
+                a = tok.split('/')[0]
+                if a and not a.startswith('169.254.') and a not in out:
+                    out.append(a)
+        return out
+    except Exception:
+        return []
+
+
 def _cm5_net_hint(ip=None):
     """Presna diagnostika: IP na rozhraniach + ci SmartLogger odpoveda na ping."""
     parts = []
     for ifc in ('eth0', 'wlan0'):
-        a = _iface_ipv4(ifc)
-        if a:
-            parts.append(f'{ifc}={a}')
+        addrs = _iface_ipv4_all(ifc)
+        if addrs:
+            parts.append(f'{ifc}=' + ' + '.join(addrs))
     txt = (' CM5: ' + ', '.join(parts) + '.') if parts else ''
     if ip:
         txt += (f' Ping {ip}: eth0=' + ('OK' if _ping(ip, 'eth0') else 'nie') +
                 ', wlan0=' + ('OK' if _ping(ip, 'wlan0') else 'nie') + '.')
         txt += ' Skontroluj Modbus TCP v SmartLogeri (port 502) a ci je kabel v LAN porte.'
+        txt += ' CM5 si adresu v sieti SmartLoggera (napr. 192.168.8.20) doplna sam na eth0 - ak tam nie je, kabel nie je pripojeny priamo do LAN portu SmartLoggera.'
     return txt
 
 

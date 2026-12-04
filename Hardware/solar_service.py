@@ -39,16 +39,8 @@ class SolarBackgroundService:
         # Modbus TCP spojenia (SmartLogger)
         self.tcp_connections = {}  # {device_id: {ip, port, sock, last_ok}}
 
-        # Oprava zastaranej adresy SmartLoggera: stary default bol 192.168.8.10,
-        # spravna adresa je 192.168.0.10. Prepiseme ju aj v DB, aby ju videla appka.
-        try:
-            for _tbl in ("devices",):
-                db_execute("UPDATE %s SET smartlogger_ip = '192.168.0.10' "
-                           "WHERE smartlogger_ip = '192.168.8.10'" % _tbl)
-            db_execute("UPDATE system_settings SET value = '192.168.0.10' "
-                       "WHERE key = 'smartlogger_ip' AND value = '192.168.8.10'")
-        except Exception:
-            pass
+        # POZOR: adresu SmartLoggera z DB NEPREPISUJEME. Predvyplneny default je
+        # 192.168.8.10, ale platit musi to, co pouzivatel zadal v setupe.
 
         self.terminal_logs = []
         self.ai_service = AiService.get_instance()
@@ -671,23 +663,35 @@ class SolarBackgroundService:
                             info.append("Model %d" % model_id)
                 except Exception:
                     pass
-                try:
-                    sn = self.tcp_read_holding_registers(device_id, slave_id, 30000, 10)
-                    if sn:
-                        chars = []
-                        for r in sn:
-                            chars.append(chr((r >> 8) & 0xFF))
-                            chars.append(chr(r & 0xFF))
-                        text = ''.join(chars).replace('\x00', '').strip()
-                        if text and all(32 <= ord(ch) < 127 for ch in text):
-                            info.append("SN " + text[:20])
-                except Exception:
-                    pass
+                # ESN SmartLoggera: 40713 (10 registrov, STR) — podľa bodového listu.
+                # Fallback 30000 (10 registrov) pre staršie firmvéry.
+                sl_sn = ''
+                for _sn_reg in (40713, 30000):
+                    try:
+                        sn = self.tcp_read_holding_registers(device_id, slave_id, _sn_reg, 10)
+                    except Exception:
+                        sn = None
+                    if not sn:
+                        continue
+                    chars = []
+                    for r in sn:
+                        chars.append(chr((r >> 8) & 0xFF))
+                        chars.append(chr(r & 0xFF))
+                    text = ''.join(chars).replace('\x00', '').strip()
+                    if text and all(32 <= ord(ch) < 127 for ch in text):
+                        sl_sn = text[:20]
+                        break
+                if sl_sn:
+                    self._sn_cache = sl_sn
+                    info.append("SN " + sl_sn)
                 if info:
                     self._fw_cache = " ".join(info)
             fw_val = getattr(self, '_fw_cache', '') or ''
         except Exception:
             fw_val = getattr(self, '_fw_cache', '') or ''
+
+        # SN SmartLoggera pre cloud (zobrazenie v karte namiesto SN CM5)
+        esn_val = getattr(self, '_sn_cache', '') or ''
 
         if read_soc:
             # 40515 je U16, gain 10 -> %
@@ -721,6 +725,7 @@ class SolarBackgroundService:
             'temp': temp_val,
             'freq': freq_val,
             'status_msg': status_msg,
+            'smartlogger_sn': esn_val,
             'inverters_via_tcp': inverters
         }
 
@@ -850,7 +855,7 @@ class SolarBackgroundService:
                             conn_devs.append({
                                 'slave_id': sid,
                                 'name': name_map.get(sid) or f"Striedač {sid}",
-                                'serial_number': serial_map.get(sid, ''),
+                                'serial_number': (str(d.get('smartlogger_sn') or '') or serial_map.get(sid, '')),
                                 'power_ac': float(d.get('power_ac', 0) or 0),
                                 'battery_soc': float(d.get('battery_soc', 0) or 0),
                                 'status_msg': str(d.get('status_msg', ''))[:120],
@@ -859,6 +864,8 @@ class SolarBackgroundService:
                         except Exception:
                             continue
                     payload['connected_devices'] = conn_devs
+                    if payload.get('smartlogger_sn'):
+                        payload['smartlogger_sn'] = str(payload['smartlogger_sn'])[:64]
                     if getattr(self, '_fw_cache', ''):
                         payload['fw_version'] = str(self._fw_cache)[:40]
             except Exception:
@@ -1324,6 +1331,7 @@ class SolarBackgroundService:
                 self.live_data[slave_id] = {
                     'serial_number': dev['serial_number'],
                     'serial': dev['serial_number'],
+                    'smartlogger_sn': (tcp_result.get('smartlogger_sn', '') if tcp_result else ''),
                     'slave_id': slave_id,
                     'power_ac': power_val,
                     'battery_soc': soc_val,

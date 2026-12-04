@@ -219,9 +219,90 @@ function elvo_mqtt_valid_serial($s) {
 }
 }
 
+// Whitelist príkazov, ktoré vie box cez MQTT vykonať. `params` je schéma
+// parametrov pre JSON príkaz, `admin` = smie ho poslať len rola admin.
+if (!function_exists('elvo_mqtt_commands')) {
+function elvo_mqtt_commands() {
+    return [
+        'STROJ_START'      => ['label' => 'Zapnúť (ON)',        'params' => [], 'admin' => false],
+        'STROJ_STOP'       => ['label' => 'Vypnúť (OFF)',       'params' => [], 'admin' => false],
+        'STROJ_AUTO'       => ['label' => 'Režim AUTO',         'params' => [], 'admin' => false],
+        'STROJ_STATUS'     => ['label' => 'Obnoviť stav',       'params' => [], 'admin' => false],
+        'SET_OVERRIDE'     => ['label' => 'Režim meniča',       'params' => ['value' => 'enum:ON,OFF,AUTO'], 'admin' => false],
+        'SET_POWER'        => ['label' => 'Výkon (%)',          'params' => ['value' => 'number:0:100'], 'admin' => false],
+        'SET_MODEL'        => ['label' => 'Aktívny model',      'params' => ['value' => 'text:32'], 'admin' => false],
+        'SET_NIGHT_SLEEP'  => ['label' => 'Nočný spánok',       'params' => ['value' => 'bool'], 'admin' => false],
+        'SET_LED'          => ['label' => 'Svetlo',             'params' => [
+            'mode' => 'enum:off,flashlight,white,color', 'brightness' => 'int:0:100',
+            'r' => 'int:0:255', 'g' => 'int:0:255', 'b' => 'int:0:255', 'w' => 'int:0:255',
+        ], 'admin' => false],
+        'SET_SETTINGS'     => ['label' => 'Nastavenia',         'params' => [
+            'min_power_w' => 'int:0:100000', 'max_power_w' => 'int:0:100000',
+            'min_soc_pct' => 'int:0:100', 'max_soc_pct' => 'int:0:100',
+            'auto_mode' => 'text:16', 'night_sleep' => 'bool',
+        ], 'admin' => true],
+        'SET_NAME'         => ['label' => 'Názov zariadenia',   'params' => ['value' => 'text:80'], 'admin' => true],
+        'RESTART_SERVICES' => ['label' => 'Reštart rozhraní',   'params' => [], 'admin' => true],
+        'CLEAR_LOGS'       => ['label' => 'Vymazať logy',       'params' => [], 'admin' => true],
+        'REBOOT'           => ['label' => 'Reštart CM5',        'params' => [], 'admin' => true],
+    ];
+}
+}
+
 if (!function_exists('elvo_mqtt_valid_command')) {
 function elvo_mqtt_valid_command($c) {
-    return in_array($c, ['STROJ_START', 'STROJ_STOP', 'STROJ_AUTO', 'STROJ_STATUS'], true);
+    return is_string($c) && array_key_exists($c, elvo_mqtt_commands());
+}
+}
+
+if (!function_exists('elvo_mqtt_command_is_admin')) {
+function elvo_mqtt_command_is_admin($c) {
+    $defs = elvo_mqtt_commands();
+    return !empty($defs[$c]['admin']);
+}
+}
+
+// Overí a pretypuje parametre príkazu podľa schémy. Vráti pole alebo false.
+if (!function_exists('elvo_mqtt_sanitize_params')) {
+function elvo_mqtt_sanitize_params($command, $params, &$error = null) {
+    $error = null;
+    $defs = elvo_mqtt_commands();
+    if (!isset($defs[$command])) { $error = 'Neplatný príkaz'; return false; }
+    if (!is_array($params)) { $params = []; }
+    $out = [];
+    foreach ($defs[$command]['params'] as $name => $rule) {
+        if (!array_key_exists($name, $params)) continue;
+        $val = $params[$name];
+        $parts = explode(':', (string)$rule);
+        $type = $parts[0];
+        if ($type === 'enum') {
+            $allowed = explode(',', (string)($parts[1] ?? ''));
+            $v = trim((string)$val);
+            $canonical = null;
+            foreach ($allowed as $allowedVal) {
+                if (strcasecmp($allowedVal, $v) === 0) { $canonical = $allowedVal; break; }
+            }
+            if ($canonical === null) { $error = 'Neplatná hodnota: ' . $name; return false; }
+            $out[$name] = $canonical;
+        } elseif ($type === 'number' || $type === 'int') {
+            if (!is_numeric($val)) { $error = 'Číslo je povinné: ' . $name; return false; }
+            $num = ($type === 'int') ? (int)$val : (float)$val;
+            if (isset($parts[1]) && $parts[1] !== '' && $num < (float)$parts[1]) { $error = 'Hodnota je príliš malá: ' . $name; return false; }
+            if (isset($parts[2]) && $parts[2] !== '' && $num > (float)$parts[2]) { $error = 'Hodnota je príliš veľká: ' . $name; return false; }
+            $out[$name] = $num;
+        } elseif ($type === 'bool') {
+            $out[$name] = (is_bool($val) && $val) || in_array(strtolower(trim((string)$val)), ['1', 'true', 'on', 'yes', 'ano', 'zap'], true);
+        } elseif ($type === 'text') {
+            $v = trim((string)$val);
+            $max = (int)($parts[1] ?? 80);
+            $len = function_exists('mb_strlen') ? mb_strlen($v) : strlen($v);
+            if ($v === '' || $len > $max || preg_match('/[\x00-\x1f\x7f]/', $v)) {
+                $error = 'Neplatný text: ' . $name; return false;
+            }
+            $out[$name] = $v;
+        }
+    }
+    return $out;
 }
 }
 
@@ -233,7 +314,7 @@ function elvo_mqtt_current_user($pdo) {
         $st = $pdo->prepare('SELECT id, username, role FROM users WHERE id = ? LIMIT 1');
         $st->execute([$_SESSION['user_id']]);
         $u = $st->fetch();
-        if ($u && in_array(($u['role'] ?? ''), ['admin', 'manazer'], true)) return $u;
+        if ($u && (($u['role'] ?? '') === 'admin')) return $u;
     } catch (Exception $e) { /* DB chyba -> neprihlásený */ }
     return null;
 }
@@ -278,13 +359,20 @@ function elvo_mqtt_rate_ok($pdo, $userId, $maxPerMin = 30) {
 // VYSOKOROZHRANIE: publish príkazu + čítanie stavov
 // ---------------------------------------------------------------------------
 if (!function_exists('elvo_mqtt_publish_command')) {
-function elvo_mqtt_publish_command($serial, $command, &$error = null) {
+function elvo_mqtt_publish_command($serial, $command, $params = [], &$error = null) {
+    $error = null;
     if (!elvo_mqtt_valid_serial($serial)) { $error = 'Neplatné ID stroja'; return false; }
     if (!elvo_mqtt_valid_command($command)) { $error = 'Neplatný príkaz'; return false; }
+    $clean = elvo_mqtt_sanitize_params($command, $params, $error);
+    if ($clean === false) return false;
+    // Bez parametrov posielame holý text (spätná kompatibilita so starými boxmi).
+    $payload = empty($clean)
+        ? $command
+        : json_encode(array_merge(['command' => $command], $clean), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     try {
         $client = new ElvoMqttClient(elvo_mqtt_config());
         $client->connect();
-        $client->publish('stroje/' . $serial . '/prikazy', $command, 1, true);
+        $client->publish('stroje/' . $serial . '/prikazy', (string)$payload, 1, true);
         $client->disconnect();
         return true;
     } catch (Exception $e) {
@@ -294,37 +382,70 @@ function elvo_mqtt_publish_command($serial, $command, &$error = null) {
 }
 }
 
+// Prečíta retained stav aj výsledky príkazov zo všetkých boxov.
+// Vráti ['states' => [serial => [...]], 'results' => [serial => [...]].
 if (!function_exists('elvo_mqtt_collect_states')) {
 function elvo_mqtt_collect_states($waitSeconds = 2, &$error = null) {
     $cfg = elvo_mqtt_config();
+    $empty = ['states' => [], 'results' => []];
     $cacheFile = sys_get_temp_dir() . '/elvo-mqtt-states-' . md5($cfg['host'] . ':' . $cfg['port']) . '.json';
     if (is_file($cacheFile) && (time() - (int)filemtime($cacheFile)) < (int)$cfg['states_ttl']) {
         $j = json_decode((string)@file_get_contents($cacheFile), true);
-        if (is_array($j)) return $j;
+        if (is_array($j)) {
+            if (isset($j['states']) && is_array($j['states'])) return $j;
+            // stará cache: pole serial => stav
+            return ['states' => $j, 'results' => []];
+        }
     }
     $states = [];
+    $results = [];
     try {
         $client = new ElvoMqttClient(elvo_mqtt_config());
         $client->connect();
         $client->subscribe('stroje/+/stav', 1);
+        $client->subscribe('stroje/+/vysledok', 1);
         $deadline = microtime(true) + $waitSeconds;
         while (microtime(true) < $deadline) {
             $m = $client->readMessage(0.3);
             if ($m === null) continue;
-            if (preg_match('#^stroje/([^/]+)/stav$#', (string)$m[0], $mm)) {
-                $states[$mm[1]] = ['state' => substr((string)$m[1], 0, 64), 'ts' => time()];
+            if (!preg_match('#^stroje/([^/]+)/(stav|vysledok)$#', (string)$m[0], $mm)) continue;
+            $serial = $mm[1];
+            $raw = (string)$m[1];
+            $decoded = null;
+            if ($raw !== '' && $raw[0] === '{') {
+                $decoded = json_decode($raw, true);
+                if (!is_array($decoded)) $decoded = null;
+            }
+            if ($mm[2] === 'stav') {
+                if ($decoded !== null) {
+                    $states[$serial] = [
+                        'state' => substr((string)($decoded['state'] ?? 'STATUS_NEZNAMY'), 0, 64),
+                        'ts' => (int)($decoded['ts'] ?? time()),
+                        'data' => $decoded,
+                    ];
+                } else {
+                    $states[$serial] = ['state' => substr($raw, 0, 64), 'ts' => time(), 'data' => null];
+                }
+            } else {
+                $results[$serial] = $decoded !== null
+                    ? $decoded
+                    : ['status' => 'success', 'message' => substr($raw, 0, 200), 'ts' => time()];
             }
         }
         $client->disconnect();
-        @file_put_contents($cacheFile, json_encode($states), LOCK_EX);
-        return $states;
+        $payload = ['states' => $states, 'results' => $results];
+        @file_put_contents($cacheFile, json_encode($payload), LOCK_EX);
+        return $payload;
     } catch (Exception $e) {
         $error = $e->getMessage();
         if (is_file($cacheFile)) {
             $j = json_decode((string)@file_get_contents($cacheFile), true);
-            if (is_array($j)) return $j;
+            if (is_array($j)) {
+                if (isset($j['states']) && is_array($j['states'])) return $j;
+                return ['states' => $j, 'results' => []];
+            }
         }
-        return [];
+        return $empty;
     }
 }
 }
