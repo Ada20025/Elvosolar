@@ -71,16 +71,21 @@ if command -v sqlite3 >/dev/null 2>&1; then
                 || echo "[NETWORK] Nepodarilo sa pridat adresu na eth0"
         fi
         # 2) Host route: najprv kabel (eth0), potom WiFi (SmartLogger moze byt na sieti routera)
+        # Dostupnost sa testuje na porte 502 (Modbus TCP), NIE pingom —
+        # SmartLogger casto ICMP ignoruje, hoci Modbus TCP funguje.
+        sl_tcp_ok() {
+            timeout 3 bash -c "</dev/tcp/$1/${2:-502}" >/dev/null 2>&1
+        }
         ip route replace $SMARTLOGGER_IP/32 dev eth0 2>/dev/null || true
-        if ping -c 1 -W 2 $SMARTLOGGER_IP >/dev/null 2>&1; then
-            echo "[NETWORK] SmartLogger $SMARTLOGGER_IP dostupny cez eth0"
+        if sl_tcp_ok $SMARTLOGGER_IP 502; then
+            echo "[NETWORK] SmartLogger $SMARTLOGGER_IP dostupny cez eth0 (Modbus TCP :502)"
         else
             ip route replace $SMARTLOGGER_IP/32 dev wlan0 2>/dev/null || true
-            if ping -c 1 -W 2 $SMARTLOGGER_IP >/dev/null 2>&1; then
+            if sl_tcp_ok $SMARTLOGGER_IP 502; then
                 echo "[NETWORK] SmartLogger $SMARTLOGGER_IP dostupny cez wlan0 (nie cez kabel)"
             else
                 ip route del $SMARTLOGGER_IP/32 2>/dev/null || true
-                echo "[NETWORK] SmartLogger $SMARTLOGGER_IP neodpoveda ani cez eth0, ani cez wlan0 (kabel? Modbus TCP zapnuty?)"
+                echo "[NETWORK] SmartLogger $SMARTLOGGER_IP neodpoveda na port 502 ani cez eth0, ani cez wlan0 (kabel? Modbus TCP zapnuty?)"
             fi
         fi
     else

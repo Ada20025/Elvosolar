@@ -540,19 +540,32 @@ def setup_network_route(smartlogger_ip):
         if smartlogger_ip not in check.stdout:
             subprocess.run(['ip', 'route', 'add', smartlogger_ip, 'dev', 'eth0'], capture_output=True, timeout=3)
             bg_service.log_to_terminal(f"[NETWORK] Host route pridana: {smartlogger_ip} dev eth0")
-        # Overenie pingom
-        ping = subprocess.run(['ping', '-c', '1', '-W', '2', smartlogger_ip], capture_output=True, timeout=5)
-        if ping.returncode == 0:
-            bg_service.log_to_terminal(f"[NETWORK] SmartLogger {smartlogger_ip} dostupny")
+        # Overenie na porte 502 (Modbus TCP), NIE pingom — SmartLogger casto
+        # ignoruje ICMP, hoci Modbus TCP funguje, a ping tak hlasi falošne offline.
+        def _sl_tcp_ok(host, port=502, timeout=3.0):
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(timeout)
+            try:
+                s.connect((host, int(port)))
+                return True
+            except Exception:
+                return False
+            finally:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+
+        if _sl_tcp_ok(smartlogger_ip):
+            bg_service.log_to_terminal(f"[NETWORK] SmartLogger {smartlogger_ip} dostupny (Modbus TCP :502)")
         else:
             # Kabel neodpoveda — skús WiFi (SmartLogger moze byt na sieti routera)
             subprocess.run(['ip', 'route', 'replace', smartlogger_ip + '/32', 'dev', 'wlan0'], capture_output=True, timeout=3)
-            ping2 = subprocess.run(['ping', '-c', '1', '-W', '2', smartlogger_ip], capture_output=True, timeout=5)
-            if ping2.returncode == 0:
+            if _sl_tcp_ok(smartlogger_ip):
                 bg_service.log_to_terminal(f"[NETWORK] SmartLogger {smartlogger_ip} dostupny cez wlan0 (nie cez kabel)")
             else:
                 subprocess.run(['ip', 'route', 'del', smartlogger_ip + '/32'], capture_output=True, timeout=3)
-                bg_service.log_to_terminal(f"[NETWORK] SmartLogger {smartlogger_ip} neodpoveda ani cez eth0, ani cez wlan0 (kabel? Modbus TCP zapnuty?)")
+                bg_service.log_to_terminal(f"[NETWORK] SmartLogger {smartlogger_ip} neodpoveda na port 502 ani cez eth0, ani cez wlan0 (kabel? Modbus TCP zapnuty?)")
     except: pass
 
 @app.post("/api/system/save-smartlogger")
