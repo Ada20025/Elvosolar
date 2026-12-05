@@ -657,7 +657,10 @@ class SolarBackgroundService:
         # a uspesny unit si zapamata. Predtym sa P/SOC citany len na unit 0 nikdy
         # nevratili -> karta ukazovala 0 W / 0 % a fail-safe zbytocne zapinal 100 %.
         cand_units = []
-        for _u in (self.tcp_data_unit.get(device_id), slave_id, 1, 2, 3, 4):
+        # Unit 0 = SmartLogger (rovnaky unit, na ktory sa zapisuje vykon).
+        # Bez 0 sa pri slave_id=205 (karta) nikdy necitalo tam, kam sa zapisuje ->
+        # "SmartLogger neodpoveda" a zbytocny fail-safe 100 %, hoci zapis isiel.
+        for _u in (self.tcp_data_unit.get(device_id), 0, slave_id, 1, 2, 3, 4):
             try:
                 _u = int(_u)
             except Exception:
@@ -930,7 +933,15 @@ class SolarBackgroundService:
                              headers={"Accept": "application/json",
                                       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
                              timeout=8, verify=False)
-            items = (r.json() or {}).get("results") if r.status_code == 200 else None
+            # OKTE vracia bud obal s "results", alebo rovno zoznam poloziek.
+            # Predtym sa na zoznam volalo .get() -> "'list' object has no attribute 'get'".
+            data = r.json() if r.status_code == 200 else None
+            if isinstance(data, dict):
+                items = data.get("results") or data.get("data") or data.get("items") or data.get("prices")
+            elif isinstance(data, list):
+                items = data
+            else:
+                items = None
             if not isinstance(items, list) or not items:
                 return cached
             prices = []
@@ -1165,7 +1176,6 @@ class SolarBackgroundService:
                                 if _maxp != float(getattr(self, 'cloud_max_power_pct', -999)):
                                     self.cloud_max_power_pct = _maxp
                                     self.log_to_terminal(f"☁️ Cloud: Max výkon -> {_maxp:.0f}%")
-                                self.log_to_terminal(f"☁️ Cloud: Max výkon -> {float(_maxp):.0f}%")
                             if _okte is not None:
                                 # Min OKTE cena je len nezaporna (ziadne -100)
                                 self.cloud_min_okte_price = max(0.0, float(_okte))
@@ -1681,6 +1691,13 @@ class SolarBackgroundService:
             devices_rows = db_execute("SELECT id, slave_id, brand_id, category_id, model_id, connection_type FROM devices")
             any_device = len(devices_rows) > 0
             comm_ok_any = False
+            # Cerstvost dat: aspon 2x poll interval (min 10 min). Pri poll 300 s sa
+            # presne na hranici 300 s data javili ako stare -> fail-safe pisal 100 %,
+            # aj ked SmartLogger prave odpovedal.
+            try:
+                _fresh_s = max(600.0, float(self._poll_interval_s()) * 2.0)
+            except Exception:
+                _fresh_s = 600.0
             # Komunikacia OK = aspon jedno zariadenie ma cerstve live data so spravou o uspechu
             for sid, item in (self.live_data or {}).items():
                 msg = str(item.get('status_msg', ''))
@@ -1690,7 +1707,7 @@ class SolarBackgroundService:
                 _msg_ok = (('Akt' in msg and 'pripojenie' in msg) or 'Via SmartLogger' in msg
                            or 'SmartLogger online' in msg)
                 if _msg_ok:
-                    if now_ts - float(item.get('_ts', 0) or 0) < 300:
+                    if now_ts - float(item.get('_ts', 0) or 0) < _fresh_s:
                         comm_ok_any = True
                         break
             
