@@ -1286,6 +1286,35 @@ class SolarBackgroundService:
                 return max(0.0, min(100.0, _pct))
         return 0.0
 
+    def _min_power_with_source(self, device_id=None, slave_id=None):
+        """(min %, odkial) — aby bolo v logu vidiet, z coho sa Vyp pocital.
+        Zdroj sa hlada v poradi: cloud prikaz -> lokalna DB zariadenia -> last known.
+        """
+        try:
+            _v = float(getattr(self, 'cloud_min_power_pct', 0) or 0)
+            if _v > 0:
+                return max(0.0, min(100.0, _v)), 'cloud prikaz'
+        except (TypeError, ValueError):
+            pass
+        try:
+            _row = None
+            if device_id is not None:
+                _r = db_execute("SELECT min_power_pct FROM devices WHERE id = ?", (device_id,))
+                if _r:
+                    _row = _r[0]
+            if _row is not None and _row.get('min_power_pct') is not None \
+                    and float(_row['min_power_pct'] or 0) > 0:
+                return max(0.0, min(100.0, float(_row['min_power_pct']))), 'DB zariadenia'
+        except Exception:
+            pass
+        try:
+            _r = db_execute("SELECT value FROM system_settings WHERE key = 'last_min_power_pct'")
+            if _r and str(_r[0].get('value') or '') != '' and float(_r[0]['value']) > 0:
+                return max(0.0, min(100.0, float(_r[0]['value']))), 'posledna zname'
+        except Exception:
+            pass
+        return 0.0, 'neznama (0 %)'
+
     def write_command(self, slave_id: int, command: str) -> bool:
         with self.lock:
             rows = db_execute("SELECT * FROM devices WHERE slave_id = ?", (slave_id,))
@@ -1505,10 +1534,10 @@ class SolarBackgroundService:
                                 else:
                                     # Vyp = minimálny výkon nastavený v appke (napr. 7 %).
                                     # Ak min nie je známe, zapíšeme 0 %.
-                                    power_pct = self._configured_min_power_pct(_dev_id, slave_id)
-                                    if power_pct <= 0:
-                                        power_pct = 0.0
-                                    self.log_to_terminal(f"[TCP WRITE] Vyp: zapisujem {power_pct}% (min z appky)")
+                                    power_pct, _min_src = self._min_power_with_source(_dev_id, slave_id)
+                                    self.log_to_terminal(
+                                        f"[TCP WRITE] Vyp: zapisujem {power_pct}% "
+                                        f"(min z appky: {_min_src}, rezim {self.manual_override})")
                                 # === INTERLOCK: vypnutie (0%) len po overenom citani ===
                                 if not target_on:
                                     _allowed, _reason = self._write_allowed(slave_id, 0, _dev_id)
@@ -1541,7 +1570,7 @@ class SolarBackgroundService:
                                     if _rb:
                                         _v = _rb[0] - 65536 if _rb[0] > 32767 else _rb[0]
                                         _rb_txt = f" (register: {_v / 10.0:+.1f}%)"
-                                    self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: vykon nastaveny na {power_pct}%{_rb_txt}")
+                                    self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: vykon nastaveny na {power_pct}%{_rb_txt} (rezim {self.manual_override})")
                                     self.last_power_write = {'ok': True, 'pct': power_pct,
                                                              'msg': f"{tcp_ip}: {power_pct}%{_rb_txt}"}
                                 else:
