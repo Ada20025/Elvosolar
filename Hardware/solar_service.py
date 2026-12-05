@@ -1396,13 +1396,25 @@ class SolarBackgroundService:
                     self.log_to_terminal(f"[REZIM] Z DB: Prevádzkový stav -> {_mo_v}")
             except Exception:
                 pass
-            # Rovnako meter_control_mode (Vyp = PLUS) z lokálnej DB
+            # Rovnako Zap/Vyp/Smart AI (meter_control_mode) z lokálnej DB.
+            # Toto je režim, ktorý používateľ klikol v appke — musí mať prednosť
+            # pred starým manual_override, inak box ostane v ON aj pri Vyp.
             try:
-                _mcm_rows = db_execute("SELECT meter_control_mode FROM devices WHERE meter_control_mode IS NOT NULL AND meter_control_mode != '' LIMIT 1")
-                _mcm_v = str((_mcm_rows[0]['meter_control_mode'] if _mcm_rows else '') or '').strip().upper()
-                if _mcm_v in ("UNLIMITED", "PLUS", "SMART") and _mcm_v != str(getattr(self.smart_meter, 'control_mode', '')).strip().upper():
-                    self.smart_meter.control_mode = _mcm_v
-                    self.log_to_terminal(f"[REZIM] Z DB: Meter režim -> {_mcm_v}")
+                _mcm_v = ''
+                _mcm_rows = db_execute("SELECT value FROM system_settings WHERE key = 'meter_control_mode'")
+                if _mcm_rows:
+                    _mcm_v = str(_mcm_rows[0]['value'] or '').strip().upper()
+                if _mcm_v not in ("UNLIMITED", "PLUS", "SMART"):
+                    _mcm_dev = db_execute("SELECT meter_control_mode FROM devices WHERE meter_control_mode IS NOT NULL AND meter_control_mode != '' LIMIT 1")
+                    _mcm_v = str((_mcm_dev[0]['meter_control_mode'] if _mcm_dev else '') or '').strip().upper()
+                if _mcm_v in ("UNLIMITED", "PLUS", "SMART"):
+                    if _mcm_v != str(getattr(self.smart_meter, 'control_mode', '')).strip().upper():
+                        self.smart_meter.control_mode = _mcm_v
+                        self.log_to_terminal(f"[REZIM] Z DB: Meter režim -> {_mcm_v}")
+                    _want_mo = {"PLUS": "OFF", "UNLIMITED": "ON"}.get(_mcm_v)
+                    if _want_mo and _want_mo != str(self.manual_override or '').strip().upper():
+                        self.manual_override = _want_mo
+                        self.log_to_terminal(f"[REZIM] Z DB: Prevádzkový stav -> {_want_mo} (meter režim {_mcm_v})")
             except Exception:
                 pass
 

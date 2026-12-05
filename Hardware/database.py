@@ -63,6 +63,7 @@ def init_db():
             model_id TEXT,
             manual_override TEXT DEFAULT 'AUTO',
             active_model_id TEXT DEFAULT 'AI',
+            meter_control_mode TEXT DEFAULT 'SMART',
             night_sleep INTEGER DEFAULT 1,
             min_power_pct REAL DEFAULT 0,
             max_power_pct REAL DEFAULT 100,

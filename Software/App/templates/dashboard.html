@@ -3511,7 +3511,15 @@
             });
             if (res.status !== 'success' || res.error) {
                 if (typeof showToast === 'function') showToast('❌ Režim sa neuložil: ' + (res.error || res.message || 'neznáma chyba'));
+            } else {
+                // Autoritatívny stav z DB — karta nesmie preskočiť na starý režim
+                const realMode = String(res.meter_control_mode || mode).toUpperCase();
+                document.querySelectorAll('#meterModeGrid .mode-card').forEach(b => {
+                    b.classList.toggle('active', b.getAttribute('data-mode') === realMode);
+                });
             }
+            // Po zmene režimu ukáž hneď čerstvé dáta (memo by vrátil stav pred klikom)
+            _telMemo.p = null;
             await fetchTelemetry();
         }
 

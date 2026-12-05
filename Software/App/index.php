@@ -3960,6 +3960,78 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
         }
     } catch (Exception $eS) { /* tabulka neexistuje -> pokracuj (cloud sync prvy krat registruje) */ }
     
+    // === RIADIACI BLOK PRI KAŽDOM POLLE ===
+    // Režim (Vyp/Zap/Smart) a limity posielame v každej odpovedi pollu (každých 5 s),
+    // takže box ich aplikuje okamžite. Predtým ich dostal len v odpovedi telemetrie,
+    // preto sa Vyp prejavil až po dlhej dobe.
+    $pollControl = [];
+    try {
+        $cStmt = $pdo->prepare("SELECT manual_override, meter_control_mode, min_power_pct, max_power_pct FROM devices WHERE serial_number = ? ORDER BY id DESC LIMIT 1");
+        $cStmt->execute([$serial]);
+        $cRow = $cStmt->fetch();
+        if ($cRow) {
+            $pcMcm = strtoupper(trim((string)($cRow['meter_control_mode'] ?? 'SMART'))) ?: 'SMART';
+            $pcMo = strtoupper(trim((string)($cRow['manual_override'] ?? 'AUTO'))) ?: 'AUTO';
+            // Režim z dashboardu je zdroj pravdy — vždy súlad s manual_override
+            $pcMap = ['PLUS' => 'OFF', 'UNLIMITED' => 'ON', 'SMART' => 'AUTO'];
+            if (isset($pcMap[$pcMcm]) && $pcMo !== $pcMap[$pcMcm]) $pcMo = $pcMap[$pcMcm];
+            $pollControl = [
+                'manual_override' => $pcMo,
+                'meter_control_mode' => $pcMcm,
+                'min_power_pct' => max(0, min(100, floatval($cRow['min_power_pct'] ?? 0))),
+                'max_power_pct' => max(0, min(100, floatval($cRow['max_power_pct'] ?? 100))),
+            ];
+        }
+    } catch (Throwable $ePollCtrl) { /* staršia schéma bez stĺpcov */ }
+
+    // === RIADIACI BLOK PRI KAŽDOM POLLE ===
+    // Režim (Vyp/Zap/Smart) a limity posielame v každej odpovedi pollu (každých 5 s),
+    // takže box ich aplikuje okamžite. Predtým ich dostal len v odpovedi telemetrie,
+    // preto sa Vyp prejavil až po dlhej dobe.
+    $pollControl = [];
+    try {
+        $cStmt = $pdo->prepare("SELECT manual_override, meter_control_mode, min_power_pct, max_power_pct FROM devices WHERE serial_number = ? ORDER BY id DESC LIMIT 1");
+        $cStmt->execute([$serial]);
+        $cRow = $cStmt->fetch();
+        if ($cRow) {
+            $pcMcm = strtoupper(trim((string)($cRow['meter_control_mode'] ?? 'SMART'))) ?: 'SMART';
+            $pcMo = strtoupper(trim((string)($cRow['manual_override'] ?? 'AUTO'))) ?: 'AUTO';
+            // Režim z dashboardu je zdroj pravdy — vždy súlad s manual_override
+            $pcMap = ['PLUS' => 'OFF', 'UNLIMITED' => 'ON', 'SMART' => 'AUTO'];
+            if (isset($pcMap[$pcMcm]) && $pcMo !== $pcMap[$pcMcm]) $pcMo = $pcMap[$pcMcm];
+            $pollControl = [
+                'manual_override' => $pcMo,
+                'meter_control_mode' => $pcMcm,
+                'min_power_pct' => max(0, min(100, floatval($cRow['min_power_pct'] ?? 0))),
+                'max_power_pct' => max(0, min(100, floatval($cRow['max_power_pct'] ?? 100))),
+            ];
+        }
+    } catch (Throwable $ePollCtrl) { /* staršia schéma bez stĺpcov */ }
+
+    // === RIADIACI BLOK PRI KAŽDOM POLLE ===
+    // Režim (Vyp/Zap/Smart) a limity posielame v každej odpovedi pollu (každých 5 s),
+    // takže box ich aplikuje okamžite. Predtým ich dostal len v odpovedi telemetrie,
+    // preto sa Vyp prejavil až po dlhej dobe.
+    $pollControl = [];
+    try {
+        $cStmt = $pdo->prepare("SELECT manual_override, meter_control_mode, min_power_pct, max_power_pct FROM devices WHERE serial_number = ? ORDER BY id DESC LIMIT 1");
+        $cStmt->execute([$serial]);
+        $cRow = $cStmt->fetch();
+        if ($cRow) {
+            $pcMcm = strtoupper(trim((string)($cRow['meter_control_mode'] ?? 'SMART'))) ?: 'SMART';
+            $pcMo = strtoupper(trim((string)($cRow['manual_override'] ?? 'AUTO'))) ?: 'AUTO';
+            // Režim z dashboardu je zdroj pravdy — vždy súlad s manual_override
+            $pcMap = ['PLUS' => 'OFF', 'UNLIMITED' => 'ON', 'SMART' => 'AUTO'];
+            if (isset($pcMap[$pcMcm]) && $pcMo !== $pcMap[$pcMcm]) $pcMo = $pcMap[$pcMcm];
+            $pollControl = [
+                'manual_override' => $pcMo,
+                'meter_control_mode' => $pcMcm,
+                'min_power_pct' => max(0, min(100, floatval($cRow['min_power_pct'] ?? 0))),
+                'max_power_pct' => max(0, min(100, floatval($cRow['max_power_pct'] ?? 100))),
+            ];
+        }
+    } catch (Throwable $ePollCtrl) { /* staršia schéma bez stĺpcov */ }
+
     // 1) admin_command z devices podľa serial_number
     try {
         $dStmt = $pdo->prepare("SELECT id, admin_command FROM devices WHERE serial_number = ? AND admin_command IS NOT NULL AND admin_command != '' ORDER BY id DESC LIMIT 1");
@@ -3997,6 +4069,7 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                 'status' => 'success',
                 'command' => $action,
                 'config' => $cfg,
+                'control' => $pollControl,
                 'command_id' => intval($dRow['id']),
                 'id' => intval($dRow['id'])
             ]);
@@ -4004,7 +4077,8 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
     } catch (Exception $eD) { /* ignore */ }
     
     elvo_cm5_poll_note($pdo, $serial, 'no_pending');
-    send_json(['status' => 'no_pending']);
+    // control ide aj bez príkazu — režim sa tak prejaví do 5 s
+    send_json(['status' => 'no_pending', 'control' => $pollControl]);
 }
 
 // --- CM5 STATUS (diagnostika skusky 2: ozvalo sa CM5? akym serialom? caka prikaz?) ---

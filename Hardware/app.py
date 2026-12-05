@@ -1573,6 +1573,34 @@ def cloud_sync_loop():
             if resp is None or resp.status_code != 200:
                 continue
             data = resp.json()
+            # Riadiaci blok posiela cloud pri každom pollu (každých 5 s) — aplikuj
+            # ho hneď, aby Vyp/Zap prešiel okamžite a nie až pri ďalšej telemetrii.
+            try:
+                _ctrlPoll = data.get("control") or {}
+                if isinstance(_ctrlPoll, dict) and _ctrlPoll:
+                    _moPoll = str(_ctrlPoll.get("manual_override") or "").strip().upper()
+                    if _moPoll in ("AUTO", "ON", "OFF"):
+                        safe_apply_system_state(manual_override=_moPoll)
+                    _mcmPoll = str(_ctrlPoll.get("meter_control_mode") or "").strip().upper()
+                    if _mcmPoll in ("UNLIMITED", "PLUS", "SMART"):
+                        try:
+                            if str(getattr(bg_service.smart_meter, "control_mode", "")).strip().upper() != _mcmPoll:
+                                bg_service.smart_meter.control_mode = _mcmPoll
+                                db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('meter_control_mode', ?)", (_mcmPoll,))
+                                log_message(f"[CLOUD SYNC] Poll: režim prevádzky -> {_mcmPoll}")
+                        except Exception:
+                            pass
+                    try:
+                        _pminPoll = _ctrlPoll.get("min_power_pct")
+                        if _pminPoll is not None:
+                            bg_service.cloud_min_power_pct = max(0.0, min(100.0, float(_pminPoll)))
+                        _pmaxPoll = _ctrlPoll.get("max_power_pct")
+                        if _pmaxPoll is not None:
+                            bg_service.cloud_max_power_pct = max(0.0, min(100.0, float(_pmaxPoll)))
+                    except Exception:
+                        pass
+            except Exception as _ePollCtrl:
+                log_message(f"[CLOUD SYNC] control z pollu zlyhal: {_ePollCtrl}")
             if data.get("status") == "unknown_serial":
                 # SELF-HEALING: cloud nepozna nas serial (stary/prepísany riadok v DB).
                 # Pre-registruj sa (claim-device so svojim serialom) — cakajúci príkaz

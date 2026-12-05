@@ -102,6 +102,7 @@ def migrate_database():
             ("total_kwh", "REAL DEFAULT 0"),
             ("manual_override", "TEXT DEFAULT 'AUTO'"),
             ("active_model_id", "TEXT DEFAULT 'AI'"),
+            ("meter_control_mode", "TEXT DEFAULT 'SMART'"),
             ("night_sleep", "INTEGER DEFAULT 0"),
         ]:
             add_col("devices", col, d)
