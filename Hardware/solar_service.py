@@ -1463,6 +1463,10 @@ class SolarBackgroundService:
                             # POZOR: odmietnuty RS485 zapis nesmie preskocit TCP zapis nizsie
                             # (predtym tu bolo 'continue' a Vyp sa na SmartLogger nikdy nedostal).
                             allowed, reason = self._write_allowed(slave_id, 100 if target_on else 0, _dev_id)
+                            # Rucny Vyp z appky sa odosle vzdy (aj bez cerstveho citania).
+                            if not allowed and not target_on and str(getattr(self, 'manual_override', '')).strip().upper() == 'OFF':
+                                self.log_to_terminal(f"[SAFETY] Interlock preskoceny (rucny Vyp z appky): {reason}")
+                                allowed = True
                             if not allowed:
                                 self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie ID {_dev_label} odmietnute: {reason}")
                             else:
@@ -1499,15 +1503,23 @@ class SolarBackgroundService:
                                 if target_on:
                                     power_pct = _max_pct if _max_pct > 0 else 100.0
                                 else:
-                                    # Vyp = striedač nesmie vyrábať. Predtým sa tu bralo
-                                    # "min % z appky" — pri min = 100 % tak pri vypnutí
-                                    # odišiel do meniča zápis 100 % a Vyp sa vôbec
-                                    # neprejavil. Teraz je Vyp vždy 0 %.
-                                    power_pct = 0.0
-                                    self.log_to_terminal("[TCP WRITE] Vyp: zapisujem 0 % (striedač zastavený)")
+                                    # Vyp = minimálny výkon nastavený v appke (napr. 7 %).
+                                    # Ak min nie je známe, zapíšeme 0 %.
+                                    power_pct = self._configured_min_power_pct(_dev_id, slave_id)
+                                    if power_pct <= 0:
+                                        power_pct = 0.0
+                                    self.log_to_terminal(f"[TCP WRITE] Vyp: zapisujem {power_pct}% (min z appky)")
                                 # === INTERLOCK: vypnutie (0%) len po overenom citani ===
                                 if not target_on:
                                     _allowed, _reason = self._write_allowed(slave_id, 0, _dev_id)
+                                    # Rucny Vyp z appky (manual_override = OFF) sa musi
+                                    # odoslat vzdy — inak interlock (bez cerstveho
+                                    # citania) zapis zablokuje a do SmartLogera
+                                    # neodide nic, hoci pouzivatel vypol zariadenie.
+                                    _manual_off = str(getattr(self, 'manual_override', '')).strip().upper() == 'OFF'
+                                    if not _allowed and _manual_off:
+                                        self.log_to_terminal(f"[SAFETY] Interlock preskoceny (rucny Vyp z appky): {_reason}")
+                                        _allowed = True
                                     if not _allowed:
                                         _unit_lbl = int((cfg or {}).get('unit_id', 0) or 0)
                                         self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie SmartLogger (ID {_dev_label}, Modbus unit {_unit_lbl}) odmietnute: {_reason}")
