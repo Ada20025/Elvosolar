@@ -1357,6 +1357,26 @@ class SolarBackgroundService:
                 except Exception:
                     local_ser = None
 
+            # Režim si pred každým cyklom over v lokálnej DB — ak box nedostal
+            # cloud control (výpadok), musí platiť to, čo je v DB (napr. Vyp).
+            try:
+                _mo_rows = db_execute("SELECT value FROM system_settings WHERE key = 'manual_override'")
+                _mo_v = str((_mo_rows[0]['value'] if _mo_rows else '') or '').strip().upper()
+                if _mo_v in ("AUTO", "ON", "OFF") and _mo_v != str(getattr(self, 'manual_override', '')).strip().upper():
+                    self.manual_override = _mo_v
+                    self.log_to_terminal(f"[REZIM] Z DB: Prevádzkový stav -> {_mo_v}")
+            except Exception:
+                pass
+            # Rovnako meter_control_mode (Vyp = PLUS) z lokálnej DB
+            try:
+                _mcm_rows = db_execute("SELECT meter_control_mode FROM devices WHERE meter_control_mode IS NOT NULL AND meter_control_mode != '' LIMIT 1")
+                _mcm_v = str((_mcm_rows[0]['meter_control_mode'] if _mcm_rows else '') or '').strip().upper()
+                if _mcm_v in ("UNLIMITED", "PLUS", "SMART") and _mcm_v != str(getattr(self.smart_meter, 'control_mode', '')).strip().upper():
+                    self.smart_meter.control_mode = _mcm_v
+                    self.log_to_terminal(f"[REZIM] Z DB: Meter režim -> {_mcm_v}")
+            except Exception:
+                pass
+
             try:
                 target_on = True
                 if self.manual_override == "ON":
@@ -1389,7 +1409,12 @@ class SolarBackgroundService:
                         battery_soc=avg_soc
                     )
                     
-                    if self.smart_meter.control_mode in ['SELF_CONSUMPTION', 'UNLIMITED', 'PLUS']:
+                    if self.smart_meter.control_mode == 'PLUS':
+                        # PLUS = "Vyp" z dashboardu: striedač musí byť zastavený.
+                        # Predtým tu rozhodoval Smart Meter a mohol ho zapnúť.
+                        target_on = False
+                        self.log_to_terminal("⚡ Smart Meter [PLUS/Vyp]: striedač zastavený")
+                    elif self.smart_meter.control_mode in ['SELF_CONSUMPTION', 'UNLIMITED']:
                         target_on = meter_decision['target_on']
                         self.log_to_terminal(f"⚡ Smart Meter [{meter_decision['mode']}]: {meter_decision['reason']}")
                     elif self.smart_meter.control_mode == 'SMART':
@@ -1474,10 +1499,12 @@ class SolarBackgroundService:
                                 if target_on:
                                     power_pct = _max_pct if _max_pct > 0 else 100.0
                                 else:
-                                    # Vyp = minimalny vykon z appky (napr. min 5 % -> 5 %), nie 0 %
-                                    power_pct = self._configured_min_power_pct(_dev_id, slave_id)
-                                    if power_pct <= 0:
-                                        self.log_to_terminal("[TCP WRITE] Vyp: min % nie je zname (prikaz/cloud/DB) -> zapisujem 0 %")
+                                    # Vyp = striedač nesmie vyrábať. Predtým sa tu bralo
+                                    # "min % z appky" — pri min = 100 % tak pri vypnutí
+                                    # odišiel do meniča zápis 100 % a Vyp sa vôbec
+                                    # neprejavil. Teraz je Vyp vždy 0 %.
+                                    power_pct = 0.0
+                                    self.log_to_terminal("[TCP WRITE] Vyp: zapisujem 0 % (striedač zastavený)")
                                 # === INTERLOCK: vypnutie (0%) len po overenom citani ===
                                 if not target_on:
                                     _allowed, _reason = self._write_allowed(slave_id, 0, _dev_id)
