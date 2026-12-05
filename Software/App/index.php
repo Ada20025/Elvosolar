@@ -4094,6 +4094,25 @@ elseif ($path === '/api/cloud/sync-telemetry' && $method === 'POST') {
                     ];
                 }
             } catch (Exception $eCtrl) { /* stara schema bez tychto stlpcov */ }
+            // === KONFIGURÁCIA ZO STRÁNKY MÁ PREDNOSŤ ===
+            // Unit / IP / port / názov sa doposiaľ nastavovali len na boxe (predvolené 1).
+            // Teraz ich cloud posiela v každej odpovedi a box si ich prepíše v lokálnej DB.
+            try {
+                $stX = $pdo->prepare("SELECT modbus_slave_id, smartlogger_ip, smartlogger_port, name FROM devices WHERE id = ?");
+                $stX->execute([$device_id]);
+                $rX = $stX->fetch();
+                if ($rX) {
+                    if (isset($rX['modbus_slave_id']) && $rX['modbus_slave_id'] !== null && $rX['modbus_slave_id'] !== '') {
+                        $ctrl['slave_id'] = intval($rX['modbus_slave_id']);
+                    }
+                    $xIp = trim((string)($rX['smartlogger_ip'] ?? ''));
+                    if ($xIp !== '') $ctrl['smartlogger_ip'] = $xIp;
+                    $xPort = intval($rX['smartlogger_port'] ?? 0);
+                    if ($xPort > 0) $ctrl['smartlogger_port'] = $xPort;
+                    $xName = trim((string)($rX['name'] ?? ''));
+                    if ($xName !== '') $ctrl['name'] = substr($xName, 0, 64);
+                }
+            } catch (Exception $eX) { /* staršia schéma bez týchto stĺpcov */ }
             send_json(['status' => 'success', 'device_id' => $device_id, 'control' => $ctrl]);
         } catch (Exception $e) {
             send_json(['status' => 'error', 'message' => $e->getMessage()]);

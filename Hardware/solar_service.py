@@ -985,6 +985,36 @@ class SolarBackgroundService:
                 try:
                     ctrl = (resp.json() or {}).get("control") or {}
                     if isinstance(ctrl, dict):
+                        # === KONFIGURACIA ZO STRANKY MA PREDNOST ===
+                        # Unit / IP / port / nazov si box prepise z cloudu, aby neplatili
+                        # prednastavene hodnoty z lokalneho setupu (napr. slave_id = 1).
+                        try:
+                            _cid = None
+                            _ser = str((payload or {}).get("serial_number") or "").strip()
+                            if _ser:
+                                _cr = db_execute("SELECT id FROM devices WHERE serial_number = ? LIMIT 1", (_ser,))
+                                if _cr:
+                                    _cid = _cr[0]["id"]
+                            if _cid is None:
+                                _cr = db_execute("SELECT id FROM devices ORDER BY id LIMIT 1")
+                                if _cr:
+                                    _cid = _cr[0]["id"]
+                            if _cid is not None:
+                                _sets, _vals = [], []
+                                if ctrl.get("slave_id") is not None:
+                                    _sets.append("slave_id = ?"); _vals.append(int(ctrl["slave_id"]))
+                                if ctrl.get("smartlogger_ip"):
+                                    _sets.append("smartlogger_ip = ?"); _vals.append(str(ctrl["smartlogger_ip"])[:64])
+                                if ctrl.get("smartlogger_port"):
+                                    _sets.append("smartlogger_port = ?"); _vals.append(int(ctrl["smartlogger_port"]))
+                                if ctrl.get("name"):
+                                    _sets.append("name = ?"); _vals.append(str(ctrl["name"])[:64])
+                                if _sets:
+                                    _vals.append(_cid)
+                                    db_execute("UPDATE devices SET " + ", ".join(_sets) + " WHERE id = ?", tuple(_vals))
+                        except Exception:
+                            pass
+
                         mo = str(ctrl.get("manual_override") or "").strip().upper()
                         if mo in ["AUTO", "ON", "OFF"] and mo != str(getattr(self, 'manual_override', '')).strip().upper():
                             self.manual_override = mo
