@@ -3766,7 +3766,23 @@ elseif ($path === '/api/okte/prices' && $method === 'GET') {
         $data = fetch_okte_prices($from, $to);
         $range = '24h';
     }
-    if ($data) $data['range_type'] = $range;
+    // Fallback: ceny OKTE, ktoré stiahol box (hosting nemusí mať outbound na isot.okte.sk)
+    $okteSource = 'server';
+    if (!$data || !isset($data['prices']) || count($data['prices']) === 0) {
+        try {
+            $boxRawOkte = elvo_get_setting($pdo, 'okte_box_prices');
+            $boxOkte = $boxRawOkte ? json_decode((string)$boxRawOkte, true) : null;
+            if (is_array($boxOkte) && !empty($boxOkte['prices'])) {
+                $data = $boxOkte;
+                $range = (count($data['prices']) > 96 ? '48h' : '24h');
+                $okteSource = 'box';
+            }
+        } catch (Throwable $eBoxOkte) { /* ignore */ }
+    }
+    if ($data) {
+        $data['range_type'] = $range;
+        $data['source'] = $okteSource;
+    }
     send_json(['status' => 'success', 'okte' => $data]);
 }
 

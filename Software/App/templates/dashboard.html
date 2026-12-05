@@ -4325,6 +4325,14 @@
                 if (minM) minM.innerText = fmt(minPrice);
                 if (maxM) maxM.innerText = fmt(maxPrice);
                 if (avgM) avgM.innerText = fmt(avgPrice);
+            } else if (el) {
+                // Žiadne ceny (server ani box ich nedodali) — neukazuj falošnú 0.00
+                el.innerText = '—';
+                const elM0 = document.getElementById('okteSpotPriceM');
+                if (elM0) elM0.innerText = '—';
+                [minEl, maxEl, avgEl, minM, maxM, avgM].forEach(x => { if (x) x.innerText = '– €/MWh'; });
+                const card = el.closest('.okte-mini-card') || el.parentElement;
+                if (card) card.title = 'Ceny OKTE sa nenačítali — box ich posiela každých 15 min, skontroluj ~/Hardware/diagnostics/okte_prices.json';
             }
             // Badge — podľa zvoleného rozsahu (48 h / 324 h)
             const okteHours = (okte && (okte.hours || (okte.prices && okte.prices.length > 400 ? 324 : 48))) || chartRangeHours;
