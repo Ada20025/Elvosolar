@@ -31,6 +31,7 @@ class SolarBackgroundService:
         self.active_errors = {}
         self.last_internet_check = 0
         self.last_cloud_ok = 0.0   # cas posledneho uspesneho POSTu do cloudu (dokaz internetu)
+        self._sn_ok_ts = 0.0       # cas posledneho uspesneho precitania SN SmartLogera
         self.lock = threading.RLock()   
         self.ser = None
 
@@ -351,7 +352,7 @@ class SolarBackgroundService:
     # MODBUS TCP - Komunikacia so SmartLoggerom / Enspire cez LAN/WiFi
     # =========================================================================
 
-    def tcp_connect(self, device_id, ip, port=502, timeout=2.0):
+    def tcp_connect(self, device_id, ip, port=502, timeout=5.0):
         """Otvori Modbus TCP spojenie na SmartLogger."""
         try:
             key = str(device_id)
@@ -743,6 +744,7 @@ class SolarBackgroundService:
                         break
                 if sl_sn:
                     self._sn_cache = sl_sn
+                    self._sn_ok_ts = time.time()
                     info.append("SN " + sl_sn)
                     # SN SmartLoggera hned do DB — karta v appke ho tak vidi aj bez telemetrie
                     try:

@@ -1549,9 +1549,22 @@ def cloud_sync_loop():
                                 _sn_alive = str(_sn_rows[0]['smartlogger_sn'] or '')
                         except Exception:
                             _sn_alive = ""
+                    # SmartLogger žije? (SN sa čítá každých 5 min; 15 min tolerancia)
+                    _sl_ok = False
+                    try:
+                        _sn_ts = float(getattr(bg_service, '_sn_ok_ts', 0) or 0)
+                        _sl_ok = (time.time() - _sn_ts) < 900 if _sn_ts else bool(_sn_alive)
+                    except Exception:
+                        _sl_ok = bool(_sn_alive)
                     resp = requests.post(CLOUD_SERVER_URL + "/api/cm5/poll",
-                        json={"serial": serial_num, "smartlogger_sn": _sn_alive}, timeout=15, verify=False)
+                        json={"serial": serial_num, "smartlogger_sn": _sn_alive, "smartlogger_ok": _sl_ok},
+                        timeout=15, verify=False)
                     if resp.status_code == 200:
+                        # Cloud odpovedal = internet funguje (LED nesvieti net_error)
+                        try:
+                            bg_service.last_cloud_ok = time.time()
+                        except Exception:
+                            pass
                         break
                 except Exception:
                     if _retry < 2:
@@ -2421,7 +2434,11 @@ def resolve_led_state():
         return "update_" + stage
     errors = getattr(bg_service, "active_errors", {}) or {}
     if errors.get("INTERNET"):
-        return "net_error"
+        # Úspešný cloud sync za posledné 3 min je dôkaz, že internet funguje —
+        # TCP test na 8.8.8.8 môže zlyhať pri routovaní cez LAN na SmartLogger.
+        _cloud_ok = (time.time() - float(getattr(bg_service, "last_cloud_ok", 0) or 0)) < 180
+        if not _cloud_ok:
+            return "net_error"
     live = getattr(bg_service, "live_data", {}) or {}
     for dat in live.values():
         msg = str(dat.get("status_msg", "")).lower()

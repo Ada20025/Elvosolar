@@ -1380,7 +1380,7 @@ if (!function_exists('get_flash_messages')) {
 if (!function_exists('get_user_devices')) {
     // ========= ALERT SYSTEM: chyby + notifikácie + mail =========
     if (!function_exists('eval_device_alerts')) {
-        function eval_device_alerts($pdo, $device_ids, $notify_email = true) {
+        function eval_device_alerts($pdo, $device_ids, $notify_email = true, $sl_ok_by_dev = null) {
             if (!$device_ids) return;
             try {
                 $pdo->exec("CREATE TABLE IF NOT EXISTS device_alerts (
@@ -1408,9 +1408,16 @@ if (!function_exists('get_user_devices')) {
                 // 1. OFFLINE - zariadenie neposiela telemetriu > 15 min
                 $lastSeen = $d['last_seen'] ?? null;
                 $commSec = $lastSeen ? ($now - strtotime($lastSeen)) : null;
-                if ($commSec === null || $commSec >= 900) {
+                // Box môže byť živý (poll každých 5 s), ale SmartLogger mlčí.
+                // Vtedy je zariadenie offline, aj keď last_seen je cerstvy.
+                $slOkDev = is_array($sl_ok_by_dev) ? ($sl_ok_by_dev[$did] ?? null) : $sl_ok_by_dev;
+                $isOffline = ($commSec === null || $commSec >= 900) || ($slOkDev === false);
+                if ($isOffline) {
                     $mins = ($commSec !== null && $commSec > 0) ? floor($commSec / 60) : null;
-                    $devAlerts['offline'] = ['Zariadenie neodpovedá', ($d['name'] ?: 'Zariadenie') . ' neposiela dáta' . ($mins !== null ? ' už ' . $mins . ' min' : ' (žiadna telemetria)'), 'crit'];
+                    $body = ($slOkDev === false)
+                        ? ('SmartLogger neodpovedá na SN — ' . ($d['name'] ?: 'Zariadenie'))
+                        : (($d['name'] ?: 'Zariadenie') . ' neposiela dáta' . ($mins !== null ? ' už ' . $mins . ' min' : ' (žiadna telemetria)'));
+                    $devAlerts['offline'] = ['Zariadenie neodpovedá', $body, 'crit'];
                 }
                 // Telemetria status_msg - chyba striedaca
                 $soc = floatval($d['battery_soc'] ?? 0);
@@ -3778,6 +3785,27 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                 ->execute([$serial]);
         }
     } catch (Throwable $eSnPoll) { /* poll nesmie zlyhať kvôli SN */ }
+
+    // === NOTIFIKÁCIE AJ PRI ZATVORENEJ APPKE ===
+    // Box sa ozýva každých 5 s, takže podľa jeho hlásenia vieme vyhodnotiť stav
+    // SmartLogera aj bez otvoreného dashboardu a poslať web push na telefón.
+    // (Hostingový cron pokrýva prípad, keď je mřtvý celý box.)
+    try {
+        $slOkRaw = $data['smartlogger_ok'] ?? null;
+        if ($slOkRaw !== null) {
+            $dIdStmt = $pdo->prepare("SELECT id FROM devices WHERE serial_number = ? LIMIT 1");
+            $dIdStmt->execute([$serial]);
+            $pollDevId = (int)$dIdStmt->fetchColumn();
+            if ($pollDevId > 0) {
+                $evalKey = 'sl_eval_' . $pollDevId;
+                $evalAt = (int)(elvo_get_setting($pdo, $evalKey) ?: 0);
+                if (time() - $evalAt >= 60) {
+                    elvo_set_setting($pdo, $evalKey, (string)time());
+                    eval_device_alerts($pdo, [$pollDevId], true, [$pollDevId => ($slOkRaw ? true : false)]);
+                }
+            }
+        }
+    } catch (Throwable $eSlEval) { /* notifikácie nesmú zablokovať poll */ }
 
     // poll berie len príkazy pre konkrétny serial
     $serials = [$serial];

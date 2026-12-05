@@ -175,7 +175,10 @@ def main():
 
     if args.save:
         # stlpec smartlogger_sn nemusi v lokalnej DB existovat (starsie instalacie)
-        db_exec("ALTER TABLE devices ADD COLUMN smartlogger_sn VARCHAR(64) DEFAULT ''")
+        # — pridame ho len ked chyba, inak SQLite vrati "duplicate column name"
+        cols = [str(r[1]) for r in db_rows("PRAGMA table_info(devices)")]
+        if cols and 'smartlogger_sn' not in cols:
+            db_exec("ALTER TABLE devices ADD COLUMN smartlogger_sn VARCHAR(64) DEFAULT ''")
         ok1 = db_exec("UPDATE devices SET smartlogger_sn = ?, smartlogger_ip = ?, smartlogger_port = ?", (sn[:64], ip, port))
         ok2 = db_exec("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('smartlogger_ip', ?)", (ip,))
         ok3 = db_exec("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('smartlogger_port', ?)", (str(port),))
