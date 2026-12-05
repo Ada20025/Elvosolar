@@ -1446,7 +1446,7 @@
 
             <!-- Center: Device Name -->
             <div class="header-center">
-                <div class="station-dropdown-container">                    <?php $activeDevName = 'Moje zariadenie'; if (isset($devices) && count($devices) > 0) { $d0 = $devices[0]; $d0IsLogger = (strpos(strtolower($d0['sub_type'] ?? ''), 'smartlogger') !== false) || (strpos(strtolower($d0['category_id'] ?? ''), 'smartlogger') !== false); $activeDevName = htmlspecialchars($d0IsLogger ? 'SmartLogger' : ($d0['name'] ?? 'Moje zariadenie')); } ?>
+                <div class="station-dropdown-container">                    <?php $activeDevName = 'Moje zariadenie'; if (isset($devices) && count($devices) > 0) { $d0 = $devices[0]; /* Hlavicka nesie meno zariadenia z DB — "SmartLogger" je len v zozname zariadeni a na karte. */ $activeDevName = htmlspecialchars($d0['name'] ?? 'Moje zariadenie'); } ?>
                     <button id="deviceSelectDropdownBtn" onclick="toggleDeviceDropdown(event)" style="background:none;border:1px solid var(--border-card);cursor:pointer;display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:10px;transition:all 0.2s;">
                         <span id="singleDeviceLabel" style="font-weight:800;font-size:13px;color:var(--text-primary);display:flex;align-items:center;gap:6px;"><?php echo $activeDevName; ?></span>
                         <i data-lucide="chevron-down" style="width:14px;height:14px;color:var(--text-muted);"></i>
@@ -1460,10 +1460,12 @@
                                     $devTypeName = $isLogger ? 'SmartLogger' : 'Striedač';
                                     // SmartLogger sa vzdy vola len „SmartLogger" (nie meno z DB)
                                     $devLabel = $isLogger ? 'SmartLogger' : ($dev['name'] ?? 'Zariadenie');
+                                    // Hlavicka zobrazuje meno z DB, zoznam ukazuje "SmartLogger"
+                                    $devHeaderName = $dev['name'] ?? 'Zariadenie';
                                     $devId = $dev['modbus_slave_id'] ?? $dev['slave_id'] ?? null;
                                     $devOnline = (strtolower($dev['status'] ?? 'offline') === 'online');
                                 ?>
-                                <div class="station-dropdown-item" onclick="selectActiveDevice(null, '<?php echo $dev['id']; ?>', '<?php echo htmlspecialchars($devLabel); ?>')" style="cursor:pointer;padding:6px 12px;">
+                                <div class="station-dropdown-item" data-dev-name="<?php echo htmlspecialchars($devHeaderName); ?>" data-is-logger="<?php echo $isLogger ? '1' : '0'; ?>" onclick="selectActiveDevice(null, '<?php echo $dev['id']; ?>', '<?php echo htmlspecialchars($devHeaderName); ?>')" style="cursor:pointer;padding:6px 12px;">
                                     <span style="display:flex;align-items:center;gap:6px;flex:1;">
                                         <span style="width:6px;height:6px;border-radius:50%;flex-shrink:0;background:<?php echo $devOnline ? 'var(--accent-battery)' : '#ef4444'; ?>;"></span>
                                         <span class="device-name-label" id="deviceName_<?php echo $dev['id']; ?>" style="font-weight:800;font-size:12px;color:var(--text-primary);"><?php echo htmlspecialchars($devLabel); ?></span>
@@ -2438,10 +2440,15 @@
         function renameDevice(devId) {
             const nameEl = document.getElementById('deviceName_' + devId);
             if (!nameEl) return;
-            const currentName = nameEl.textContent.trim();
+            const itemEl = nameEl.closest('.station-dropdown-item');
+            // Meno z DB (pri SmartLogeri je v zozname "SmartLogger", ale meno z DB je ine)
+            const currentName = (itemEl && itemEl.getAttribute('data-dev-name')) || nameEl.textContent.trim();
             const newName = prompt('Nové meno zariadenia:', currentName);
             if (!newName || newName === currentName) return;
-            nameEl.textContent = newName;
+            if (itemEl) itemEl.setAttribute('data-dev-name', newName);
+            // Pri SmartLogeri ostava v zozname "SmartLogger", ine zariadenia menia aj label
+            const isLoggerItem = !!(itemEl && itemEl.getAttribute('data-is-logger') === '1');
+            if (!isLoggerItem) nameEl.textContent = newName;
             // Update header label if it's the active device
             const activeId = metaEl ? metaEl.getAttribute('data-device-id') : null;
             if (String(activeId) === String(devId)) {
@@ -3083,7 +3090,9 @@
                 metaEl.setAttribute('data-device-id', String(saved));
                 const nameEl = document.getElementById('deviceName_' + saved);
                 const label = document.getElementById('singleDeviceLabel');
-                if (nameEl && label) label.textContent = nameEl.textContent.trim();
+                const itemEl = nameEl ? nameEl.closest('.station-dropdown-item') : null;
+                const headerName = itemEl ? (itemEl.getAttribute('data-dev-name') || nameEl.textContent.trim()) : (nameEl ? nameEl.textContent.trim() : '');
+                if (label && headerName) label.textContent = headerName;
             } catch (e) {}
         }
 
