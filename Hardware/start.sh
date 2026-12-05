@@ -113,6 +113,18 @@ if command -v nmcli >/dev/null 2>&1 && command -v sqlite3 >/dev/null 2>&1; then
 fi
 
 # ============================================================
+# WIFI POWER SAVE OFF (power_save=on spôsobuje odpojenia a net_error)
+# ============================================================
+if command -v iw >/dev/null 2>&1; then
+    iw dev wlan0 set power_save off >/dev/null 2>&1 && \
+        echo "[NETWORK] WiFi power_save vypnuté (stabilita)" || \
+        echo "[NETWORK] Nepodarilo sa vypnúť power_save"
+fi
+if command -v iwconfig >/dev/null 2>&1; then
+    iwconfig wlan0 power off >/dev/null 2>&1 || true
+fi
+
+# ============================================================
 # UPDATER (jedna inštancia, hodinový cyklus)
 # ============================================================
 pgrep -f "update_service.py" >/dev/null || \
