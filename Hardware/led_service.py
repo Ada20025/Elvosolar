@@ -750,6 +750,24 @@ class LedService:
         threading.Timer(hold, self._clear_bus_flash).start()
         return self._state
 
+    def flash_bus_sequence(self, holds=(1.0, 2.0, 3.0)):
+        """Modré prebliknutie v postupnosti: najprv 1 s, potom 2 s, potom 3 s."""
+        try:
+            hs = [max(0.5, float(h)) for h in holds]
+        except (TypeError, ValueError):
+            hs = [1.0, 2.0, 3.0]
+
+        def _run():
+            for h in hs:
+                try:
+                    self.flash_bus(hold_seconds=h)
+                except Exception:
+                    pass
+                time.sleep(h + 0.35)
+
+        threading.Thread(target=_run, daemon=True).start()
+        return self._state
+
     def _clear_bus_flash(self):
         """Po prebliknutí sa vráti automatický stav (typicky zelená OK)."""
         with self._lock:
