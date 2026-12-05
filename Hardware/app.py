@@ -214,6 +214,10 @@ def safe_apply_system_state(manual_override=None, active_model_id=None, night_sl
             old_override = getattr(bg_service, 'manual_override', None)
             if str(old_override).strip().upper() != clean_override:
                 changes_detected.append(f"Prevádzkový stav: '{old_override}' ---> '{clean_override}'")
+                try:
+                    led.set_state("bus")  # modra prebliknutie pri Zap/Vyp
+                except Exception:
+                    pass
                 bg_service.manual_override = clean_override
 
             # PERSIST: zapis do local DB, aby po reštarte ostal rovnaký stav (a DB sedela s appkou)
@@ -2665,6 +2669,10 @@ def execute_mqtt_action(action: str, params: dict) -> dict:
         # VZDY posli pozadovany vykon na SmartLogger — aj ked sa rezim nezmenil.
         # Predtym sa zapis spustil len pri zmene stavu, takze opakovany Vyp
         # (DB uz mala OFF) menic vobec nevypol a appka dostala falošny success.
+        try:
+            led.set_state("bus")  # modra prechadzajuca = odosielanie Zap/Vyp na SmartLogger
+        except Exception:
+            pass
         bg_service.last_power_write = None
         if not safe_apply_system_state(manual_override=val):
             return {"status": "error", "message": "Zápis režimu zlyhal"}
