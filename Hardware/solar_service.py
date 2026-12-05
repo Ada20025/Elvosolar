@@ -370,7 +370,9 @@ class SolarBackgroundService:
                 'port': port,
                 'sock': sock,
                 'last_ok': time.time(),
-                'unit_id': 1
+                # Huawei SmartLogger adresuje data aj riadenie na unit 0.
+                # (Predtym tu bola prednastavena 1 — odtial sa v logu bralo "ID 1".)
+                'unit_id': 0
             }
             self.log_to_terminal(f"[TCP] Pripojený na SmartLogger {ip}:{port}")
             return True
@@ -1076,6 +1078,11 @@ class SolarBackgroundService:
             # TCP: cerstva uspesna komunikacia s tymto zariadenim (aj zapis) je tiez dokaz,
             # ze adresujeme spravne — inak by OFF blokoval pri dlhsom poll intervale.
             if device_id is not None:
+                # Pre TCP zariadenia je kluc viazany na ID zariadenia, nie na prednastaveny
+                # slave_id z boxu (ten byva 1, hoci SmartLogger pocuva na unit 0).
+                ts_dev = self.read_verified.get("dev:%s" % device_id, 0)
+                if time.time() - ts_dev < self.read_verified_window:
+                    return True, "TCP citanie overene"
                 _conn = (self.tcp_connections or {}).get(str(device_id)) or {}
                 _last_ok = float(_conn.get('last_ok') or 0)
                 if _last_ok and time.time() - _last_ok < self.read_verified_window:
@@ -1319,7 +1326,8 @@ class SolarBackgroundService:
                                 if not target_on:
                                     _allowed, _reason = self._write_allowed(slave_id, 0, _dev_id)
                                     if not _allowed:
-                                        self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie SmartLogger (ID {_dev_label}) odmietnute: {_reason}")
+                                        _unit_lbl = int((cfg or {}).get('unit_id', 0) or 0)
+                                        self.log_to_terminal(f"[SAFETY] 🛑 Vypnutie SmartLogger (ID {_dev_label}, Modbus unit {_unit_lbl}) odmietnute: {_reason}")
                                         self.last_power_write = {'ok': False, 'pct': power_pct, 'msg': _reason}
                                         continue
                                 reg_val = max(-1000, min(1000, int(power_pct * 10))) & 0xFFFF
@@ -1381,6 +1389,7 @@ class SolarBackgroundService:
                     status_msg = tcp_result['status_msg']
                     # === INTERLOCK: uspesne citanie = odistenie zapisu pre toto zariadenie ===
                     self.read_verified[self._verify_key(slave_id, dev.get('id'))] = time.time()
+                    self.read_verified["dev:%s" % dev.get('id')] = time.time()
                     
                     # SmartLogger moze mat pripojene striedace
                     inverters = tcp_result.get('inverters_via_tcp', [])
