@@ -14,16 +14,18 @@ if (!preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/', $today)) {
     $today = date('Y-m-d');
 }
 
-// Cache patri do priecinka cache/okte — nie ako volny subor v koreni webu.
-$cacheDir = __DIR__ . '/cache/okte';
+// Ceny patria do priecinka OKTE v koreni webu (ziadne cache/okte).
+$cacheDir = __DIR__ . '/OKTE';
 if (!is_dir($cacheDir)) @mkdir($cacheDir, 0755, true);
 if (!is_dir($cacheDir) || !is_writable($cacheDir)) $cacheDir = __DIR__;
 $cacheFile = $cacheDir . '/cache_okte_' . $today . '.json';
 
-// Presun stareho volneho cache suboru z korena do priecinka
-$legacyCache = __DIR__ . '/cache_okte_' . $today . '.json';
-if ($cacheDir !== __DIR__ && file_exists($legacyCache) && !file_exists($cacheFile)) {
-    @rename($legacyCache, $cacheFile);
+// Presun stareho cache suboru (koren webu alebo povodne cache/okte) do OKTE
+foreach ([__DIR__ . '/cache_okte_' . $today . '.json',
+          __DIR__ . '/cache/okte/cache_okte_' . $today . '.json'] as $legacyCache) {
+    if ($cacheDir !== __DIR__ && file_exists($legacyCache) && !file_exists($cacheFile)) {
+        @rename($legacyCache, $cacheFile);
+    }
 }
 
 // 1. Ak máme deň uložený v cache, pošleme ho hneď

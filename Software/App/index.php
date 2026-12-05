@@ -2164,15 +2164,19 @@ if (preg_match('#\.(png|jpg|jpeg|gif)$#i', $path)) {
 
 // --- OKTE SPOT CENY ---
 if (!function_exists('elvo_okte_cache_dir')) {
-    // OKTE cache patri do priecinka cache/okte — nie ako volne subory v koreni webu.
+    // OKTE ceny patria do priecinka OKTE v koreni webu (ziadne cache/okte).
     function elvo_okte_cache_dir() {
         static $dir = null;
         if ($dir !== null) return $dir;
-        $dir = __DIR__ . '/cache/okte';
+        $dir = __DIR__ . '/OKTE';
         if (!is_dir($dir)) @mkdir($dir, 0755, true);
         if (!is_dir($dir) || !is_writable($dir)) { $dir = ''; return $dir; }
-        // Presun starsich volnych cache suborov z korena do priecinka
-        foreach ((array)@glob(__DIR__ . '/cache_okte_*.json') as $old) {
+        // Presun starsich cache suborov (koren webu aj povodne cache/okte) do OKTE
+        $legacy_files = array_merge(
+            (array)@glob(__DIR__ . '/cache_okte_*.json'),
+            (array)@glob(__DIR__ . '/cache/okte/cache_okte_*.json')
+        );
+        foreach ($legacy_files as $old) {
             $target = $dir . '/' . basename($old);
             if (!file_exists($target)) @rename($old, $target); else @unlink($old);
         }
