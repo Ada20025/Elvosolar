@@ -30,6 +30,7 @@ class SolarBackgroundService:
         self.cloud_min_okte_price = 0.0
         self.active_errors = {}
         self.last_internet_check = 0
+        self.last_cloud_ok = 0.0   # cas posledneho uspesneho POSTu do cloudu (dokaz internetu)
         self.lock = threading.RLock()   
         self.ser = None
 
@@ -222,7 +223,11 @@ class SolarBackgroundService:
             if now_ts - self.last_internet_check > 30:
                 self.last_internet_check = now_ts
                 from system_service import SystemService
-                if not SystemService.test_internet_connection():
+                socket_ok = SystemService.test_internet_connection()
+                # TCP test na 8.8.8.8 moze zlyhat, aj ked internet funguje (routing cez LAN
+                # na SmartLogger). Preto: uspesny cloud sync za posledne 3 min = internet OK.
+                cloud_ok = (time.time() - float(getattr(self, 'last_cloud_ok', 0) or 0)) < 180
+                if not socket_ok and not cloud_ok:
                     self.active_errors["INTERNET"] = "Výpadok lokálneho internetu."
                     SystemService.auto_fallback_cellular()
                 else:
@@ -737,6 +742,11 @@ class SolarBackgroundService:
                 if sl_sn:
                     self._sn_cache = sl_sn
                     info.append("SN " + sl_sn)
+                    # SN SmartLoggera hned do DB — karta v appke ho tak vidi aj bez telemetrie
+                    try:
+                        db_execute("UPDATE devices SET smartlogger_sn = ? WHERE id = ?", (sl_sn, device_id))
+                    except Exception:
+                        pass
                 if info:
                     self._fw_cache = " ".join(info)
             fw_val = getattr(self, '_fw_cache', '') or ''
@@ -968,6 +978,7 @@ class SolarBackgroundService:
         try:
             resp = requests.post(url, json=payload, headers=headers, timeout=6)
             if resp.status_code == 200:
+                self.last_cloud_ok = time.time()   # dokaz, ze internet funguje (LED nesvieti net_error)
                 # Spracovanie riadiacich príkazov z cloudu (diaľkové ovládanie z apky)
                 try:
                     ctrl = (resp.json() or {}).get("control") or {}

@@ -632,8 +632,9 @@
         }
 
         .pulse-dot.online {
-            background: var(--accent-battery);
-            box-shadow: 0 0 10px var(--accent-battery);
+            background: #10b981;
+            box-shadow: 0 0 8px rgba(16,185,129,0.55);
+            animation: none;
         }
 
         .pulse-dot.warn {
@@ -641,10 +642,11 @@
             box-shadow: 0 0 10px var(--accent-solar);
         }
 
+        /* Offline = PLNÁ ČERVENÁ, bez blikania (blikanie vyzeralo ružovo) */
         .pulse-dot.offline {
-            background: var(--accent-warn);
-            box-shadow: 0 0 10px var(--accent-warn);
-            animation: errorBlink 1.5s infinite;
+            background: #ef4444;
+            box-shadow: 0 0 8px rgba(239,68,68,0.5);
+            animation: none;
         }
 
         @keyframes errorBlink {
@@ -1625,7 +1627,9 @@
                             <span class="card-title-styled"><i data-lucide="line-chart"></i> <span id="chartDeviceName">Prehľad Výkonu</span></span>
                             <div style="display:flex;gap:8px;align-items:center;">
                                 <span id="chartDeviceInfo" style="font-size:9px;font-family:'JetBrains Mono';font-weight:700;color:var(--text-muted);"></span>
-                                <span id="chartBadge" style="font-size:10px;font-family:'JetBrains Mono';font-weight:700;color:var(--accent-solar);background:rgba(245,158,11,0.12);padding:4px 8px;border-radius:6px;">24 HODINY</span>
+                                <button type="button" class="chart-range-btn" data-hours="48" onclick="setChartRange(48)" style="font-size:10px;font-family:'JetBrains Mono';font-weight:700;border:1px solid rgba(245,158,11,0.35);background:rgba(245,158,11,0.12);color:var(--accent-solar);padding:4px 8px;border-radius:6px;cursor:pointer;">48 H</button>
+                                <button type="button" class="chart-range-btn" data-hours="324" onclick="setChartRange(324)" style="font-size:10px;font-family:'JetBrains Mono';font-weight:700;border:1px solid var(--border-card);background:transparent;color:var(--text-muted);padding:4px 8px;border-radius:6px;cursor:pointer;">324 H</button>
+                                <span id="chartBadge" style="font-size:10px;font-family:'JetBrains Mono';font-weight:700;color:var(--accent-solar);background:rgba(245,158,11,0.12);padding:4px 8px;border-radius:6px;">48 HODÍN</span>
                             </div>
                         </div>
                         <div style="position:relative;height:320px;width:100%;">
@@ -2497,6 +2501,9 @@
             // presne to robilo rozdiel "admin Online / používateľ Offline".
             const boxOnline = data.box_online === true;
             let commOk = data.comm_ok === true || boxOnline;
+            // SmartLogger musí aj reálne odpovedať (SN/Modbus). Keď box beží, ale
+            // SmartLogger mlčí, zariadenie je OFFLINE — box sám o sebe nestačí.
+            const slOk = (data.smartlogger_ok === false) ? false : true;
             // Bez čísla by v texte vzniklo "NaN min" — vtedy berieme ako "žiadna odpoveď"
             const rawLastSec = data.last_comm_sec;
             const lastSec = (rawLastSec === null || rawLastSec === undefined || isNaN(Number(rawLastSec))) ? null : Number(rawLastSec);
@@ -2509,6 +2516,7 @@
                 if (commOk && (lastSec === null || lastSec >= COMM_WINDOW_SEC)) commOk = false;
                 if (!commOk && lastSec !== null) { commOk = Math.abs(lastSec) < COMM_WINDOW_SEC; }
             }
+            if (!slOk) commOk = false;   // SmartLogger neodpovedá → offline
             let commText, commColor;
             if (commOk) {
                 if (boxOnline && (lastSec === null || lastSec >= COMM_WINDOW_SEC)) {
@@ -2596,7 +2604,7 @@
                     // Stav tohto zariadenia — status_msg z DB (posiela CM5); farby: OK=zelená, porucha=červená, ostatné=žltá
                     const cStatus = String(cd.status_msg || '').trim();
                     const cLvl = cStatus ? (statusIsError(cStatus) ? 'error' : (statusIsOk(cStatus) ? 'ok' : 'warn')) : (cOk ? 'ok' : 'warn');
-                    const cStatusText = cStatus ? (cStatus.length > 42 ? cStatus.slice(0, 42) + '…' : cStatus) : (cOk ? 'Online' : '–');
+                    const cStatusText = cStatus ? (cStatus.length > 42 ? cStatus.slice(0, 42) + '…' : cStatus) : (cOk ? 'Zariadenie online' : 'Zariadenie offline');
                     const cStatusColor = cLvl === 'error' ? COLOR_ERR : (cLvl === 'warn' ? COLOR_WARN : COLOR_OK);
                     rowsHtml += `
                     <div style="display:flex;flex-direction:column;gap:4px;border-radius:14px;margin-bottom:8px;${cardTint(cLvl)}">
@@ -2607,14 +2615,14 @@
                                     <span style="font-size:12px;font-weight:800;color:var(--text-primary);">${cType}${cBrand ? ' · ' + escHtml(cBrand) : ''}</span>
                                     <span style="font-size:9px;color:var(--text-muted);display:flex;align-items:center;gap:4px;">
                                         <i data-lucide="tag" style="width:9px;height:9px;color:var(--accent-solar);"></i>
-                                        ${escHtml(cName)} · SN: ${escHtml(cd.serial_number || '—')}
+                                        ${escHtml(cName)} · SN: ${escHtml(data.smartlogger_sn || cd.serial_number || '—')}
                                     </span>
                                 </div>
                             </div>
                             <div style="display:flex;align-items:center;gap:8px;">
                                 <span class="font-mono" style="font-size:10px;font-weight:700;color:var(--text-primary);">${Math.round(cd.power_ac || 0)} W</span>
                                 <span class="font-mono" style="font-size:10px;font-weight:700;color:var(--accent-battery);">${Math.round(cd.battery_soc || 0)}%</span>
-                                <span class="font-mono" style="font-size:9px;font-weight:700;color:${cStatusColor};">${cLvl === 'error' ? 'CHYBA' : (cLvl === 'warn' ? 'POZOR' : 'OK')}</span>
+                                <span class="font-mono" style="font-size:9px;font-weight:700;color:${cStatusColor};">${cLvl === 'error' ? 'OFFLINE' : (cLvl === 'warn' ? 'POZOR' : 'ONLINE')}</span>
                             </div>
                         </div>
                         <div id="invD${i}" class="inverter-details-box info-open">
@@ -2645,7 +2653,7 @@
                                 <span style="font-size:12px;font-weight:800;color:var(--text-primary);">${deviceType}${brandName ? ' · ' + escHtml(brandName) : ''}</span>
                                 <span style="font-size:9px;font-weight:700;color:${commOk ? 'var(--accent-battery)' : '#ef4444'};display:flex;align-items:center;gap:4px;">
                                     <i data-lucide="wifi" style="width:9px;height:9px;"></i>
-                                    ${commOk ? 'Online' : 'Offline'}
+                                    ${commOk ? 'Zariadenie online' : 'Zariadenie offline'}
                                 </span>
                             </div>
                         </div>
@@ -4237,6 +4245,28 @@
             }
         })();
 
+        // Vybraný rozsah grafu: 48 h alebo 324 h (13,5 dňa)
+        let chartRangeHours = parseInt(localStorage.getItem('elvoChartRange') || '48', 10) || 48;
+        if (chartRangeHours !== 48 && chartRangeHours !== 324) chartRangeHours = 48;
+
+        function applyChartRangeButtons() {
+            document.querySelectorAll('.chart-range-btn').forEach(b => {
+                const on = parseInt(b.getAttribute('data-hours'), 10) === chartRangeHours;
+                b.style.borderColor = on ? 'rgba(245,158,11,0.35)' : 'var(--border-card)';
+                b.style.background = on ? 'rgba(245,158,11,0.12)' : 'transparent';
+                b.style.color = on ? 'var(--accent-solar)' : 'var(--text-muted)';
+            });
+            const badge = document.getElementById('chartBadge');
+            if (badge) badge.innerText = chartRangeHours === 324 ? '324 HODÍN' : '48 HODÍN';
+        }
+
+        function setChartRange(hours) {
+            chartRangeHours = (parseInt(hours, 10) === 324) ? 324 : 48;
+            try { localStorage.setItem('elvoChartRange', String(chartRangeHours)); } catch(e) {}
+            applyChartRangeButtons();
+            refreshDashboard();
+        }
+
         // Chart + OKTE data
         async function fetchOktePrices() {
             try {
@@ -4291,8 +4321,9 @@
                 if (maxM) maxM.innerText = fmt(maxPrice);
                 if (avgM) avgM.innerText = fmt(avgPrice);
             }
-            // Badge
-            document.querySelectorAll('.okte-badge').forEach(b => b.innerText = (okte && okte.range_type === '48h') ? '48 HODÍN' : '24 HODINY');
+            // Badge — podľa zvoleného rozsahu (48 h / 324 h)
+            const okteHours = (okte && (okte.hours || (okte.prices && okte.prices.length > 400 ? 324 : 48))) || chartRangeHours;
+            document.querySelectorAll('.okte-badge').forEach(b => b.innerText = (okteHours >= 324) ? '324 HODÍN' : '48 HODÍN');
         }
 
         // Compute dynamic 24h/48h range
@@ -4652,10 +4683,11 @@
                 }
             });
 
-            // Badge
+            // Badge — vždy podľa zvoleného rozsahu
             const badge = document.getElementById('chartBadge');
             if (badge) {
-                badge.innerText = (okteData && okteData.range_type === '48h') ? '48 HODÍN' : '24 HODINY';
+                const hrs = (okteData && (okteData.hours || (okteData.prices && okteData.prices.length > 400 ? 324 : 48))) || chartRangeHours;
+                badge.innerText = (hrs >= 324) ? '324 HODÍN' : '48 HODÍN';
             }
             } catch(e) { console.error('Chart init error:', e); }
         }
@@ -4722,11 +4754,16 @@
         async function refreshDashboard() {
             const devId = metaEl ? metaEl.getAttribute('data-device-id') : null;
             const [telemetry, okte] = await Promise.all([
-                devId ? fetch(`${basePath}/api/device/${devId}/telemetry`).then(r=>r.json()).catch(()=>null) : null,
-                fetchOktePrices()
+                // ?okte=1&okte_hours=48|324 — ceny OKTE (aj priemer) prídu v tej istej
+                // odpovedi ako telemetria, takže graf má OKTE aj vtedy, keď samostatný
+                // OKTE endpoint zlyhá. Rozsah určuje prepínač 48 H / 324 H.
+                devId ? fetch(`${basePath}/api/device/${devId}/telemetry?okte=1&okte_hours=${chartRangeHours}`).then(r=>r.json()).catch(()=>null) : null,
+                (chartRangeHours === 48 ? fetchOktePrices() : Promise.resolve(null))
             ]);
-            if (okte) updateOkteWidget(okte);
-            initCombinedChart(telemetry, okte);
+            const okteUse = (telemetry && telemetry.okte && telemetry.okte.prices && telemetry.okte.prices.length) ? telemetry.okte : (okte || null);
+            if (okteUse) updateOkteWidget(okteUse);
+            initCombinedChart(telemetry, okteUse);
+            applyChartRangeButtons();
             loadPowerLimits();
             loadRelays();
             loadHolidayParams();

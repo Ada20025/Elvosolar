@@ -1504,6 +1504,30 @@ if (!function_exists('get_user_devices')) {
                     }
                     if ($existing && !$existing['email_sent'] && $isNew) { /* handled */ }
                 }
+                // === OBNOVENIE: zariadenie bolo offline a uz je online ===
+                // Push/mail odíde aj bez otvorenej appky (volá to cron).
+                if (!isset($devAlerts['offline'])) {
+                    try {
+                        $was = $pdo->prepare("SELECT id FROM device_alerts WHERE device_id = ? AND alert_key = 'offline' AND resolved_at IS NULL LIMIT 1");
+                        $was->execute([$did]);
+                        if ($was->fetch()) {
+                            $uidStmt = $pdo->prepare("SELECT user_id FROM devices WHERE id = ?");
+                            $uidStmt->execute([$did]);
+                            $onUid = intval($uidStmt->fetchColumn());
+                            if ($onUid) {
+                                $onChan = elvo_notif_channel($pdo, $onUid, 'error');
+                                if ($onChan !== 'none') {
+                                    elvo_notif_send($pdo, $onUid, $onChan, 'error',
+                                        '\u{2705} Zariadenie opäť online',
+                                        ($d['name'] ?: 'Zariadenie') . ' opäť komunikuje.',
+                                        'alert-online-' . $did, '/dashboard',
+                                        '<p style="margin:0;font-size:13px;color:#cbd5e1;">' . htmlspecialchars((string)($d['name'] ?: 'Zariadenie')) . ' opäť komunikuje.</p>',
+                                        '#10b981');
+                                }
+                            }
+                        }
+                    } catch (Exception $eOn) { /* best-effort */ }
+                }
                 // Resolve alertov, ktore uz neplatie
                 if ($devAlerts) {
                     $keys = array_keys($devAlerts);
@@ -3477,6 +3501,17 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
     $elvoBoxAgeSec = ($elvoBoxSeen > 0) ? (int)abs(time() - $elvoBoxSeen) : null;
     $elvoCommOk = $elvoComm['ok'] || $elvoBoxOnline;
 
+    // === SMARTLOGGER REÁLNE ODPOVEDÁ? ===
+    // Box môže bežať (poll každých 5 s), ale SmartLogger mlčí — vtedy je zariadenie
+    // OFFLINE. Rozhoduje status_msg z posledného merania ("SmartLogger neodpovedá").
+    $elvoSlStatusLower = strtolower((string)($latest['status_msg'] ?? ''));
+    $elvoSlOk = true;
+    if ($elvoSlStatusLower !== '') {
+        foreach (['neodpoved', 'nedostup', 'offline', 'chyba', 'fault', 'error', 'interrupt', 'fail'] as $elvoKw) {
+            if (strpos($elvoSlStatusLower, $elvoKw) !== false) { $elvoSlOk = false; break; }
+        }
+    }
+
     // SN SmartLoggera (NIE SN CM5): box posiela ESN z registra 40713,
     // staršie boxy ho majú uložené vo fw_version ("Model … SN …").
     $elvoSlSnDb = trim((string)($device['smartlogger_sn'] ?? ''));
@@ -3546,6 +3581,7 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         'serial_number' => $device['serial_number'] ?? '',
         // SN SmartLoggera zo zariadenia (ESN), nie SN CM5
         'smartlogger_sn' => $elvoSlSn,
+        'smartlogger_ok' => $elvoSlOk,
         'connection_type' => $device['connection_type'] ?? 'modbus_tcp',
         'brand_id' => $device['brand_id'] ?? '',
         'brand' => strtoupper($device['brand_id'] ?? ''),
@@ -3568,6 +3604,31 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         'fw_version' => $device['fw_version'] ?? '',
         // stav zariadenia (status_msg z CM5)
         'status_msg' => $latest ? (string)($latest['status_msg'] ?? '') : '',
+        // OKTE ceny pre graf — dashboard si ich vyžiada cez ?okte=1 (raz za 60 s).
+        // Samostatný /api/okte/prices je chránený sessionou a v prehliadači môže
+        // zlyhať ("Neautorizovaný"), čím z grafu zmizla čiara OKTE aj jej priemer.
+        'okte' => (isset($_GET['okte']) ? (function() {
+            try {
+                // Rozsah grafu: 48 h alebo 324 h (13,5 dňa) — podľa prepínača v dashboarde
+                $oHours = (int)($_GET['okte_hours'] ?? 48);
+                if ($oHours !== 324) $oHours = 48;
+                $oFrom = ($oHours === 324) ? date('Y-m-d', strtotime('-13 days')) : date('Y-m-d', strtotime('-1 day'));
+                $oTo = date('Y-m-d', strtotime('+1 day'));
+                $o = fetch_okte_prices($oFrom, $oTo);
+                if (empty($o['prices'])) {
+                    // OKTE nič nevrátilo pre rozsah — skús aspoň dnešok (bez prázdneho grafu)
+                    $o = fetch_okte_prices(date('Y-m-d'), date('Y-m-d'));
+                }
+                return [
+                    'prices' => $o['prices'] ?? [],
+                    'avg' => $o['avg'] ?? 0,
+                    'min' => $o['min'] ?? 0,
+                    'max' => $o['max'] ?? 0,
+                    'range_type' => $o['range_type'] ?? '24h',
+                    'hours' => $oHours,
+                ];
+            } catch (Exception $eOkte) { return null; }
+        })() : null),
         // zariadenia nahlásené CM5
         'connected_devices' => (function() use ($device, $elvoSlSnDb) {
             $raw = $device['connected_devices'] ?? null;
@@ -5409,7 +5470,7 @@ elseif (preg_match('#^/api/device/(\d+)/status$#', $path, $matches) && $method =
 
 // --- CRON: NOTIFIKÁCIE (alerty + denný súhrn + záporná cena) ---
 // cron: POST /api/cron/notifications s hlavičkou X-Cron-Key
-elseif ($path === '/api/cron/notifications' && $method === 'POST') {
+elseif ($path === '/api/cron/notifications' && ($method === 'POST' || $method === 'GET')) {
     $secret = trim((string)(getenv('CRON_SECRET') ?: ''));
     $given = trim((string)($_SERVER['HTTP_X_CRON_KEY'] ?? ($_GET['key'] ?? '')));
     if ($secret === '' || !hash_equals($secret, $given)) {

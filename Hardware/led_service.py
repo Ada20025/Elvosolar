@@ -137,9 +137,9 @@ STATE_TABLE = {
         meaning="Červená stále svieti = striedač hlási poruchu (fault).",
     ),
     "net_error": dict(
-        color=MAGENTA, effect="blink", blink=(4, 0.2, 0.2, 1.2),
+        color=RED, effect="blink", blink=(4, 0.2, 0.2, 1.2),
         label="Chyba siete",
-        meaning="Purpurová 4× blik = výpadok WiFi / internetu.",
+        meaning="Červená 4× blik = výpadok WiFi / internetu.",
     ),
     "update_check": dict(
         color=GREEN, effect="blink", blink=(1, 0.4, 0.4, 2.0),
