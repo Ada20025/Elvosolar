@@ -191,6 +191,10 @@ STATE_TABLE = {
         color=BLUE, effect="chase", label="Zbernica",
         meaning="Modrá prechádza po LED = komunikácia so SmartLoggerom / striedačom (Modbus).",
     ),
+    "cmd_send": dict(
+        color=BLUE, effect="wipe", finish=BLUE, label="Zap/Vyp",
+        meaning="Modrá postupne rozsvecuje LED 1 až 3 = odosielanie príkazu Zap/Vyp.",
+    ),
     "app": dict(
         color=GREEN, effect="solid", label="App / DB",
         meaning="Zelená ticho svieti = komunikácia s aplikáciou alebo databázou.",
@@ -529,6 +533,7 @@ class LedService:
         # nebliká pri každej komunikácii. Zapnúť sa dajú v appke.
         self._info_enabled = False
         self._flash_until = 0.0
+        self._flash_state = "bus"
         self._driver = None
         self._driver_error = ""
         self._render_thread = None
@@ -669,8 +674,8 @@ class LedService:
                 return self._state
             if time.time() < self._error_until and not force:
                 return self._state
-            # Pocas modreho prebliknutia (Zap/Vyp) nechaj stav "bus" drzat
-            if time.time() < getattr(self, "_flash_until", 0.0) and not force and code != "bus":
+            # Pocas modreho prebliknutia (Zap/Vyp) nechaj flashed stav drzat
+            if time.time() < getattr(self, "_flash_until", 0.0) and not force and code != getattr(self, "_flash_state", "bus"):
                 return self._state
             if code == self._state and not note:
                 return self._state
@@ -768,11 +773,31 @@ class LedService:
         threading.Thread(target=_run, daemon=True).start()
         return self._state
 
+    def flash_cmd(self, hold_seconds=3.0):
+        """Modré postupné rozsvecovanie LED 1->3 pri odosielaní Zap/Vyp."""
+        try:
+            hold = max(1.0, float(hold_seconds))
+        except (TypeError, ValueError):
+            hold = 3.0
+        with self._lock:
+            if self._manual_state is not None:
+                return self._state
+            if self._error_state and time.time() < self._error_until:
+                return self._state
+            self._flash_until = time.time() + hold
+            self._flash_state = "cmd_send"
+            self._state = "cmd_send"
+            self._state_note = "Odosielanie Zap/Vyp"
+            self._state_since = time.monotonic()
+        threading.Timer(hold, self._clear_bus_flash).start()
+        return self._state
+
     def _clear_bus_flash(self):
         """Po prebliknutí sa vráti automatický stav (typicky zelená OK)."""
         with self._lock:
             if time.time() < self._flash_until:
                 return
+            self._flash_state = "bus"
             if self._manual_state is not None:
                 return
             if self._error_state and time.time() < self._error_until:
