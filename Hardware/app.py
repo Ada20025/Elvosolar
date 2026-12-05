@@ -2227,6 +2227,14 @@ def cloud_sync_loop():
 
 # ─── LED SERVICE START ────────────────────────────────
 led = LedService()
+# Komunikacia so SmartLoggerom -> kratke modre prebliknutie LED (vizuálna odozva).
+# solar_service bezi v tomto procese, takze sem pripojime priamo LED sluzbu.
+try:
+    import solar_service as _solar_led_module
+    _solar_led_module.BUS_LED_HOOK = led.flash_bus
+    log_message("[LED] Modre prebliknutie pri komunikacii so SmartLoggerom: zapnute")
+except Exception as _e_bus_led:
+    log_message(f"[LED] Modre prebliknutie sa nepodarilo zapnut: {_e_bus_led}")
 # Nastavenie z appky: informacne blikanie (modra = SmartLogger, zelena = app/DB) zap/vyp
 try:
     _led_info_rows = db_execute("SELECT value FROM system_settings WHERE key = 'led_info_enabled'")

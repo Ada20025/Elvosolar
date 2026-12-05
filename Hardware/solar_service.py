@@ -17,6 +17,32 @@ from led_service import LedService
 from models_engine import spusti_regulacnu_logiku
 from smart_meter_service import get_smart_meter_service
 
+# ── LED: modré prebliknutie pri komunikácii so SmartLoggerom ─────────────────
+# solar_service beží v procese app.py, ktorý vlastní LED službu. Sem sa pripojí
+# led.flash_bus, aby modrá preblikla pri každom reálnom Modbus čítaní/zápise
+# so SmartLoggerom (nielen pri príkazoch z appky).
+BUS_LED_HOOK = None
+_BUS_LED_LAST = 0.0
+
+
+def notify_bus_communication():
+    """Krátke modré prebliknutie LED po úspešnej komunikácii so SmartLoggerom.
+
+    Obmedzené na 1× za 2 s, aby sa LED nerozblikala pri každom registri.
+    """
+    global _BUS_LED_LAST
+    hook = BUS_LED_HOOK
+    if hook is None:
+        return
+    now = time.time()
+    if (now - _BUS_LED_LAST) < 2.0:
+        return
+    _BUS_LED_LAST = now
+    try:
+        hook()
+    except Exception:
+        pass
+
 class SolarBackgroundService:
     def __init__(self):
         self.running = True
@@ -432,6 +458,7 @@ class SolarBackgroundService:
                         val = (resp[9+i] << 8) | resp[9+i+1]
                         registers.append(val)
                 conn['last_ok'] = time.time()
+                notify_bus_communication()
                 return registers
             
             return None
@@ -471,6 +498,7 @@ class SolarBackgroundService:
                 return False, (resp[8] if len(resp) > 8 else None), 'exception'
             if rfc == fc:
                 conn['last_ok'] = time.time()
+                notify_bus_communication()
                 return True, None, ''
             return False, None, f'neocakavana odpoved fc={rfc:#04x}'
         except Exception as e:
@@ -538,6 +566,7 @@ class SolarBackgroundService:
                 if len(resp) >= 11 and resp[7] == 0x04:
                     val = (resp[9] << 8) | resp[10]
                     conn['last_ok'] = time.time()
+                    notify_bus_communication()
                     return val
             except Exception:
                 pass

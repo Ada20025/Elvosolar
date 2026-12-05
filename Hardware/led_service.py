@@ -528,6 +528,7 @@ class LedService:
         # Informačné stavy (bus/app) sú defaultne vypnuté — LED ticho svieti zelenou,
         # nebliká pri každej komunikácii. Zapnúť sa dajú v appke.
         self._info_enabled = False
+        self._flash_until = 0.0
         self._driver = None
         self._driver_error = ""
         self._render_thread = None
@@ -720,6 +721,47 @@ class LedService:
                     fallback = "ok"
                 self._state = fallback
                 self._state_since = time.monotonic()
+
+    def flash_bus(self, hold_seconds=2.0):
+        """Krátke modré prebliknutie pri komunikácii so SmartLoggerom.
+
+        Nezávisí od prepínača „LED informácia" — komunikácia so SmartLoggerom
+        má byť vidieť aj pri vypnutom informačnom blikaní. Po chvíli sa LED vráti
+        do automatického stavu (zelená OK), takže nič nebliká donekonečna.
+        """
+        try:
+            hold = max(0.5, float(hold_seconds))
+        except (TypeError, ValueError):
+            hold = 2.0
+        with self._lock:
+            # Manuálne svetlo z appky má prednosť
+            if self._manual_state is not None:
+                return self._state
+            # Prebiehajúcu chybovú signalizáciu neprerušuj
+            if self._error_state and time.time() < self._error_until:
+                return self._state
+            self._flash_until = time.time() + hold
+            self._state = "bus"
+            self._state_note = "Komunikácia so SmartLoggerom"
+            self._state_since = time.monotonic()
+        threading.Timer(hold, self._clear_bus_flash).start()
+        return self._state
+
+    def _clear_bus_flash(self):
+        """Po prebliknutí sa vráti automatický stav (typicky zelená OK)."""
+        with self._lock:
+            if time.time() < self._flash_until:
+                return
+            if self._manual_state is not None:
+                return
+            if self._error_state and time.time() < self._error_until:
+                return
+            fallback = self._last_auto_state
+            if fallback in INFO_STATES or fallback in ("manual", "flashlight", "off"):
+                fallback = "ok"
+            self._state = fallback
+            self._state_note = ""
+            self._state_since = time.monotonic()
 
     def flash_ok(self):
         """Krátke zelené potvrdenie (3× rýchlo) a návrat k stavu OK."""
