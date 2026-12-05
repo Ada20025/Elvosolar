@@ -34,13 +34,28 @@ class SystemService:
 
     @staticmethod
     def test_internet_connection() -> bool:
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                s.settimeout(2.0)
-                s.connect(("8.8.8.8", 53))
-                return True
-        except Exception:
-            return False
+        # Skutocny test internetu: TCP 443 + DNS + TLS. Iba TCP na 8.8.8.8:53
+        # casto zlyha (blokovany DNS/ICMP v sieti), hoci internet funguje — z toho
+        # bol falosny net_error a oranzove blikanie.
+        import ssl
+        for host, port in (("1.1.1.1", 443), ("8.8.8.8", 443), ("8.8.8.8", 53)):
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    s.settimeout(2.5)
+                    s.connect((host, port))
+                    return True
+            except Exception:
+                continue
+        for name in ("www.google.com", "cloudflare.com"):
+            try:
+                socket.getaddrinfo(name, 443)
+                ctx = ssl.create_default_context()
+                with socket.create_connection((name, 443), timeout=4) as sock:
+                    with ctx.wrap_socket(sock, server_hostname=name):
+                        return True
+            except Exception:
+                continue
+        return False
 
     @staticmethod
     def scan_wifi_networks():

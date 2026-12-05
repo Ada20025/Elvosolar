@@ -2438,7 +2438,7 @@ def resolve_led_state():
     if errors.get("INTERNET"):
         # Úspešný cloud sync za posledné 3 min je dôkaz, že internet funguje —
         # TCP test na 8.8.8.8 môže zlyhať pri routovaní cez LAN na SmartLogger.
-        _cloud_ok = (time.time() - float(getattr(bg_service, "last_cloud_ok", 0) or 0)) < 180
+        _cloud_ok = (time.time() - float(getattr(bg_service, "last_cloud_ok", 0) or 0)) < 900
         if not _cloud_ok:
             return "net_error"
     live = getattr(bg_service, "live_data", {}) or {}
@@ -2480,7 +2480,14 @@ def _led_note(state):
     try:
         if state == 'net_error':
             _e = getattr(bg_service, 'active_errors', {}) or {}
-            return 'WiFi/internet: ' + str(_e.get('INTERNET') or 'cloud neodpovedá')
+            _cs = str(getattr(bg_service, 'last_cloud_status', '') or '')
+            _ls = ''
+            try:
+                _ls = 'naposledy cloud OK pred %d min' % int((time.time() - float(getattr(bg_service, 'last_cloud_ok', 0) or 0)) / 60)
+            except Exception:
+                _ls = ''
+            return ('WiFi/internet: ' + str(_e.get('INTERNET') or 'cloud neodpovedá')
+                    + (' | cloud: ' + _cs if _cs else '') + (' | ' + _ls if _ls else ''))
         if state == 'bus_error':
             return 'SmartLogger/Modbus neodpovedá (posledný kontakt > 360 s)'
         if state == 'inverter_fault':

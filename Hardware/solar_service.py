@@ -31,6 +31,7 @@ class SolarBackgroundService:
         self.active_errors = {}
         self.last_internet_check = 0
         self.last_cloud_ok = 0.0   # cas posledneho uspesneho POSTu do cloudu (dokaz internetu)
+        self.last_cloud_status = ""  # 'ok' / 'HTTP 500' / 'chyba: ...' — do diagnostics/led.log
         self._sn_ok_ts = 0.0       # cas posledneho uspesneho precitania SN SmartLogera
         self.lock = threading.RLock()   
         self.ser = None
@@ -227,9 +228,10 @@ class SolarBackgroundService:
                 socket_ok = SystemService.test_internet_connection()
                 # TCP test na 8.8.8.8 moze zlyhat, aj ked internet funguje (routing cez LAN
                 # na SmartLogger). Preto: uspesny cloud sync za posledne 3 min = internet OK.
-                cloud_ok = (time.time() - float(getattr(self, 'last_cloud_ok', 0) or 0)) < 180
+                cloud_ok = (time.time() - float(getattr(self, 'last_cloud_ok', 0) or 0)) < 900
                 if not socket_ok and not cloud_ok:
-                    self.active_errors["INTERNET"] = "Výpadok lokálneho internetu."
+                    _cs = str(getattr(self, 'last_cloud_status', '') or '')
+                    self.active_errors["INTERNET"] = "Výpadok lokálneho internetu." + (f" (cloud: {_cs})" if _cs else "")
                     SystemService.auto_fallback_cellular()
                 else:
                     self.active_errors.pop("INTERNET", None)
@@ -1030,6 +1032,7 @@ class SolarBackgroundService:
             try:
                 self._execute_cloud_post(payload)
             except Exception as e:
+                self.last_cloud_status = "chyba: " + str(e)[:80]
                 self.log_to_terminal(f"Chyba synchronizácie cloudu: {e}")
             finally:
                 self.cloud_queue.task_done()
@@ -1048,8 +1051,12 @@ class SolarBackgroundService:
 
         try:
             resp = requests.post(url, json=payload, headers=headers, timeout=6)
+            self.last_cloud_status = "ok" if resp.status_code == 200 else f"HTTP {resp.status_code}"
+            if resp.status_code != 200:
+                self.log_to_terminal(f"[CLOUD] HTTP {resp.status_code} — cloud neprijal telemetriu")
             if resp.status_code == 200:
                 self.last_cloud_ok = time.time()   # dokaz, ze internet funguje (LED nesvieti net_error)
+                self.last_cloud_status = "ok"
                 # Spracovanie riadiacich príkazov z cloudu (diaľkové ovládanie z apky)
                 try:
                     ctrl = (resp.json() or {}).get("control") or {}
