@@ -1627,8 +1627,6 @@
                             <span class="card-title-styled"><i data-lucide="line-chart"></i> <span id="chartDeviceName">Prehľad Výkonu</span></span>
                             <div style="display:flex;gap:8px;align-items:center;">
                                 <span id="chartDeviceInfo" style="font-size:9px;font-family:'JetBrains Mono';font-weight:700;color:var(--text-muted);"></span>
-                                <button type="button" class="chart-range-btn" data-hours="48" onclick="setChartRange(48)" style="font-size:10px;font-family:'JetBrains Mono';font-weight:700;border:1px solid rgba(245,158,11,0.35);background:rgba(245,158,11,0.12);color:var(--accent-solar);padding:4px 8px;border-radius:6px;cursor:pointer;">48 H</button>
-                                <button type="button" class="chart-range-btn" data-hours="324" onclick="setChartRange(324)" style="font-size:10px;font-family:'JetBrains Mono';font-weight:700;border:1px solid var(--border-card);background:transparent;color:var(--text-muted);padding:4px 8px;border-radius:6px;cursor:pointer;">324 H</button>
                                 <span id="chartBadge" style="font-size:10px;font-family:'JetBrains Mono';font-weight:700;color:var(--accent-solar);background:rgba(245,158,11,0.12);padding:4px 8px;border-radius:6px;">48 HODÍN</span>
                             </div>
                         </div>
@@ -4245,9 +4243,8 @@
             }
         })();
 
-        // Vybraný rozsah grafu: 48 h alebo 324 h (13,5 dňa)
-        let chartRangeHours = parseInt(localStorage.getItem('elvoChartRange') || '48', 10) || 48;
-        if (chartRangeHours !== 48 && chartRangeHours !== 324) chartRangeHours = 48;
+        // Graf má vždy 48 hodín (2 dni) — jedna hodnota, žiadny prepínač.
+        let chartRangeHours = 48;
 
         function applyChartRangeButtons() {
             document.querySelectorAll('.chart-range-btn').forEach(b => {

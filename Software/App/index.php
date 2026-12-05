@@ -3614,7 +3614,7 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         // OKTE ceny pre graf — dashboard si ich vyžiada cez ?okte=1 (raz za 60 s).
         // Samostatný /api/okte/prices je chránený sessionou a v prehliadači môže
         // zlyhať ("Neautorizovaný"), čím z grafu zmizla čiara OKTE aj jej priemer.
-        'okte' => (isset($_GET['okte']) ? (function() {
+        'okte' => (isset($_GET['okte']) ? (function() use ($pdo) {
             try {
                 // Rozsah grafu: 48 h alebo 324 h (13,5 dňa) — podľa prepínača v dashboarde
                 $oHours = (int)($_GET['okte_hours'] ?? 48);
@@ -3625,6 +3625,16 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
                 if (empty($o['prices'])) {
                     // OKTE nič nevrátilo pre rozsah — skús aspoň dnešok (bez prázdneho grafu)
                     $o = fetch_okte_prices(date('Y-m-d'), date('Y-m-d'));
+                }
+                if (empty($o['prices'])) {
+                    // Hosting nevie vytiahnuť isot.okte.sk (outbound/SSL) — použijeme ceny,
+                    // ktoré stiahol box (ten má internet a posiela ich v telemetrii).
+                    $boxRaw = elvo_get_setting($pdo, 'okte_box_prices');
+                    $boxOkte = $boxRaw ? json_decode((string)$boxRaw, true) : null;
+                    if (is_array($boxOkte) && !empty($boxOkte['prices'])) {
+                        $o = $boxOkte;
+                        $o['range_type'] = (count($o['prices']) > 96 ? '48h' : '24h');
+                    }
                 }
                 return [
                     'prices' => $o['prices'] ?? [],
@@ -4027,6 +4037,15 @@ elseif ($path === '/api/cloud/sync-telemetry' && $method === 'POST') {
     } catch (Exception $e) { /* ignore */ }
     
     if ($device_id) {
+        // === OKTE CENY Z BOXU ===
+        // Hosting niekedy nevie stiahnuť isot.okte.sk (outbound/SSL), box áno.
+        // Uložíme ich a graf ich použije, keď vlastný fetch zlyhá.
+        try {
+            $okteBoxIn = $data['okte_prices'] ?? null;
+            if (is_array($okteBoxIn) && !empty($okteBoxIn['prices']) && is_array($okteBoxIn['prices'])) {
+                elvo_set_setting($pdo, 'okte_box_prices', json_encode($okteBoxIn));
+            }
+        } catch (Throwable $eOkteBox) { /* nesmie zablokovať telemetriu */ }
         // doplnenie chýbajúcich stĺpcov v telemetry
         try {
             $tcols = $pdo->query("SHOW COLUMNS FROM telemetry")->fetchAll(PDO::FETCH_COLUMN);

@@ -910,6 +910,60 @@ class SolarBackgroundService:
             self.log_to_terminal(f"Chyba zápisu Modbus (ID {slave_id}): {e}")
         return False
 
+    def _okte_prices_payload(self):
+        """Ceny OKTE (dnes + zajtra) pre graf v appke.
+        Box ma internet vzdy; hosting niekedy isot.okte.sk nevytiahne, preto ceny
+        posielame z boxu v kazdej telemetrii (max raz za 15 min)."""
+        now = time.time()
+        cached = getattr(self, '_okte_payload', None)
+        if cached and now - getattr(self, '_okte_fetch_ts', 0) < 900:
+            return cached
+        self._okte_fetch_ts = now
+        try:
+            from datetime import date as _date, timedelta as _td
+            d0 = _date.today().isoformat()
+            d1 = (_date.today() + _td(days=1)).isoformat()
+            r = requests.get("https://isot.okte.sk/api/v1/dam/results",
+                             params={"deliveryDayFrom": d0, "deliveryDayTo": d1},
+                             headers={"Accept": "application/json",
+                                      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+                             timeout=8, verify=False)
+            items = (r.json() or {}).get("results") if r.status_code == 200 else None
+            if not isinstance(items, list) or not items:
+                return cached
+            prices = []
+            for it in items:
+                try:
+                    p = int(it.get("period") or 0)
+                    if p < 1 or p > 96:
+                        continue
+                    pr = it.get("price")
+                    if pr is None or pr == "":
+                        continue
+                    hh, q = divmod(p - 1, 4)
+                    prices.append({
+                        "day": str(it.get("deliveryDay") or d0)[:10],
+                        "hour": "%02d:%02d" % (hh, q * 15),
+                        "price": round(float(pr), 2),
+                    })
+                except Exception:
+                    continue
+            if not prices:
+                return cached
+            vals = [x["price"] for x in prices]
+            self._okte_payload = {
+                "prices": prices,
+                "avg": round(sum(vals) / len(vals), 2),
+                "min": min(vals),
+                "max": max(vals),
+                "at": int(now),
+            }
+            self.log_to_terminal(f"[OKTE] {len(prices)} cien stiahnutych (priemer {self._okte_payload['avg']} €/MWh)")
+            return self._okte_payload
+        except Exception as e:
+            self.log_to_terminal(f"[OKTE] stahovanie zlyhalo: {e}")
+            return cached
+
     def push_to_cloud(self, payload):
         try:
             # Zoznam vsetkych pripojenych zariadeni (striedace/SmartLoggery), ktore CM5 realne meria
@@ -939,6 +993,10 @@ class SolarBackgroundService:
                         except Exception:
                             continue
                     payload['connected_devices'] = conn_devs
+                    # Ceny OKTE pre graf (hosting ich niekedy nevie stiahnuť)
+                    _okte_p = self._okte_prices_payload()
+                    if _okte_p:
+                        payload['okte_prices'] = _okte_p
                     if payload.get('smartlogger_sn'):
                         payload['smartlogger_sn'] = str(payload['smartlogger_sn'])[:64]
                     if getattr(self, '_fw_cache', ''):

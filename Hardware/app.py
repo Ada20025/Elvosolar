@@ -2395,7 +2395,9 @@ threading.Thread(target=_start_solar_loop, daemon=True).start()
 
 # ─── STAV SVETLA (3 LED) PODĽA REÁLNEHO STAVU SYSTÉMU ─────────────────────
 UPDATE_STAGE_FILE = "/tmp/elvo_update_stage.json"
-LED_BUS_TIMEOUT_S = 90
+# Merací cyklus beží každých 300 s, takže 90 s bola príliš krátka tolerancia —
+# LED potom blikala červeno (bus_error), aj keď TCP zápisy prechádzali.
+LED_BUS_TIMEOUT_S = 360
 
 
 def _read_update_stage():
@@ -2454,6 +2456,14 @@ def resolve_led_state():
         verified = getattr(bg_service, "read_verified", {}) or {}
         if verified:
             last_ok = max(float(v) for v in verified.values())
+        # Úspešný Modbus TCP kontakt (čítanie aj zápis) je tiež dôkaz živej zbernice.
+        for _conn in (getattr(bg_service, "tcp_connections", {}) or {}).values():
+            try:
+                _v = float((_conn or {}).get('last_ok') or 0)
+                if _v > last_ok:
+                    last_ok = _v
+            except Exception:
+                continue
     except Exception:
         pass
     if last_ok and (time.time() - last_ok) > LED_BUS_TIMEOUT_S:
