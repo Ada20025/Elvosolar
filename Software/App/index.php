@@ -1518,7 +1518,7 @@ if (!function_exists('get_user_devices')) {
                                 $onChan = elvo_notif_channel($pdo, $onUid, 'error');
                                 if ($onChan !== 'none') {
                                     elvo_notif_send($pdo, $onUid, $onChan, 'error',
-                                        '\u{2705} Zariadenie opäť online',
+                                        '✅ Zariadenie opäť online',
                                         ($d['name'] ?: 'Zariadenie') . ' opäť komunikuje.',
                                         'alert-online-' . $did, '/dashboard',
                                         '<p style="margin:0;font-size:13px;color:#cbd5e1;">' . htmlspecialchars((string)($d['name'] ?: 'Zariadenie')) . ' opäť komunikuje.</p>',
