@@ -1446,7 +1446,7 @@
 
             <!-- Center: Device Name -->
             <div class="header-center">
-                <div class="station-dropdown-container">                    <?php $activeDevName = 'Moje zariadenie'; if (isset($devices) && count($devices) > 0) { $activeDevName = htmlspecialchars($devices[0]['name'] ?? 'Moje zariadenie'); } ?>
+                <div class="station-dropdown-container">                    <?php $activeDevName = 'Moje zariadenie'; if (isset($devices) && count($devices) > 0) { $d0 = $devices[0]; $d0IsLogger = (strpos(strtolower($d0['sub_type'] ?? ''), 'smartlogger') !== false) || (strpos(strtolower($d0['category_id'] ?? ''), 'smartlogger') !== false); $activeDevName = htmlspecialchars($d0IsLogger ? 'SmartLogger' : ($d0['name'] ?? 'Moje zariadenie')); } ?>
                     <button id="deviceSelectDropdownBtn" onclick="toggleDeviceDropdown(event)" style="background:none;border:1px solid var(--border-card);cursor:pointer;display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:10px;transition:all 0.2s;">
                         <span id="singleDeviceLabel" style="font-weight:800;font-size:13px;color:var(--text-primary);display:flex;align-items:center;gap:6px;"><?php echo $activeDevName; ?></span>
                         <i data-lucide="chevron-down" style="width:14px;height:14px;color:var(--text-muted);"></i>
@@ -1458,13 +1458,15 @@
                                     $devConn = $dev['connection_type'] ?? 'modbus_rtu';
                                     $isLogger = (strpos(strtolower($dev['sub_type'] ?? ''), 'smartlogger') !== false) || (strpos(strtolower($dev['category_id'] ?? ''), 'smartlogger') !== false);
                                     $devTypeName = $isLogger ? 'SmartLogger' : 'Striedač';
+                                    // SmartLogger sa vzdy vola len „SmartLogger" (nie meno z DB)
+                                    $devLabel = $isLogger ? 'SmartLogger' : ($dev['name'] ?? 'Zariadenie');
                                     $devId = $dev['modbus_slave_id'] ?? $dev['slave_id'] ?? null;
                                     $devOnline = (strtolower($dev['status'] ?? 'offline') === 'online');
                                 ?>
-                                <div class="station-dropdown-item" onclick="selectActiveDevice(null, '<?php echo $dev['id']; ?>', '<?php echo htmlspecialchars($dev['name']); ?>')" style="cursor:pointer;padding:6px 12px;">
+                                <div class="station-dropdown-item" onclick="selectActiveDevice(null, '<?php echo $dev['id']; ?>', '<?php echo htmlspecialchars($devLabel); ?>')" style="cursor:pointer;padding:6px 12px;">
                                     <span style="display:flex;align-items:center;gap:6px;flex:1;">
                                         <span style="width:6px;height:6px;border-radius:50%;flex-shrink:0;background:<?php echo $devOnline ? 'var(--accent-battery)' : '#ef4444'; ?>;"></span>
-                                        <span class="device-name-label" id="deviceName_<?php echo $dev['id']; ?>" style="font-weight:800;font-size:12px;color:var(--text-primary);"><?php echo htmlspecialchars($dev['name']); ?></span>
+                                        <span class="device-name-label" id="deviceName_<?php echo $dev['id']; ?>" style="font-weight:800;font-size:12px;color:var(--text-primary);"><?php echo htmlspecialchars($devLabel); ?></span>
                                     </span>
                                     <span style="display:flex;align-items:center;gap:8px;">
                                         <span style="display:flex;align-items:center;gap:3px;font-size:9px;color:var(--text-secondary);"><i data-lucide="<?php echo $isLogger ? 'server' : 'zap'; ?>" style="width:9px;height:9px;color:var(--accent-solar);"></i> <?php echo htmlspecialchars($devTypeName); ?></span>
@@ -2478,7 +2480,9 @@
 
             const brandId = data.brand_id || '';
             const brandName = brandNames[brandId] || data.brand || '';
-            const deviceName = data.name || brandName || 'Moje zariadenie';
+            // SmartLogger sa vzdy zobrazuje ako „SmartLogger" (nie jeho meno v DB)
+            const isLoggerTop = data.is_smartlogger === true;
+            const deviceName = isLoggerTop ? 'SmartLogger' : (data.name || brandName || 'Moje zariadenie');
             const temp = data.temp || 0;
             const power = data.total_live_power || (data.last_known && data.last_known.power) || 0;
             const soc = data.avg_live_soc || (data.last_known && data.last_known.soc) || 0;
@@ -2489,7 +2493,7 @@
             const isOnline = data.is_online === true || (data.is_online === undefined && (power > 0 || soc > 0));
             // Typ zariadenia: SmartLogger alebo Striedač - IBA podla model_name/sub_type z DB
             // (rovnaka logika ako dropdown hore -> vzdy konzistentne)
-            const isLogger = data.is_smartlogger === true;
+            const isLogger = isLoggerTop;
             const deviceType = isLogger ? 'SmartLogger' : 'Striedač';
             const deviceIcon = isLogger ? 'server' : 'zap';
 
@@ -2605,8 +2609,8 @@
                     // že stará hláška v DB obsahovala slovo „chyba".
                     const cdOnline = (typeof cd.online === 'boolean') ? cd.online : perDevOk(cd);
                     const cOk = commOk && cdOnline;
-                    const cName = cd.name || ('Striedač ' + (cd.slave_id !== undefined && cd.slave_id !== null ? cd.slave_id : (i + 1)));
                     const cIsLogger = isDevLogger(cd);
+                    const cName = cIsLogger ? 'SmartLogger' : (cd.name || ('Striedač ' + (cd.slave_id !== undefined && cd.slave_id !== null ? cd.slave_id : (i + 1))));
                     const cType = cIsLogger ? 'SmartLogger' : 'Striedač';
                     const cBrand = cd.brand || '';
                     const cSid = (cd.slave_id !== undefined && cd.slave_id !== null) ? cd.slave_id : '?';
@@ -2626,7 +2630,7 @@
                                 <span class="pulse-dot ${dotClass(cLvl)}" style="flex-shrink:0;"></span>
                                 <div style="min-width:0;">
                                     <div style="font-size:12px;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(cName)}</div>
-                                    <div style="font-size:9px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${cType}${cBrand ? ' · ' + escHtml(cBrand) : ''}${cSn ? ' · SN: ' + escHtml(cSn) : ''}</div>
+                                    <div style="font-size:9px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${cType}${cBrand && !cIsLogger ? ' · ' + escHtml(cBrand) : ''}${cSn ? ' · SN: ' + escHtml(cSn) : ''}</div>
                                 </div>
                             </div>
                             <span class="font-mono" style="flex-shrink:0;font-size:8px;font-weight:800;letter-spacing:0.5px;padding:3px 7px;border-radius:999px;color:${cStatusColor};background:${cLvl === 'error' ? 'rgba(239,68,68,0.12)' : (cLvl === 'warn' ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.12)')};">${cStateLabel}</span>
@@ -2666,7 +2670,7 @@
                         <div style="display:flex;align-items:center;gap:10px;">
                             <span class="pulse-dot ${dotClass(cardLevel)}"></span>
                             <div style="display:flex;flex-direction:column;">
-                                <span style="font-size:12px;font-weight:800;color:var(--text-primary);">${deviceType}${brandName ? ' · ' + escHtml(brandName) : ''}</span>
+                                <span style="font-size:12px;font-weight:800;color:var(--text-primary);">${deviceType}${brandName && !isLogger ? ' · ' + escHtml(brandName) : ''}</span>
                                 <span style="font-size:9px;font-weight:700;color:${commOk ? 'var(--accent-battery)' : '#ef4444'};display:flex;align-items:center;gap:4px;">
                                     <i data-lucide="wifi" style="width:9px;height:9px;"></i>
                                     ${commOk ? 'Zariadenie online' : 'Zariadenie offline'}
@@ -2722,7 +2726,7 @@
             const isOnline = power > 0 || soc > 0;
             const override = data.manual_override || 'AUTO';
 
-            nameEl.textContent = deviceName || 'Moje zariadenie';
+            nameEl.textContent = (data.is_smartlogger === true) ? 'SmartLogger' : (deviceName || 'Moje zariadenie');
             if (infoEl) {
                 // Iba to, co zariadenie naozaj poslalo — ziadne 0 W / 0 % SOC navyse
                 const parts = [];
