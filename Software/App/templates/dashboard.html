@@ -3252,12 +3252,26 @@
             if (e.key === 'Escape') closeLedModal();
         });
 
-        // Real-time telemetry feed
+        // Real-time telemetry feed — jedna odpoveď sa použije pre všetkých
+        // volajúcich (karta, hlavička, stav zariadenia). Predtým bežali 2-3
+        // rovnaké požiadavky naraz a čakali na seba.
+        let _telMemo = { t: 0, p: null };
+        function fetchTelemetryData(maxAgeMs) {
+            const devId = metaEl ? metaEl.getAttribute('data-device-id') : null;
+            if (!devId) return Promise.resolve(null);
+            const age = (maxAgeMs === undefined) ? 2000 : maxAgeMs;
+            const now = Date.now();
+            if (_telMemo.p && (now - _telMemo.t) < age) return _telMemo.p;
+            _telMemo.t = now;
+            _telMemo.p = fetch(`${basePath}/api/device/${devId}/telemetry`)
+                .then(r => r.json()).catch(() => null);
+            return _telMemo.p;
+        }
+
         async function fetchTelemetry() {
-            const devId = metaEl.getAttribute('data-device-id');
             try {
-                const response = await fetch(`${basePath}/api/device/${devId}/telemetry`);
-                const data = await response.json();
+                const data = await fetchTelemetryData();
+                if (!data) return;
                 
                 const elPower = document.getElementById('dashLivePower');
                 const elSoc = document.getElementById('dashBatterySoc');
@@ -4379,7 +4393,9 @@
             if (!ctx) { console.error('[CHART] No canvas found'); return; }
             if (typeof Chart === 'undefined') { console.error('[CHART] Chart.js not loaded'); return; }
             try {
-            if (elvoChart) { elvoChart.destroy(); elvoChart = null; }
+            // Graf sa NEzahadzuje — pri ďalšom obnovení sa len vymenia dáta
+            // (rýchlejšie, bez bliknutia). Ak sa zmení počet bodov (rozsah),
+            // nižšie sa vytvorí nový.
 
             const history = data && data.history ? data.history : [];
             const hasDevice = history.length > 0;
@@ -4590,6 +4606,7 @@
                     const labels = chart.data.labels;
                     if (!labels || !labels.length) return;
                     let x = null;
+                    const nowFrac = chart.$elvoNowFrac;
                     // Presna pozicia z nowFrac (float index — interpolacia medzi slotmi)
                     if (nowFrac !== null && nowFrac !== undefined) {
                         const i0 = Math.floor(nowFrac);
@@ -4639,7 +4656,7 @@
             const elvoEmptyStatePlugin = {
                 id: 'elvoEmptyState',
                 afterDraw(chart) {
-                    if (hasDevice || hasOkte) return;
+                    if (chart.$elvoHasData) return;
                     const area = chart.chartArea;
                     if (!area) return;
                     const c = chart.ctx;
@@ -4658,7 +4675,7 @@
                 }
             };
 
-            elvoChart = new Chart(ctx, {
+            const elvoChartConfig = {
                 type: 'line',
                 data: { labels: labels, datasets: datasets },
                 plugins: [elvoNowLinePlugin, elvoEmptyStatePlugin],
@@ -4719,7 +4736,24 @@
                         })()
                     }
                 }
-            });
+            };
+
+            // Obnovenie grafu: existujúci graf len dostane nové dáta (update bez
+            // animácie). Vytváranie nového grafu pri každom obnovení bolo pomalé.
+            if (elvoChart && elvoChart.data && elvoChart.data.labels
+                && elvoChart.data.labels.length === labels.length) {
+                elvoChart.data.labels = labels;
+                elvoChart.data.datasets = datasets;
+                elvoChart.options = elvoChartConfig.options;
+                elvoChart.$elvoNowFrac = nowFrac;
+                elvoChart.$elvoHasData = hasDevice || hasOkte;
+                elvoChart.update('none');
+            } else {
+                if (elvoChart) { elvoChart.destroy(); elvoChart = null; }
+                elvoChart = new Chart(ctx, elvoChartConfig);
+                elvoChart.$elvoNowFrac = nowFrac;
+                elvoChart.$elvoHasData = hasDevice || hasOkte;
+            }
 
             // Badge — vždy podľa zvoleného rozsahu
             const badge = document.getElementById('chartBadge');
@@ -4798,16 +4832,21 @@
                 ? await fetch(`${basePath}/api/device/${devId}/telemetry?okte=1&okte_hours=${chartRangeHours}`).then(r=>r.json()).catch(()=>null)
                 : null;
             let okteUse = (telemetry && telemetry.okte && telemetry.okte.prices && telemetry.okte.prices.length) ? telemetry.okte : null;
-            // Samostatný OKTE endpoint sa volá IBA keď telemetria ceny nepriniesla.
-            // Predtým bežali dve volania naraz (dva sťahovania z isot.okte.sk),
-            // čo na hostingu často skončilo prázdnou kartou aj prázdnym grafom.
-            if (!okteUse) okteUse = await fetchOktePrices();
             if (okteUse) updateOkteWidget(okteUse);
+            // Graf sa kreslí HNEĎ z toho, čo prišlo — nečaká na OKTE.
             initCombinedChart(telemetry, okteUse);
             applyChartRangeButtons();
+            // Ostatné časti dashboardu sa načítavajú paralelne.
             loadPowerLimits();
             loadRelays();
             loadHolidayParams();
+            // OKTE ceny doplníme na pozadí, keď ich telemetria nepriniesla.
+            // Predtým sa na ne čakalo pred vykreslením grafu (až 10 s).
+            if (!okteUse) {
+                fetchOktePrices().then(o => {
+                    if (o) initCombinedChart(telemetry, o);
+                });
+            }
         }
 
         // ── STAV ZARIADENIA (farba bodky v hlavičke) ──
@@ -4832,9 +4871,8 @@
             const devId = metaEl ? metaEl.getAttribute('data-device-id') : null;
             if (!devId) return;
             try {
-                const r = await fetch(`${basePath}/api/device/${devId}/telemetry`);
-                if (!r.ok) throw new Error('status fail');
-                const d = await r.json();
+                const d = await fetchTelemetryData();
+                if (!d) throw new Error('status fail');
                 applyDeviceStatus(d.comm_ok === true);
             } catch(e) {
                 const btn = document.getElementById('deviceSelectDropdownBtn');
@@ -4887,7 +4925,7 @@
             // Stav zariadenia do 3 s — karta nesmie zostat visiet na starom stave
             setInterval(fetchTelemetry, 3000);
             setInterval(fetchMeterData, 8000);
-            setInterval(refreshDashboard, 60000); // kazdu minutu (grafy a info z DB)
+            setInterval(refreshDashboard, 30000); // kazdych 30 s — graf a info z DB sú vždy aktuálne
             // Po navrate do appky (napr. zo SQL editora) hned nacitaj cerstve data
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState !== 'visible') return;

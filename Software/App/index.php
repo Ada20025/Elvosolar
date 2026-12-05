@@ -1042,6 +1042,14 @@ if (strpos($path, '/index.php') === 0) {
 }
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
+// === RYCHLOST: uvolnenie session zamku pri citacich API volaniach ===
+// PHP drzi zamok session suboru cely request. Dashboard posiela 4-5 API
+// poziadaviek naraz, takze sa navzajom cakali (appka visela aj 10 s).
+// GET /api/... je read-only - session ostava citatelna, pustime len zamok.
+if ($method === 'GET' && strpos($path, '/api/') === 0 && session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
+
 // návštevnosť: zapíšeme len bežné stránky, nie API a súbory
 if ($method === 'GET' && !preg_match('#^/(api|templates|assets)/#', $path)
     && !preg_match('#\.(png|jpe?g|gif|svg|ico|css|js|json|pdf|woff2?|ttf)$#i', $path)) {
@@ -2184,7 +2192,7 @@ if (!function_exists('elvo_okte_cache_dir')) {
     }
 }
 
-function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '') {
+function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '', $allow_network = true) {
     if (!$date_from) $date_from = date('Y-m-d');
     if (!$date_to) $date_to = date('Y-m-d');
 
@@ -2200,6 +2208,22 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '')
         }
     }
     
+    // RYCHLY REZIM (dashboard): nikdy necaka na internet.
+    // Pouzije akukolvek existujuci OKTE cache subor (aj starsi) a vrati ho
+    // okamzite. Sitove stahovanie robi iba /api/okte/prices mimo vykreslenia.
+    if (!$allow_network) {
+        $best = null;
+        $bestMtime = 0;
+        foreach ((array)@glob(($okte_dir !== '' ? $okte_dir : __DIR__) . '/cache_okte_*.json') as $elvoCacheFile) {
+            $elvoCached = json_decode((string)@file_get_contents($elvoCacheFile), true);
+            if (!is_array($elvoCached) || empty($elvoCached['prices'])) continue;
+            $elvoMtime = (int)@filemtime($elvoCacheFile);
+            if ($elvoMtime >= $bestMtime) { $bestMtime = $elvoMtime; $best = $elvoCached; }
+        }
+        if (is_array($best)) return $best;
+        return ['date_from' => $date_from, 'date_to' => $date_to, 'prices' => [], 'avg' => 0, 'min' => 0, 'max' => 0, 'range_type' => 'none'];
+    }
+
     // REALNE OKTE ceny z isot.okte.sk API (zadne fake hardcoded hodnoty)
     $userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
     $url = "https://isot.okte.sk/api/v1/dam/results?deliveryDayFrom=" . $date_from . "&deliveryDayTo=" . $date_to;
@@ -2214,8 +2238,8 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '')
             $ch = curl_init();
             curl_setopt($ch, CURLOPT_URL, $url);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 8);
-            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 4);
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
             curl_setopt($ch, CURLOPT_HTTP_VERSION, $elvoHttpVer);
             curl_setopt($ch, CURLOPT_TCP_KEEPALIVE, 1);
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
@@ -2237,7 +2261,7 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '')
         }
     }
     if ($raw === null && ini_get('allow_url_fopen')) {
-        $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => "User-Agent: " . $userAgent . "\r\nAccept: application/json\r\n", 'timeout' => 10], 'ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
+        $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => "User-Agent: " . $userAgent . "\r\nAccept: application/json\r\n", 'timeout' => 4], 'ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
         $response = @file_get_contents($url, false, $ctx);
         if ($response) {
             $raw = json_decode($response, true);
@@ -3644,10 +3668,10 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
                 if ($oHours !== 324) $oHours = 48;
                 $oFrom = ($oHours === 324) ? date('Y-m-d', strtotime('-13 days')) : date('Y-m-d', strtotime('-1 day'));
                 $oTo = date('Y-m-d', strtotime('+1 day'));
-                $o = fetch_okte_prices($oFrom, $oTo);
+                $o = fetch_okte_prices($oFrom, $oTo, '', false); // cache-only: nikdy necaka na internet
                 if (empty($o['prices'])) {
                     // OKTE nič nevrátilo pre rozsah — skús aspoň dnešok (bez prázdneho grafu)
-                    $o = fetch_okte_prices(date('Y-m-d'), date('Y-m-d'));
+                    $o = fetch_okte_prices(date('Y-m-d'), date('Y-m-d'), '', false);
                 }
                 if (empty($o['prices'])) {
                     // Hosting nevie vytiahnuť isot.okte.sk (outbound/SSL) — použijeme ceny,
@@ -3805,9 +3829,7 @@ elseif ($path === '/api/okte/prices' && $method === 'GET') {
     }
     $okte_dir_check = elvo_okte_cache_dir();
     $cache_file_check = ($okte_dir_check !== '' ? $okte_dir_check : __DIR__) . '/cache_okte_' . $from . '_' . $to . '.json';
-    if (file_exists($cache_file_check) && filemtime($cache_file_check) < strtotime($is_after_publish ? 'today 13:00' : 'today 00:00')) {
-        @unlink($cache_file_check); // stary cache - vynut fresh fetch
-    }
+    // Stary cache sa NEmaže: ak internet zlyhá, dashboard má z čoho kresliť.
     $data = fetch_okte_prices($from, $to, $cache_bust);
     if (!$data || !isset($data['prices']) || count($data['prices']) === 0) {
         // Fallback: vcera + dnes
