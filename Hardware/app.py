@@ -215,7 +215,7 @@ def safe_apply_system_state(manual_override=None, active_model_id=None, night_sl
             if str(old_override).strip().upper() != clean_override:
                 changes_detected.append(f"Prevádzkový stav: '{old_override}' ---> '{clean_override}'")
                 try:
-                    led.set_state("bus")  # modra prebliknutie pri Zap/Vyp
+                    led.flash_bus(hold_seconds=6.0)  # modra dlhsie pri Zap/Vyp
                 except Exception:
                     pass
                 bg_service.manual_override = clean_override
@@ -2670,7 +2670,7 @@ def execute_mqtt_action(action: str, params: dict) -> dict:
         # Predtym sa zapis spustil len pri zmene stavu, takze opakovany Vyp
         # (DB uz mala OFF) menic vobec nevypol a appka dostala falošny success.
         try:
-            led.set_state("bus")  # modra prechadzajuca = odosielanie Zap/Vyp na SmartLogger
+            led.flash_bus(hold_seconds=6.0)  # modra dlhsie pri odosielani Zap/Vyp
         except Exception:
             pass
         bg_service.last_power_write = None

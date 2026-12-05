@@ -669,6 +669,9 @@ class LedService:
                 return self._state
             if time.time() < self._error_until and not force:
                 return self._state
+            # Pocas modreho prebliknutia (Zap/Vyp) nechaj stav "bus" drzat
+            if time.time() < getattr(self, "_flash_until", 0.0) and not force and code != "bus":
+                return self._state
             if code == self._state and not note:
                 return self._state
             self._state = code
