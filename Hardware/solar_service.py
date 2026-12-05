@@ -958,6 +958,15 @@ class SolarBackgroundService:
                 "max": max(vals),
                 "at": int(now),
             }
+            # Kópia pre diagnostiku (priečinok diagnostics vedľa kódu)
+            try:
+                import json as _json_diag
+                _diag = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'diagnostics')
+                os.makedirs(_diag, exist_ok=True)
+                with open(os.path.join(_diag, 'okte_prices.json'), 'w', encoding='utf-8') as _f:
+                    _json_diag.dump(self._okte_payload, _f, ensure_ascii=False)
+            except Exception:
+                pass
             self.log_to_terminal(f"[OKTE] {len(prices)} cien stiahnutych (priemer {self._okte_payload['avg']} €/MWh)")
             return self._okte_payload
         except Exception as e:

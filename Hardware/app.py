@@ -2475,6 +2475,25 @@ def resolve_led_state():
     return "ok"
 
 
+def _led_note(state):
+    """Dôvod stavu LED — zapisuje sa do diagnostics/led.log, aby bolo vidieť PREČO."""
+    try:
+        if state == 'net_error':
+            _e = getattr(bg_service, 'active_errors', {}) or {}
+            return 'WiFi/internet: ' + str(_e.get('INTERNET') or 'cloud neodpovedá')
+        if state == 'bus_error':
+            return 'SmartLogger/Modbus neodpovedá (posledný kontakt > 360 s)'
+        if state == 'inverter_fault':
+            return 'striedač hlási poruchu (fault)'
+        if state == 'warn':
+            return 'vysoká teplota alebo nízke SOC'
+        if state == 'no_data':
+            return 'v DB ešte nie sú žiadne dáta'
+    except Exception:
+        pass
+    return ''
+
+
 def _led_state_monitor_loop():
     """Každé 3 s obnoví správny stav svetla (ak nesvieti manuálna baterka)."""
     time.sleep(6)
@@ -2482,7 +2501,13 @@ def _led_state_monitor_loop():
         try:
             state = resolve_led_state()
             if state:
-                led.set_state(state)
+                _cur = ''
+                try:
+                    _cur = str((led.status() or {}).get('state') or '')
+                except Exception:
+                    _cur = ''
+                # Dôvod posielame len pri zmene, aby log nezahlcoval každé 3 s
+                led.set_state(state, _led_note(state) if _cur != state else "")
         except Exception:
             pass
         time.sleep(3)

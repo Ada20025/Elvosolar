@@ -65,6 +65,87 @@ WHITE = (0, 0, 0, 255)
 # Informačné stavy — dajú sa vypnúť v nastaveniach (LED potom nebliká pri každej komunikácii)
 INFO_STATES = ("bus", "app")
 
+# ─── DIAGNOSTIKA ─────────────────────────────────────────────────────────────
+# Priečinok s dôkazmi, prečo LED svieti tak, ako svieti (aby sa chyba dala rozlíšiť).
+DIAG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "diagnostics")
+DIAG_README = """ElvoControll — diagnostika LED a cien
+====================================
+
+README.txt          tento súbor
+led.log             história stavov LED: čas, stav, dôvod (posledné zmeny)
+led_last.json       aktuálny stav LED + dôvod (pre appku aj rýchlu kontrolu)
+okte_prices.json    posledné ceny OKTE, ktoré box stiahol (dnes + zajtra)
+
+Farby a význam:
+  ZELENÁ ticho svieti           = všetko OK (SmartLogger odpovedá, cloud beží)
+  JANTÁROVÁ 4× blik             = chyba WiFi / internetu (net_error)
+  ČERVENÁ 3× blik               = chyba komunikácie so SmartLoggerom (bus_error)
+  ČERVENÁ ticho svieti           = porucha striedača (inverter_fault)
+  JANTÁROVÁ ticho svieti         = varovanie: vysoká teplota / nízke SOC
+  MODRÁ 2× blik                  = bez dát / prvé spustenie
+
+Rýchla kontrola:
+  curl -s localhost/api/led/status
+  cat ~/Hardware/diagnostics/led_last.json
+  tail -n 20 ~/Hardware/diagnostics/led.log
+"""
+
+
+def _diag_path(name):
+    try:
+        os.makedirs(DIAG_DIR, exist_ok=True)
+        return os.path.join(DIAG_DIR, name)
+    except Exception:
+        return None
+
+
+def ensure_diagnostics():
+    """Priečinok diagnostics musí existovať vždy — aj pred prvým OKTE sťahovaním."""
+    try:
+        readme = _diag_path("README.txt")
+        if readme and not os.path.exists(readme):
+            with open(readme, "w", encoding="utf-8") as f:
+                f.write(DIAG_README)
+        okte = _diag_path("okte_prices.json")
+        if okte and not os.path.exists(okte):
+            with open(okte, "w", encoding="utf-8") as f:
+                f.write('{"prices": [], "avg": 0, "min": 0, "max": 0}')
+    except Exception:
+        pass
+
+
+ensure_diagnostics()   # priečinok + README + okte_prices.json existujú od štartu
+
+
+def _diag_log_led(code, note=""):
+    """Zapíše každú zmenu LED (čas, stav, dôvod) — z toho je vidieť, čo zlyhalo."""
+    try:
+        readme = _diag_path("README.txt")
+        if readme and not os.path.exists(readme):
+            with open(readme, "w", encoding="utf-8") as f:
+                f.write(DIAG_README)
+        path = _diag_path("led.log")
+        if not path:
+            return
+        try:
+            if os.path.getsize(path) > 300000:
+                os.replace(path, path + ".1")
+        except Exception:
+            pass
+        spec = STATE_TABLE.get(code, STATE_TABLE.get("off", {}))
+        meaning = spec.get("meaning", "")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t%s\t%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), code, note, meaning))
+        last = _diag_path("led_last.json")
+        if last:
+            import json as _json
+            with open(last, "w", encoding="utf-8") as f:
+                _json.dump({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "state": code,
+                            "label": spec.get("label", ""), "note": note,
+                            "meaning": meaning}, f, ensure_ascii=False)
+    except Exception:
+        pass
+
 # =============================================================================
 #  SLOVNÍK SVETLA — každý stav má farbu, vzor a význam
 # =============================================================================
@@ -124,8 +205,8 @@ STATE_TABLE = {
     ),
     "bus_error": dict(
         color=RED, effect="blink", blink=(3, 0.2, 0.2, 1.4),
-        label="Chyba zbernice",
-        meaning="Červená 3× blik = striedač neodpovedá (Modbus timeout / zbernica).",
+        label="Chyba komunikácie",
+        meaning="Červená 3× blik = SmartLogger/striedač neodpovedá (Modbus TCP/RS485).",
     ),
     "cmd_error": dict(
         color=RED_ORANGE, effect="blink", blink=(5, 0.1, 0.1, 1.6),
@@ -137,9 +218,9 @@ STATE_TABLE = {
         meaning="Červená stále svieti = striedač hlási poruchu (fault).",
     ),
     "net_error": dict(
-        color=RED, effect="blink", blink=(4, 0.2, 0.2, 1.2),
-        label="Chyba siete",
-        meaning="Červená 4× blik = výpadok WiFi / internetu.",
+        color=AMBER, effect="blink", blink=(4, 0.2, 0.2, 1.2),
+        label="Chyba WiFi/internetu",
+        meaning="Jantárová (oranžová) 4× blik = výpadok WiFi / internetu. Červená 3× blik = chyba komunikácie so SmartLoggerom.",
     ),
     "update_check": dict(
         color=GREEN, effect="blink", blink=(1, 0.4, 0.4, 2.0),
@@ -596,6 +677,7 @@ class LedService:
                 self._last_auto_state = code
             logger.info("[LED] Stav: %s (%s)%s", code,
                         STATE_TABLE[code]["label"], f" — {note}" if note else "")
+            _diag_log_led(code, note)
         return self._state
 
     def set_info_enabled(self, enabled):

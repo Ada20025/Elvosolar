@@ -2526,12 +2526,20 @@
                 else if (lastSec < 60) { commText = 'Odpovedá (teraz)'; }
                 else { commText = 'Odpovedá (' + Math.floor(lastSec / 60) + ' min dozadu)'; }
                 commColor = 'var(--accent-battery)';
+            } else if (!slOk) {
+                // Rozlíšenie príčiny: SmartLogger neodpovedá, aj keď box beží
+                commText = 'Chyba komunikácie — SmartLogger neodpovedá';
+                commColor = '#ef4444';
+            } else if (!boxOnline) {
+                // Box sa neozýva → chyba siete/WiFi na strane boxu
+                commText = 'Chyba siete — box sa neozýva';
+                commColor = '#f59e0b';
             } else if (lastSec !== null) {
                 commText = 'Nereaguje (' + Math.floor(lastSec / 60) + ' min)';
                 commColor = '#ef4444';
             } else {
                 commText = 'Žiadna odpoveď';
-                commColor = '#ef4444';
+                commColor = '#f59e0b';
             }
             // === STAV ZARIADENIA — reálny stav zo zariadenia (status_msg z DB, posiela CM5) ===
             // Farby podla stavu: online/OK = ZELENÁ, porucha = ČERVENÁ, ostatné (standby...) = ŽLTÁ
