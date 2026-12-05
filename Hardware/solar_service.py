@@ -992,6 +992,15 @@ class SolarBackgroundService:
                     conn_devs = []
                     for sid, d in list(self.live_data.items()):
                         try:
+                            # Príznaky pre cloud: typ zariadenia a reálny online stav.
+                            # Bez nich dashboard hádal typ zo SN a kartu držal na
+                            # „OFFLINE", aj keď SmartLogger práve odpovedal.
+                            _msg_l = str(d.get('status_msg', '') or '').lower()
+                            _bad = any(_k in _msg_l for _k in (
+                                'neodpoved', 'nedostup', 'chyba', 'fault', 'error',
+                                'interrupt', 'fail', 'offline'))
+                            _is_sl = bool(d.get('smartlogger_sn') or d.get('via_smartlogger')
+                                          or 'smartlogger' in _msg_l)
                             conn_devs.append({
                                 'slave_id': sid,
                                 'name': name_map.get(sid) or f"Striedač {sid}",
@@ -1000,6 +1009,8 @@ class SolarBackgroundService:
                                 'battery_soc': float(d.get('battery_soc', 0) or 0),
                                 'status_msg': str(d.get('status_msg', ''))[:120],
                                 'fw_version': str(d.get('fw_version', '') or '')[:40],
+                                'is_smartlogger': _is_sl,
+                                'online': (not _bad) if _msg_l else None,
                             })
                         except Exception:
                             continue

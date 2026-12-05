@@ -2202,22 +2202,34 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '')
     $raw = null;
     
     if (function_exists('curl_init')) {
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 6);
-        curl_setopt($ch, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2_0);
-        curl_setopt($ch, CURLOPT_TCP_KEEPALIVE, 1);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
-        curl_setopt($ch, CURLOPT_USERAGENT, $userAgent);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Accept: application/json', 'Accept-Language: sk,cs;q=0.9,en;q=0.8']);
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        if ($httpCode === 200 && $response) {
-            $raw = json_decode($response, true);
-            if (is_array($raw)) $raw = isset($raw['results']) ? $raw['results'] : $raw;
+        // Dva pokusy: HTTP/2 je na zdieľanom hostingu nespoľahlivé (spojenie sa
+        // zavrie bez odpovede), preto druhý pokus ide cez HTTP/1.1. Predtým sa
+        // po jedinom zlyhaní vrátil prázdny výsledok a OKTE karta aj čiara v grafe
+        // zostali prázdne, hoci isot.okte.sk fungovalo.
+        foreach ([CURL_HTTP_VERSION_2_0, CURL_HTTP_VERSION_1_1] as $elvoHttpVer) {
+            $ch = curl_init();
+            curl_setopt($ch, CURLOPT_URL, $url);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 8);
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+            curl_setopt($ch, CURLOPT_HTTP_VERSION, $elvoHttpVer);
+            curl_setopt($ch, CURLOPT_TCP_KEEPALIVE, 1);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+            curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+            curl_setopt($ch, CURLOPT_USERAGENT, $userAgent);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, ['Accept: application/json', 'Accept-Language: sk,cs;q=0.9,en;q=0.8']);
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($httpCode === 200 && $response) {
+                $decoded = json_decode($response, true);
+                if (is_array($decoded)) {
+                    $raw = isset($decoded['results']) ? $decoded['results'] : $decoded;
+                    if (is_array($raw) && count($raw) > 0) break;
+                }
+            }
+            $raw = null;
         }
     }
     if ($raw === null && ini_get('allow_url_fopen')) {
@@ -3511,12 +3523,17 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
     // === SMARTLOGGER REÁLNE ODPOVEDÁ? ===
     // Box môže bežať (poll každých 5 s), ale SmartLogger mlčí — vtedy je zariadenie
     // OFFLINE. Rozhoduje status_msg z posledného merania ("SmartLogger neodpovedá").
+    // POZOR: berie sa IBA čerstvá telemetria (do 30 min). Stará chybová hláška
+    // z výpadku pred hodinou inak držala kartu natrvalo na OFFLINE, aj keď
+    // SmartLogger medzitým znovu odpovedal — presne to používateľ videl.
     $elvoSlStatusLower = strtolower((string)($latest['status_msg'] ?? ''));
     $elvoSlOk = true;
-    if ($elvoSlStatusLower !== '') {
-        foreach (['neodpoved', 'nedostup', 'offline', 'chyba', 'fault', 'error', 'interrupt', 'fail'] as $elvoKw) {
+    if (!empty($elvoComm['ok']) && $elvoSlStatusLower !== '') {
+        foreach (['neodpoved', 'nedostup', 'chyba', 'fault', 'error', 'interrupt', 'fail', 'offline'] as $elvoKw) {
             if (strpos($elvoSlStatusLower, $elvoKw) !== false) { $elvoSlOk = false; break; }
         }
+        // Jednoznačná odpoveď SmartLoggera má prednosť pred akýmkoľvek slovom v texte
+        if (strpos($elvoSlStatusLower, 'smartlogger online') !== false) $elvoSlOk = true;
     }
 
     // SN SmartLoggera (NIE SN CM5): box posiela ESN z registra 40713,
@@ -3589,6 +3606,8 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         // SN SmartLoggera zo zariadenia (ESN), nie SN CM5
         'smartlogger_sn' => $elvoSlSn,
         'smartlogger_ok' => $elvoSlOk,
+        // Čerstvosť telemetrie — karta nesmie použiť starú hlášku ako „offline"
+        'telemetry_fresh' => !empty($elvoComm['ok']),
         'connection_type' => $device['connection_type'] ?? 'modbus_tcp',
         'brand_id' => $device['brand_id'] ?? '',
         'brand' => strtoupper($device['brand_id'] ?? ''),
@@ -3647,7 +3666,7 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
             } catch (Exception $eOkte) { return null; }
         })() : null),
         // zariadenia nahlásené CM5
-        'connected_devices' => (function() use ($device, $elvoSlSnDb) {
+        'connected_devices' => (function() use ($device, $elvoSlSnDb, $elvoSlSn, $elvoComm) {
             $raw = $device['connected_devices'] ?? null;
             if (!$raw) return [];
             $a = json_decode($raw, true);
@@ -3661,6 +3680,33 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
                 }
                 unset($cd);
             }
+            // Doplniť príznaky pre kartu: typ zariadenia + reálny online stav.
+            // Staršie FW boxu tieto polia neposielajú — bez nich dashboard ukázal
+            // SmartLogger ako "Striedač" a hlášku OFFLINE pri online zariadení.
+            $elvoErrKw = ['neodpoved', 'nedostup', 'chyba', 'fault', 'error', 'interrupt', 'fail', 'offline'];
+            foreach ($a as &$cd) {
+                if (!is_array($cd)) continue;
+                $cdSn = trim((string)($cd['serial_number'] ?? ''));
+                $cdMsg = strtolower(trim((string)($cd['status_msg'] ?? '')));
+                if (!isset($cd['is_smartlogger'])) {
+                    $cd['is_smartlogger'] = ($elvoSlSn !== '' && $cdSn === $elvoSlSn)
+                        || (strpos($cdMsg, 'smartlogger') !== false)
+                        || (strpos(strtolower((string)($cd['type'] ?? '')), 'logger') !== false)
+                        || (strpos(strtolower((string)($cd['sub_type'] ?? '')), 'logger') !== false);
+                }
+                if (!isset($cd['online'])) {
+                    // null = nedá sa rozhodnúť (box neposlal čerstvé dáta)
+                    $cdOnline = empty($elvoComm['ok']) ? null : true;
+                    if ($cdMsg !== '') {
+                        foreach ($elvoErrKw as $cdKw) {
+                            if (strpos($cdMsg, $cdKw) !== false) { $cdOnline = false; break; }
+                        }
+                    }
+                    if (strpos($cdMsg, 'smartlogger online') !== false) $cdOnline = true;
+                    $cd['online'] = $cdOnline;
+                }
+            }
+            unset($cd);
             return $a;
         })(),
     ]);

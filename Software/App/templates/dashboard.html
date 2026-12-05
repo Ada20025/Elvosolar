@@ -2600,42 +2600,52 @@
             let rowsHtml = '';
             if (connected.length > 0) {
                 connected.forEach((cd, i) => {
-                    const cOk = commOk && perDevOk(cd);
+                    // Reálny stav: server posiela cd.online (true/false/null).
+                    // SmartLogger, ktorý práve odpovedá, nesmie byť OFFLINE len preto,
+                    // že stará hláška v DB obsahovala slovo „chyba".
+                    const cdOnline = (typeof cd.online === 'boolean') ? cd.online : perDevOk(cd);
+                    const cOk = commOk && cdOnline;
                     const cName = cd.name || ('Striedač ' + (cd.slave_id !== undefined && cd.slave_id !== null ? cd.slave_id : (i + 1)));
                     const cIsLogger = isDevLogger(cd);
                     const cType = cIsLogger ? 'SmartLogger' : 'Striedač';
-                    const cIcon = cIsLogger ? 'server' : 'zap';
                     const cBrand = cd.brand || '';
                     const cSid = (cd.slave_id !== undefined && cd.slave_id !== null) ? cd.slave_id : '?';
                     // Stav tohto zariadenia — status_msg z DB (posiela CM5); farby: OK=zelená, porucha=červená, ostatné=žltá
                     const cStatus = String(cd.status_msg || '').trim();
-                    const cLvl = cStatus ? (statusIsError(cStatus) ? 'error' : (statusIsOk(cStatus) ? 'ok' : 'warn')) : (cOk ? 'ok' : 'warn');
-                    const cStatusText = cStatus ? (cStatus.length > 42 ? cStatus.slice(0, 42) + '…' : cStatus) : (cOk ? 'Zariadenie online' : 'Zariadenie offline');
+                    const cLvl = cOk ? ((cStatus && !statusIsOk(cStatus)) ? 'warn' : 'ok') : 'error';
+                    const cStatusText = cStatus || (cOk ? 'Zariadenie odpovedá' : 'Zariadenie neodpovedá');
                     const cStatusColor = cLvl === 'error' ? COLOR_ERR : (cLvl === 'warn' ? COLOR_WARN : COLOR_OK);
+                    const cStateLabel = cLvl === 'error' ? 'OFFLINE' : (cLvl === 'warn' ? 'POZOR' : 'ONLINE');
+                    const cSn = cd.serial_number || (cIsLogger ? (data.smartlogger_sn || '') : '');
+                    const cPower = Math.round(cd.power_ac || 0);
+                    const cSoc = Math.round(cd.battery_soc || 0);
                     rowsHtml += `
-                    <div style="display:flex;flex-direction:column;gap:4px;border-radius:14px;margin-bottom:8px;${cardTint(cLvl)}">
-                        <div class="inverter-status-row" style="cursor:default;">
-                            <div style="display:flex;align-items:center;gap:10px;">
-                                <span class="pulse-dot ${dotClass(cLvl)}"></span>
-                                <div style="display:flex;flex-direction:column;">
-                                    <span style="font-size:12px;font-weight:800;color:var(--text-primary);">${cType}${cBrand ? ' · ' + escHtml(cBrand) : ''}</span>
-                                    <span style="font-size:9px;color:var(--text-muted);display:flex;align-items:center;gap:4px;">
-                                        <i data-lucide="tag" style="width:9px;height:9px;color:var(--accent-solar);"></i>
-                                        ${escHtml(cName)} · SN: ${escHtml(data.smartlogger_sn || cd.serial_number || '—')}
-                                    </span>
+                    <div style="border-radius:16px;margin-bottom:8px;padding:11px 12px;background:rgba(255,255,255,0.02);border:1px solid ${cLvl === 'error' ? 'rgba(239,68,68,0.35)' : 'var(--border-card)'};">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+                                <span class="pulse-dot ${dotClass(cLvl)}" style="flex-shrink:0;"></span>
+                                <div style="min-width:0;">
+                                    <div style="font-size:12px;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(cName)}</div>
+                                    <div style="font-size:9px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${cType}${cBrand ? ' · ' + escHtml(cBrand) : ''}${cSn ? ' · SN: ' + escHtml(cSn) : ''}</div>
                                 </div>
                             </div>
-                            <div style="display:flex;align-items:center;gap:8px;">
-                                <span class="font-mono" style="font-size:10px;font-weight:700;color:var(--text-primary);">${Math.round(cd.power_ac || 0)} W</span>
-                                <span class="font-mono" style="font-size:10px;font-weight:700;color:var(--accent-battery);">${Math.round(cd.battery_soc || 0)}%</span>
-                                <span class="font-mono" style="font-size:9px;font-weight:700;color:${cStatusColor};">${cLvl === 'error' ? 'OFFLINE' : (cLvl === 'warn' ? 'POZOR' : 'ONLINE')}</span>
+                            <span class="font-mono" style="flex-shrink:0;font-size:8px;font-weight:800;letter-spacing:0.5px;padding:3px 7px;border-radius:999px;color:${cStatusColor};background:${cLvl === 'error' ? 'rgba(239,68,68,0.12)' : (cLvl === 'warn' ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.12)')};">${cStateLabel}</span>
+                        </div>
+                        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;">
+                            <div style="display:flex;flex-direction:column;gap:1px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.03);">
+                                <span style="font-size:8px;text-transform:uppercase;letter-spacing:0.4px;color:var(--text-muted);">Výkon</span>
+                                <strong class="font-mono" style="font-size:11px;color:${cOk ? 'var(--text-primary)' : 'var(--text-muted)'};">${cPower} W</strong>
+                            </div>
+                            <div style="display:flex;flex-direction:column;gap:1px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.03);">
+                                <span style="font-size:8px;text-transform:uppercase;letter-spacing:0.4px;color:var(--text-muted);">SOC</span>
+                                <strong class="font-mono" style="font-size:11px;color:var(--accent-battery);">${cSoc}%</strong>
+                            </div>
+                            <div style="display:flex;flex-direction:column;gap:1px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.03);">
+                                <span style="font-size:8px;text-transform:uppercase;letter-spacing:0.4px;color:var(--text-muted);">Slave ID</span>
+                                <strong class="font-mono" style="font-size:11px;color:var(--text-primary);">${escHtml(String(cSid))}</strong>
                             </div>
                         </div>
-                        <div id="invD${i}" class="inverter-details-box info-open">
-                            <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Výkon:</span><strong class="font-mono">${Math.round(cd.power_ac || 0)} W</strong></div>
-                            <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">SOC:</span><strong class="font-mono" style="color:var(--accent-battery);">${Math.round(cd.battery_soc || 0)}%</strong></div>
-                            <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Slave ID:</span><strong class="font-mono">${cSid}</strong></div>
-                        </div>
+                        <div style="margin-top:8px;font-size:9px;line-height:1.4;color:${cStatusColor};">${escHtml(cStatusText.length > 60 ? cStatusText.slice(0, 60) + '…' : cStatusText)}</div>
                     </div>`;
                 });
                 // Agregovany badge: ONLINE ak odpoveda aspon jedno pripojene zariadenie
@@ -4416,16 +4426,18 @@
 
             if (hasDevice && hasOkte) {
                 // Historia je po hodinach -> mapuj na vsetky 15-min sloty danej hodiny
-                fveData = okteData.prices.map(p => {
+                const findHist = (p) => {
                     const dayKey = p.day || todayStr;
-                    const hk = histKeys.find(x => x.key === dayKey + '_' + parseInt(p.hour));
-                    return hk ? hk.power : null;
-                });
-                socData = okteData.prices.map(p => {
-                    const dayKey = p.day || todayStr;
-                    const hk = histKeys.find(x => x.key === dayKey + '_' + parseInt(p.hour));
-                    return hk ? hk.soc : null;
-                });
+                    const hr = parseInt(p.hour);
+                    let hk = histKeys.find(x => x.key === dayKey + '_' + hr);
+                    // Fallback: zhoda IBA podľa hodiny (posun pásma alebo iný deň v DB).
+                    // Bez toho pri načítaných OKTE dátach zmizla celá čiara FVE —
+                    // presne to bolo vidieť v grafe (OKTE os, prázdna výroba).
+                    if (!hk) hk = histKeys.find(x => x.key.endsWith('_' + hr));
+                    return hk || null;
+                };
+                fveData = okteData.prices.map(p => { const hk = findHist(p); return hk ? hk.power : null; });
+                socData = okteData.prices.map(p => { const hk = findHist(p); return hk ? hk.soc : null; });
             } else if (hasDevice) {
                 const spanDays = histKeys.some(x => !x.key.startsWith(todayStr));
                 labels = history.map(h => {
@@ -4676,7 +4688,7 @@
                             ticks: { color: '#f59e0b', font: { family: 'JetBrains Mono', size: 9 }, callback: v => (v >= 1000 ? (v/1000).toFixed(1)+'k' : v) + 'W' }
                         },
                         yPercent: {
-                            type: 'linear', position: 'right', display: hasDevice,
+                            type: 'linear', position: 'right', display: hasDevice && socData.some(v => v !== null),
                             grid: { display: false }, min: 0, max: 100,
                             ticks: { color: '#10b981', font: { family: 'JetBrains Mono', size: 9 }, callback: v => v + '%' }
                         },
@@ -4766,14 +4778,17 @@
 
         async function refreshDashboard() {
             const devId = metaEl ? metaEl.getAttribute('data-device-id') : null;
-            const [telemetry, okte] = await Promise.all([
-                // ?okte=1&okte_hours=48|324 — ceny OKTE (aj priemer) prídu v tej istej
-                // odpovedi ako telemetria, takže graf má OKTE aj vtedy, keď samostatný
-                // OKTE endpoint zlyhá. Rozsah určuje prepínač 48 H / 324 H.
-                devId ? fetch(`${basePath}/api/device/${devId}/telemetry?okte=1&okte_hours=${chartRangeHours}`).then(r=>r.json()).catch(()=>null) : null,
-                (chartRangeHours === 48 ? fetchOktePrices() : Promise.resolve(null))
-            ]);
-            const okteUse = (telemetry && telemetry.okte && telemetry.okte.prices && telemetry.okte.prices.length) ? telemetry.okte : (okte || null);
+            // ?okte=1&okte_hours=48 — ceny OKTE (aj priemer) prídu v tej istej
+            // odpovedi ako telemetria, takže graf má OKTE aj vtedy, keď samostatný
+            // OKTE endpoint zlyhá.
+            const telemetry = devId
+                ? await fetch(`${basePath}/api/device/${devId}/telemetry?okte=1&okte_hours=${chartRangeHours}`).then(r=>r.json()).catch(()=>null)
+                : null;
+            let okteUse = (telemetry && telemetry.okte && telemetry.okte.prices && telemetry.okte.prices.length) ? telemetry.okte : null;
+            // Samostatný OKTE endpoint sa volá IBA keď telemetria ceny nepriniesla.
+            // Predtým bežali dve volania naraz (dva sťahovania z isot.okte.sk),
+            // čo na hostingu často skončilo prázdnou kartou aj prázdnym grafom.
+            if (!okteUse) okteUse = await fetchOktePrices();
             if (okteUse) updateOkteWidget(okteUse);
             initCombinedChart(telemetry, okteUse);
             applyChartRangeButtons();
