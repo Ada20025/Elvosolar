@@ -8,7 +8,44 @@ DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "database.db"
 def get_db_connection():
     conn = sqlite3.connect(DB_FILE, timeout=10)
     conn.row_factory = sqlite3.Row
+    ensure_device_columns(conn)
     return conn
+
+_SCHEMA_ENSURED = False
+
+
+def ensure_device_columns(conn) -> None:
+    """Doplni chybajuce stlpce v 'devices' aj vtedy, ked init_db nebezi.
+
+    Riesi '[SQL CHYBA CORE]: no such column: smartlogger_sn' na starsich
+    instalaciach — staci restart sluzby, netreba mazat databazu.
+    """
+    global _SCHEMA_ENSURED
+    if _SCHEMA_ENSURED:
+        return
+    try:
+        cur = conn.cursor()
+        cols = [r[1] for r in cur.execute("PRAGMA table_info(devices)").fetchall()]
+        if not cols:
+            return  # tabulka este neexistuje -> vytvori ju init_db
+        for col, ddl in [
+            ('smartlogger_sn', "TEXT DEFAULT ''"),
+            ('connection_type', "TEXT DEFAULT 'modbus_tcp'"),
+            ('smartlogger_ip', "TEXT DEFAULT ''"),
+            ('smartlogger_port', 'INTEGER DEFAULT 502'),
+            ('modbus_slave_id', 'INTEGER DEFAULT 205'),
+            ('status', "TEXT DEFAULT 'offline'"),
+        ]:
+            if col not in cols:
+                try:
+                    cur.execute("ALTER TABLE devices ADD COLUMN " + col + " " + ddl)
+                except Exception:
+                    pass
+        conn.commit()
+        _SCHEMA_ENSURED = True
+    except Exception:
+        pass
+
 
 def db_execute(query: str, params: tuple = ()) -> list:
     """Univerzálny bezpečný databázový wrapper.
@@ -76,9 +113,30 @@ def init_db():
             sub_type TEXT DEFAULT '',
             status TEXT DEFAULT 'offline',
             battery_soc REAL DEFAULT 0,
-            fve_power_w REAL DEFAULT 0
+            fve_power_w REAL DEFAULT 0,
+            smartlogger_sn TEXT DEFAULT ''
         )
         """)
+
+        # Self-healing: starsie databazy nemaju vsetky stlpce — dopln ich,
+        # aby appka nelogovala "[SQL CHYBA CORE]: no such column: smartlogger_sn".
+        try:
+            _dev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(devices)").fetchall()]
+            for _col, _ddl in [
+                ('smartlogger_sn', "TEXT DEFAULT ''"),
+                ('connection_type', "TEXT DEFAULT 'modbus_tcp'"),
+                ('smartlogger_ip', "TEXT DEFAULT ''"),
+                ('smartlogger_port', 'INTEGER DEFAULT 502'),
+                ('modbus_slave_id', 'INTEGER DEFAULT 205'),
+                ('status', "TEXT DEFAULT 'offline'"),
+            ]:
+                if _col not in _dev_cols:
+                    try:
+                        cursor.execute("ALTER TABLE devices ADD COLUMN " + _col + " " + _ddl)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
         
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS telemetry (

@@ -1,0 +1,3 @@
+<?php
+// HISTÓRIA TAJNÝCH ADRIES APPKY (najnovšie riadky dole)
+// 2026-10  25F0F6F8FFF36C3F0108  (od 01.10.2026 do 31.10.2026, zapísané 28.10.2026 22:28:41)

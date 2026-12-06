@@ -2052,6 +2052,69 @@ if (!function_exists('elvo_set_setting')) {
     }
 }
 
+if (!function_exists('elvo_device_online_now')) {
+    // JEDEN zdroj pravdy pre online/offline: CM5 sa musi ozvat (poll kazdych
+    // 5 s / telemetria) A SmartLogger musi odpovedat. Bez toho bola v DB
+    // offline, ale web (podla last_seen) ukazoval online.
+    function elvo_device_online_now($pdo, $device) {
+        $devId = (int)($device['id'] ?? 0);
+        $now = time();
+        $cands = [];
+        if (!empty($device['last_seen'])) {
+            $ts = strtotime((string)$device['last_seen']);
+            if ($ts) $cands[] = $ts;
+        }
+        try {
+            $st = $pdo->prepare("SELECT MAX(timestamp) FROM telemetry WHERE device_id = ?");
+            $st->execute([$devId]);
+            $tel = $st->fetchColumn();
+            if ($tel) {
+                $ts = strtotime((string)$tel);
+                if ($ts) $cands[] = $ts;
+            }
+        } catch (Throwable $e) { /* tabulka moze chybat */ }
+        $seen = $cands ? max($cands) : 0;
+        // Poll CM5 chodi kazdych 5 s -> 10 min rezerva staci aj pri vypadku internetu
+        $boxOnline = ($seen > 0) && (abs($now - $seen) < 600);
+        $slOk = null;
+        $rawSl = elvo_get_setting($pdo, 'sl_ok_' . $devId);
+        if ($rawSl) {
+            $jSl = json_decode((string)$rawSl, true);
+            if (is_array($jSl) && isset($jSl['ok']) && (time() - (int)($jSl['at'] ?? 0)) < 900) {
+                $slOk = (bool)$jSl['ok'];
+            }
+        }
+        return [
+            'online' => ($boxOnline && ($slOk === null ? true : $slOk)),
+            'box_online' => $boxOnline,
+            'sl_ok' => $slOk,
+            'seen' => $seen,
+        ];
+    }
+}
+
+if (!function_exists('elvo_refresh_device_status')) {
+    // Kazdych 5 min prepise devices.status podla realneho kontaktu.
+    // DB a web tak vzdy ukazuju to iste (ziadne "v DB offline, na webe online").
+    function elvo_refresh_device_status($pdo, $force = false) {
+        if (!$pdo) return;
+        try {
+            $last = (int)(elvo_get_setting($pdo, 'device_status_check_at') ?: 0);
+            if (!$force && (time() - $last) < 240) return;
+            elvo_set_setting($pdo, 'device_status_check_at', (string)time());
+            foreach ($pdo->query("SELECT * FROM devices")->fetchAll() as $row) {
+                $st = elvo_device_online_now($pdo, $row);
+                $want = $st['online'] ? 'online' : 'offline';
+                $have = strtolower((string)($row['status'] ?? ''));
+                if ($have !== $want) {
+                    $pdo->prepare("UPDATE devices SET status = ? WHERE id = ?")
+                        ->execute([$want, (int)$row['id']]);
+                }
+            }
+        } catch (Throwable $e) { /* status nesmie rozbit request */ }
+    }
+}
+
 // CM5 -> cloud: volitelny zdielany token (env CM5_API_TOKEN).
 // Ked nie je nastaveny, spravanie sa nemeni (stare boxy funguju dalej).
 if (!function_exists('elvo_cm5_token_ok')) {
@@ -2198,13 +2261,24 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '',
 
     $okte_dir = elvo_okte_cache_dir();
     $cache_file = ($okte_dir !== '' ? $okte_dir : __DIR__) . '/cache_okte_' . $date_from . '_' . $date_to . '.json';
-    // cache 15 min alebo po zverejnení OKTE
+    // Cache plati 15 min, alebo ked obsahuje VSETKY pozadovane dni.
+    // POZOR: stary kod bral cache vytvorenu po 13:00 ako "navzdy cerstvu" —
+    // ak vtedy OKTE zajtrajsie ceny este nemalo, chybali cely den.
     if (file_exists($cache_file)) {
-        $publish_boundary = strtotime(date('Y-m-d') . ' 13:00');
-        if (time() < $publish_boundary) $publish_boundary = strtotime(date('Y-m-d') . ' 00:00');
-        if ((time() - filemtime($cache_file)) < 900 || filemtime($cache_file) >= $publish_boundary) {
-            $cached = json_decode(file_get_contents($cache_file), true);
-            if ($cached && isset($cached['prices']) && count($cached['prices']) > 0) return $cached;
+        $cached = json_decode((string)@file_get_contents($cache_file), true);
+        if (is_array($cached) && !empty($cached['prices'])) {
+            $cachedPerDay = [];
+            foreach ($cached['prices'] as $cp) {
+                $cd = substr((string)($cp['day'] ?? ''), 0, 10);
+                if ($cd !== '') $cachedPerDay[$cd] = ($cachedPerDay[$cd] ?? 0) + 1;
+            }
+            $needDays = [$date_from];
+            if ($date_to !== $date_from) $needDays[] = $date_to;
+            $cacheComplete = true;
+            foreach ($needDays as $nd) {
+                if (($cachedPerDay[$nd] ?? 0) < 24) { $cacheComplete = false; break; }
+            }
+            if ((time() - filemtime($cache_file)) < 900 || $cacheComplete) return $cached;
         }
     }
     
@@ -2212,15 +2286,37 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '',
     // Pouzije akukolvek existujuci OKTE cache subor (aj starsi) a vrati ho
     // okamzite. Sitove stahovanie robi iba /api/okte/prices mimo vykreslenia.
     if (!$allow_network) {
-        $best = null;
-        $bestMtime = 0;
+        // Zluc VŠETKY cache subory. Predtym sa vzal len "najnovsi" — ked to bol
+        // dnesny 24h subor, dashboard nikdy neukazal zajtrajsie ceny.
+        $elvoMerged = [];
         foreach ((array)@glob(($okte_dir !== '' ? $okte_dir : __DIR__) . '/cache_okte_*.json') as $elvoCacheFile) {
             $elvoCached = json_decode((string)@file_get_contents($elvoCacheFile), true);
             if (!is_array($elvoCached) || empty($elvoCached['prices'])) continue;
-            $elvoMtime = (int)@filemtime($elvoCacheFile);
-            if ($elvoMtime >= $bestMtime) { $bestMtime = $elvoMtime; $best = $elvoCached; }
+            foreach ($elvoCached['prices'] as $elvoP) {
+                $elvoDay = substr((string)($elvoP['day'] ?? ''), 0, 10);
+                if ($elvoDay === '' || $elvoDay < $date_from || $elvoDay > $date_to) continue;
+                $elvoKey = $elvoDay . '|' . (int)($elvoP['period'] ?? 0);
+                $elvoMerged[$elvoKey] = $elvoP;
+            }
         }
-        if (is_array($best)) return $best;
+        if (!empty($elvoMerged)) {
+            $elvoPrices = array_values($elvoMerged);
+            usort($elvoPrices, function ($a, $b) {
+                if ($a['day'] === $b['day']) return (int)$a['period'] - (int)$b['period'];
+                return strcmp($a['day'], $b['day']);
+            });
+            $elvoTotal = 0; $elvoMin = PHP_INT_MAX; $elvoMax = PHP_INT_MIN;
+            foreach ($elvoPrices as $elvoPr) {
+                $elvoTotal += $elvoPr['price'];
+                if ($elvoPr['price'] < $elvoMin) $elvoMin = $elvoPr['price'];
+                if ($elvoPr['price'] > $elvoMax) $elvoMax = $elvoPr['price'];
+            }
+            return [
+                'date_from' => $date_from, 'date_to' => $date_to, 'prices' => $elvoPrices,
+                'avg' => round($elvoTotal / count($elvoPrices), 2), 'min' => $elvoMin, 'max' => $elvoMax,
+                'range_type' => (count($elvoPrices) > 96 ? '48h' : '24h'),
+            ];
+        }
         return ['date_from' => $date_from, 'date_to' => $date_to, 'prices' => [], 'avg' => 0, 'min' => 0, 'max' => 0, 'range_type' => 'none'];
     }
 
@@ -2325,6 +2421,40 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '',
     ];
     @file_put_contents($cache_file, json_encode($result));
     return $result;
+}
+
+if (!function_exists('elvo_okte_merge_result')) {
+    // Zluci dve sady OKTE cien (cache servera + to, co stiahol box) a vrati
+    // jeden vysledok. Box ma casto aj zajtrajsie ceny, ktore hosting nema.
+    function elvo_okte_merge_result($base, $extra, $date_from, $date_to) {
+        $merged = [];
+        foreach ([$base, $extra] as $src) {
+            if (!is_array($src) || empty($src['prices']) || !is_array($src['prices'])) continue;
+            foreach ($src['prices'] as $p) {
+                $day = substr((string)($p['day'] ?? ''), 0, 10);
+                if ($day === '' || $day < $date_from || $day > $date_to) continue;
+                if (!isset($p['price']) || $p['price'] === null) continue;
+                $merged[$day . '|' . (int)($p['period'] ?? 0)] = $p;
+            }
+        }
+        if (empty($merged)) return is_array($base) ? $base : $extra;
+        $prices = array_values($merged);
+        usort($prices, function ($a, $b) {
+            if ($a['day'] === $b['day']) return (int)$a['period'] - (int)$b['period'];
+            return strcmp($a['day'], $b['day']);
+        });
+        $total = 0; $min = PHP_INT_MAX; $max = PHP_INT_MIN;
+        foreach ($prices as $pr) {
+            $total += $pr['price'];
+            if ($pr['price'] < $min) $min = $pr['price'];
+            if ($pr['price'] > $max) $max = $pr['price'];
+        }
+        return [
+            'date_from' => $date_from, 'date_to' => $date_to, 'prices' => $prices,
+            'avg' => round($total / count($prices), 2), 'min' => $min, 'max' => $max,
+            'range_type' => (count($prices) > 96 ? '48h' : '24h'),
+        ];
+    }
 }
 
 // =============================================================================
@@ -2510,6 +2640,8 @@ elseif ($path === '/' || $path === '') {
         } catch (Throwable $e) { /* tabuľka ešte neexistuje */ }
         render_template('editor.html', ['devices' => $all_devices, 'requests' => $my_requests, 'flash' => get_flash_messages()]);
     } elseif ($is_admin) {
+        // Zosulad DB status s realitou (max raz za 5 min)
+        elvo_refresh_device_status($pdo);
         $all_devices = $pdo->query("SELECT d.*, u.username FROM devices d LEFT JOIN users u ON d.user_id = u.id ORDER BY d.id DESC")->fetchAll();
         // REALNY STAV: rozhoduje posledny kontakt (last_seen / telemetria / poll CM5), nie ulozeny stlpec status
         $elvoTelAt = [];
@@ -2534,7 +2666,8 @@ elseif ($path === '/' || $path === '') {
             if (!empty($elvoTelAt[(int)$elvoD['id']])) $elvoCands[] = $elvoTelAt[(int)$elvoD['id']];
             $elvoD['comm_ts'] = $elvoCands ? max($elvoCands) : 0;
             // online = kontakt za poslednych 30 minut (CM5 posiela telemetriu kazdych 15 min)
-            $elvoD['real_online'] = ($elvoD['comm_ts'] > 0 && (time() - $elvoD['comm_ts']) < 1800) ? 1 : 0;
+            // Realny online = box sa ozýva AJ SmartLogger odpovedá (rovnako ako DB status)
+            $elvoD['real_online'] = !empty(elvo_device_online_now($pdo, $elvoD)['online']) ? 1 : 0;
         }
         unset($elvoD);
         elvo_editor_table($pdo);
@@ -2569,6 +2702,7 @@ elseif (($path === '/monitoring' || $path === '/monitoring.html') && $method ===
         render_template('monitoring.html', ['denied' => true, 'devices' => [], 'telemetry_today' => [], 'poll_at' => 0]);
         exit;
     }
+    elvo_refresh_device_status($pdo);
     $mDevices = $pdo->query("SELECT d.*, u.username FROM devices d LEFT JOIN users u ON d.user_id = u.id ORDER BY d.name ASC")->fetchAll();
     // posledny kontakt z telemetrie
     $mTelAt = [];
@@ -2601,7 +2735,7 @@ elseif (($path === '/monitoring' || $path === '/monitoring.html') && $method ===
         if (!empty($mDev['last_seen'])) $mCand[] = (int)strtotime((string)$mDev['last_seen']);
         if (!empty($mTelAt[(int)$mDev['id']])) $mCand[] = (int)$mTelAt[(int)$mDev['id']];
         $mDev['comm_ts'] = $mCand ? max($mCand) : 0;
-        $mDev['real_online'] = ($mDev['comm_ts'] > 0 && (time() - $mDev['comm_ts']) < 1800) ? 1 : 0;
+        $mDev['real_online'] = !empty(elvo_device_online_now($pdo, $mDev)['online']) ? 1 : 0;
     }
     unset($mDev);
     render_template('monitoring.html', [
@@ -2975,6 +3109,10 @@ elseif ($path === '/dashboard' && $method === 'GET') {
     $stmtRole->execute([$_SESSION['user_id']]);
     $roleRowD = $stmtRole->fetch();
     $is_admin = ($roleRowD && elvo_role_manages($roleRowD['role'] ?? ''));
+    // Admin v užívateľskom menu vidí všetky zariadenia; bežný používateľ len svoje.
+    if ($is_admin) {
+        $devices = $pdo->query("SELECT * FROM devices ORDER BY id")->fetchAll();
+    }
     // bez zariadenia sa dashboard nezobrazí (demo si prepne: ?view=none)
     $is_demo = elvo_is_demo_user($pdo);
     if ($is_demo && (string)($_GET['view'] ?? '') === 'none') {
@@ -3250,7 +3388,7 @@ elseif (preg_match('#^/api/device/(\d+)/remove$#', $path, $mRem) && $method === 
     $data = get_json_input();
     $reason = trim($data['reason'] ?? '') ?: 'Zmazané cez setup (test neprešiel)';
     try {
-        $stmtO = $pdo->prepare("SELECT id, user_id, name FROM devices WHERE id = ? LIMIT 1");
+        $stmtO = $pdo->prepare("SELECT id, user_id, name, serial_number FROM devices WHERE id = ? LIMIT 1");
         $stmtO->execute([$dev_id]);
         $dev = $stmtO->fetch();
         if (!$dev) send_json(['status' => 'error', 'message' => 'Zariadenie neexistuje'], 404);
@@ -3263,7 +3401,24 @@ elseif (preg_match('#^/api/device/(\d+)/remove$#', $path, $mRem) && $method === 
             $canDelete = $rR && in_array($rR['role'] ?? '', ['admin']);
         }
         if (!$canDelete) send_json(['status' => 'error', 'message' => 'Nemáte oprávnenie'], 403);
-        $pdo->prepare("DELETE FROM telemetry WHERE device_id = ?")->execute([$dev_id]);
+        // Zmazanie musi prejst AZ do zariadenia — inak ostane v lokalnej DB CM5.
+        $rmSerial = trim((string)($dev['serial_number'] ?? ''));
+        if ($rmSerial !== '') {
+            try {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS device_wipes (serial_number VARCHAR(100) PRIMARY KEY, requested_at DATETIME DEFAULT CURRENT_TIMESTAMP, delivered_at DATETIME NULL, done_at DATETIME NULL)");
+                if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                    $pdo->prepare("INSERT OR REPLACE INTO device_wipes (serial_number, requested_at, delivered_at, done_at) VALUES (?, datetime('now'), NULL, NULL)")
+                        ->execute([$rmSerial]);
+                } else {
+                    $pdo->prepare("INSERT INTO device_wipes (serial_number, requested_at, delivered_at, done_at) VALUES (?, NOW(), NULL, NULL) ON DUPLICATE KEY UPDATE requested_at = NOW(), delivered_at = NULL, done_at = NULL")
+                        ->execute([$rmSerial]);
+                }
+            } catch (Exception $eW) { /* starsia schema */ }
+        }
+        try { $pdo->prepare("DELETE FROM telemetry WHERE device_id = ?")->execute([$dev_id]); } catch (Exception $eT) {}
+        try { $pdo->prepare("DELETE FROM device_alerts WHERE device_id = ?")->execute([$dev_id]); } catch (Exception $eA) {}
+        try { $pdo->prepare("DELETE FROM editor_requests WHERE device_id = ?")->execute([$dev_id]); } catch (Exception $eR) {}
+        try { $pdo->prepare("DELETE FROM system_settings WHERE `key` = ?")->execute(['sl_ok_' . $dev_id]); } catch (Exception $eS) {}
         $pdo->prepare("DELETE FROM devices WHERE id = ?")->execute([$dev_id]);
         send_json(['status' => 'success', 'removed' => $dev_id, 'reason' => $reason, 'name' => $dev['name']]);
     } catch (Exception $e) {
@@ -3278,8 +3433,9 @@ elseif (preg_match('#^/api/device/(\d+)/set-power$#', $path, $matches) && $metho
     $data = get_json_input();
     $pct = floatval($data['pct'] ?? -1);
     $devId = intval($matches[1]);
-    if ($pct < 0 || $pct > 100) {
-        send_json(['status' => 'error', 'message' => 'Hodnota musí byť 0–100 %'], 400);
+    // -100..100 = rovnaký rozsah ako setup skúška (register 40428); záporné = nabíjanie ESS
+    if ($pct < -100 || $pct > 100) {
+        send_json(['status' => 'error', 'message' => 'Hodnota musí byť −100 až 100 %'], 400);
     }
     // restore len na potvrdenie používateľa
     $restore = !empty($data['restore']);
@@ -3563,6 +3719,15 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         // Jednoznačná odpoveď SmartLoggera má prednosť pred akýmkoľvek slovom v texte
         if (strpos($elvoSlStatusLower, 'smartlogger online') !== false) $elvoSlOk = true;
     }
+    // Posledny poll CM5 (kazdych 5 s) vie o SmartLoggere aj bez telemetrie.
+    $elvoSlPollRaw = elvo_get_setting($pdo, 'sl_ok_' . intval($device_id));
+    if ($elvoSlPollRaw) {
+        $elvoSlPollJson = json_decode((string)$elvoSlPollRaw, true);
+        if (is_array($elvoSlPollJson) && isset($elvoSlPollJson['ok'])
+            && (time() - (int)($elvoSlPollJson['at'] ?? 0)) < 900) {
+            $elvoSlOk = (bool)$elvoSlPollJson['ok'];
+        }
+    }
 
     // SN SmartLoggera (NIE SN CM5): box posiela ESN z registra 40713,
     // staršie boxy ho majú uložené vo fw_version ("Model … SN …").
@@ -3641,14 +3806,16 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         'brand' => strtoupper($device['brand_id'] ?? ''),
         'slave_id' => $device['modbus_slave_id'] ?? $device['slave_id'] ?? 0,
         'smartlogger_ip' => $device['smartlogger_ip'] ?? '',
-        'is_online' => $elvoCommOk || (($device['status'] ?? '') === 'online'),
+        // Online = box sa ozýva AJ SmartLogger odpovedá. Stlpec status sa uz
+        // NEPOUZIVA ako fallback — prave to robilo "v DB offline, na webe online".
+        'is_online' => ($elvoCommOk && $elvoSlOk),
         'has_smart_meter' => (bool)($device['has_smart_meter'] ?? false),
         // stav svetla z DB
         'led_on' => is_array($ledState) ? (bool)($ledState['on'] ?? false) : null,
         'led_brightness' => is_array($ledState) && isset($ledState['brightness']) ? intval($ledState['brightness']) : null,
         // odpovedalo za posledných 15 min?
         'last_telemetry_at' => $latest ? $latest['timestamp'] : null,
-        'comm_ok' => $elvoCommOk,
+        'comm_ok' => ($elvoCommOk && $elvoSlOk),
         'box_online' => $elvoBoxOnline,
         'box_last_seen_sec' => $elvoBoxAgeSec,
         'last_comm_sec' => $elvoComm['age'],
@@ -3673,15 +3840,13 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
                     // OKTE nič nevrátilo pre rozsah — skús aspoň dnešok (bez prázdneho grafu)
                     $o = fetch_okte_prices(date('Y-m-d'), date('Y-m-d'), '', false);
                 }
-                if (empty($o['prices'])) {
-                    // Hosting nevie vytiahnuť isot.okte.sk (outbound/SSL) — použijeme ceny,
-                    // ktoré stiahol box (ten má internet a posiela ich v telemetrii).
-                    $boxRaw = elvo_get_setting($pdo, 'okte_box_prices');
-                    $boxOkte = $boxRaw ? json_decode((string)$boxRaw, true) : null;
-                    if (is_array($boxOkte) && !empty($boxOkte['prices'])) {
-                        $o = $boxOkte;
-                        $o['range_type'] = (count($o['prices']) > 96 ? '48h' : '24h');
-                    }
+                // Ceny, ktore stiahol box (dnes + zajtra), doplnime VZDY.
+                // Hosting casto nema outbound na isot.okte.sk a cache ma len
+                // dnesok — bez tohto sa zajtrajsie ceny v grafe nikdy neobjavili.
+                $boxRaw = elvo_get_setting($pdo, 'okte_box_prices');
+                $boxOkte = $boxRaw ? json_decode((string)$boxRaw, true) : null;
+                if (is_array($boxOkte) && !empty($boxOkte['prices'])) {
+                    $o = elvo_okte_merge_result($o, $boxOkte, $oFrom, $oTo);
                 }
                 return [
                     'prices' => $o['prices'] ?? [],
@@ -3813,20 +3978,13 @@ elseif ($path === '/api/mqtt/states' && $method === 'GET') {
 }
 
 elseif ($path === '/api/okte/prices' && $method === 'GET') {
-    // Po 13:00 OKTE zverejni zajtrajsie ceny -> zobraz 48h (dnes + zajtra)
-    // Pred 13:00 su dostupne len dnesne -> 24h
-    $hour = (int)date('G');
-    $is_after_publish = ($hour >= 13); // OKTE zverejni zajtrajsie ceny o 13:00
-    $cache_bust = date('Y-m-d') . ($is_after_publish ? '_a' : '_b');
-    if ($is_after_publish) {
-        $from = date('Y-m-d');
-        $to = date('Y-m-d', strtotime('+1 day'));
-        $range = '48h';
-    } else {
-        $from = date('Y-m-d');
-        $to = date('Y-m-d');
-        $range = '24h';
-    }
+    // VZDY pytaj dnes + zajtra. OKTE zajtrajsie ceny zverejnuje POCAS dna
+    // (nie presne o 13:00). Stary kod sa pred 13:00 pytal len na dnesok,
+    // takze zajtrajsie data v appke chybali.
+    $from = date('Y-m-d');
+    $to = date('Y-m-d', strtotime('+1 day'));
+    $cache_bust = date('Y-m-d');
+    $range = '24h';
     $okte_dir_check = elvo_okte_cache_dir();
     $cache_file_check = ($okte_dir_check !== '' ? $okte_dir_check : __DIR__) . '/cache_okte_' . $from . '_' . $to . '.json';
     // Stary cache sa NEmaže: ak internet zlyhá, dashboard má z čoho kresliť.
@@ -3838,20 +3996,21 @@ elseif ($path === '/api/okte/prices' && $method === 'GET') {
         $data = fetch_okte_prices($from, $to);
         $range = '24h';
     }
-    // Fallback: ceny OKTE, ktoré stiahol box (hosting nemusí mať outbound na isot.okte.sk)
+    // Ceny, ktore stiahol box (dnes + zajtra), doplnime VZDY — hosting casto
+    // nema outbound na isot.okte.sk, takze bez toho zajtrajsie ceny chybali.
     $okteSource = 'server';
-    if (!$data || !isset($data['prices']) || count($data['prices']) === 0) {
-        try {
-            $boxRawOkte = elvo_get_setting($pdo, 'okte_box_prices');
-            $boxOkte = $boxRawOkte ? json_decode((string)$boxRawOkte, true) : null;
-            if (is_array($boxOkte) && !empty($boxOkte['prices'])) {
-                $data = $boxOkte;
-                $range = (count($data['prices']) > 96 ? '48h' : '24h');
-                $okteSource = 'box';
-            }
-        } catch (Throwable $eBoxOkte) { /* ignore */ }
-    }
+    try {
+        $boxRawOkte = elvo_get_setting($pdo, 'okte_box_prices');
+        $boxOkte = $boxRawOkte ? json_decode((string)$boxRawOkte, true) : null;
+        if (is_array($boxOkte) && !empty($boxOkte['prices'])) {
+            $hadServer = (!empty($data['prices']));
+            $data = elvo_okte_merge_result($data, $boxOkte, $from, $to);
+            if (!$hadServer) $okteSource = 'box';
+            elseif (count($data['prices']) > 96) $okteSource = 'server+box';
+        }
+    } catch (Throwable $eBoxOkte) { /* ignore */ }
     if ($data) {
+        if (!empty($data['prices'])) $range = (count($data['prices']) > 96 ? '48h' : '24h');
         $data['range_type'] = $range;
         $data['source'] = $okteSource;
     }
@@ -3899,11 +4058,16 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                 $evalAt = (int)(elvo_get_setting($pdo, $evalKey) ?: 0);
                 if (time() - $evalAt >= 60) {
                     elvo_set_setting($pdo, $evalKey, (string)time());
+                    // Odpoveda SmartLogger? Uloz pre web — karta musi ukazat OFFLINE,
+                    // ked logger mlci, aj ked box bezi.
+                    elvo_set_setting($pdo, 'sl_ok_' . $pollDevId,
+                        json_encode(['ok' => ($slOkRaw ? true : false), 'at' => time()]));
                     eval_device_alerts($pdo, [$pollDevId], true, [$pollDevId => ($slOkRaw ? true : false)]);
                 }
             }
         }
     } catch (Throwable $eSlEval) { /* notifikácie nesmú zablokovať poll */ }
+    elvo_refresh_device_status($pdo);
 
     // poll berie len príkazy pre konkrétny serial
     $serials = [$serial];
@@ -4407,10 +4571,8 @@ elseif ($path === '/api/user/devices' && $method === 'GET') {
     }
     $out = [];
     foreach ($devs as $d) {
-        $online = false;
-        if (!empty($d['last_telemetry'])) {
-            $online = (time() - strtotime($d['last_telemetry'])) < 900;
-        }
+        // Rovnake pravidlo ako DB status (box + SmartLogger), nie stara telemetria
+        $online = !empty(elvo_device_online_now($pdo, $d)['online']);
         $out[] = [
             'id' => $d['id'],
             'name' => $d['name'] ?? ('Zariadenie ' . $d['id']),
@@ -4693,10 +4855,8 @@ elseif ($path === '/api/user/devices' && $method === 'GET') {
     }
     $out = [];
     foreach ($devs as $d) {
-        $online = false;
-        if (!empty($d['last_telemetry'])) {
-            $online = (time() - strtotime($d['last_telemetry'])) < 900;
-        }
+        // Rovnake pravidlo ako DB status (box + SmartLogger), nie stara telemetria
+        $online = !empty(elvo_device_online_now($pdo, $d)['online']);
         $out[] = [
             'id' => $d['id'],
             'name' => $d['name'] ?? ('Zariadenie ' . $d['id']),
@@ -5701,7 +5861,11 @@ elseif (preg_match('#^/api/device/(\d+)/status$#', $path, $matches) && $method =
 elseif ($path === '/api/cron/notifications' && ($method === 'POST' || $method === 'GET')) {
     $secret = trim((string)(getenv('CRON_SECRET') ?: ''));
     $given = trim((string)($_SERVER['HTTP_X_CRON_KEY'] ?? ($_GET['key'] ?? '')));
-    if ($secret === '' || !hash_equals($secret, $given)) {
+    // Lokálny cron_worker.php beží v tom istom kontajneri → spojenie z loopbacku.
+    // (Z vonku má požiadavka vždy inú REMOTE_ADDR, takže to nejde zneužiť.)
+    $fromLoopback = in_array((string)($_SERVER['REMOTE_ADDR'] ?? ''), ['127.0.0.1', '::1'], true);
+    $secretOk = ($secret !== '' && hash_equals($secret, $given));
+    if (!$secretOk && !$fromLoopback) {
         send_json(['status' => 'error', 'message' => 'Neautorizované — nastav CRON_SECRET a pošli X-Cron-Key'], 403);
     }
     require_once __DIR__ . '/mail_helper.php';
@@ -5718,6 +5882,9 @@ elseif ($path === '/api/cron/notifications' && ($method === 'POST' || $method ==
     try {
         $pdo->exec("CREATE TABLE IF NOT EXISTS user_prefs (user_id INT PRIMARY KEY, prefs TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)");
     } catch (Exception $e) { /* ignore */ }
+
+    // Kazdych 5 min zosulad online/offline v DB s realitou (web cita ten isty stav)
+    elvo_refresh_device_status($pdo, true);
 
     $out = ['alerts_devices' => 0, 'daily_report' => 0, 'negative_price' => 0,
             'monthly_report' => 0, 'devices_offline' => 0, 'devices_online' => 0,

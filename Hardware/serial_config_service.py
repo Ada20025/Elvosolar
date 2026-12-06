@@ -178,6 +178,15 @@ def apply_config(config):
         except Exception as _econn:
             log(f"⚠️ connection_type skip: {_econn}")
 
+        # 1c. IP aj do system_settings — meraci cyklus ju odtial cita ako fallback.
+        # Inak ostala stara IP a box sa pripajal na nu, hoci v devices bola nova.
+        if smart_ip:
+            try:
+                cursor.execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('smartlogger_ip', ?)", (smart_ip,))
+                cursor.execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('smartlogger_port', ?)", (str(smart_port),))
+            except Exception:
+                pass
+
         # 2. WiFi ak prisla
         if ssid:
             try:
@@ -309,57 +318,41 @@ def register_to_cloud(config):
 
 
 def connect_wifi_if_needed(ssid, password):
-    """Pokus sa pripojit na WiFi ak prisla v configu (nmcli). Funguje aj bez WiFi - vsetko islo kablom."""
+    """Pripoji WiFi z configu. Pouziva rovaku (sifrovanie-tolerantnu) logiku ako setup."""
     if not ssid:
         return
     try:
         import subprocess
-        # Ak uz je pripojene na tuto siet, preskoc (nenut reconnect)
-        chk = subprocess.run(['nmcli', '-t', '-f', 'ACTIVE,SSID', 'dev', 'wifi'],
-                             timeout=10, capture_output=True, text=True)
-        for line in chk.stdout.splitlines():
-            if line.startswith('ano:') or line.startswith('yes:'):
-                active_ssid = line.split(':', 1)[1] if ':' in line else ''
-                if active_ssid == ssid:
-                    log(f"✅ WiFi {ssid} už je pripojené — preskakujem"); return
-        log(f"📡 Pripajam WiFi: {ssid}")
-        r = subprocess.run(
-            ['nmcli', 'dev', 'wifi', 'connect', ssid, 'password', password],
-            timeout=45, capture_output=True, text=True
-        )
-        if r.returncode == 0:
-            log(f"✅ WiFi {ssid} pripojene")
-            # === PERSISTENCIA: WiFi sa musí sama pripojiť aj po reštarte (update, výpadok prúdu) ===
+        from system_service import SystemService
+        iface = SystemService._wifi_iface()
+        if SystemService._wifi_active_ssid(iface) == ssid:
+            log(f"\u2705 WiFi {ssid} uz je pripojene \u2014 preskakujem"); return
+        log(f"\U0001F4E1 Pripajam WiFi: {ssid}")
+        res = SystemService.connect_wifi(ssid, password)
+        if str(res.get('status', '')).lower() == 'success':
+            log(f"\u2705 WiFi {ssid} pripojene ({res.get('message', '')})")
+            # === PERSISTENCIA: WiFi sa musi sama pripojit aj po restarte ===
             try:
-                subprocess.run(['nmcli', 'connection', 'modify', ssid, 'connection.autoconnect', 'yes'],
+                # Profil sa vola "elvo-<ssid>", nie <ssid>. Autoconnect treba
+                # nastavit na skutocnom aktivnom profile, inak sa WiFi po
+                # restarte sama nepripoji.
+                _prof = ssid
+                try:
+                    _prof = subprocess.check_output(
+                        ['nmcli', '-g', 'GENERAL.CONNECTION', 'device', 'show', iface],
+                        text=True, timeout=8).strip() or ssid
+                except Exception:
+                    _prof = ssid
+                subprocess.run(['nmcli', 'connection', 'modify', 'id', _prof, 'connection.autoconnect', 'yes'],
                                timeout=10, capture_output=True)
-                subprocess.run(['nmcli', 'connection', 'modify', ssid, 'connection.autoconnect-priority', '10'],
+                subprocess.run(['nmcli', 'connection', 'modify', 'id', _prof, 'connection.autoconnect-priority', '10'],
                                timeout=10, capture_output=True)
-                log(f"💾 WiFi {ssid} uložené s autoconnect (prežije reštart)")
             except Exception:
                 pass
         else:
-            # RETRY: druhý pokus po krátkom čakaní (rádio sa niekdy preberá pomaly)
-            log(f"⚠️ Prvý pokus neprešiel — skúšam znova o 3s...")
-            time.sleep(3)
-            r2 = subprocess.run(
-                ['nmcli', 'dev', 'wifi', 'connect', ssid, 'password', password],
-                timeout=45, capture_output=True, text=True
-            )
-            if r2.returncode == 0:
-                log(f"✅ WiFi {ssid} pripojene (2. pokus)")
-                try:
-                    subprocess.run(['nmcli', 'connection', 'modify', ssid, 'connection.autoconnect', 'yes'],
-                                   timeout=10, capture_output=True)
-                    subprocess.run(['nmcli', 'connection', 'modify', ssid, 'connection.autoconnect-priority', '10'],
-                                   timeout=10, capture_output=True)
-                    log(f"💾 WiFi {ssid} uložené s autoconnect (prežije reštart)")
-                except Exception:
-                    pass
-            else:
-                log(f"⚠️ WiFi {ssid} sa nepripojilo ani na 2. pokus (pokracujem bez WiFi): {r2.stderr.strip()[:120]}")
+            log(f"\u26A0\uFE0F WiFi {ssid} sa nepripojilo (pokracujem bez WiFi): {res.get('message', '')}")
     except Exception as e:
-        log(f"⚠️ WiFi pripojenie zlyhalo (pokracujem bez WiFi): {e}")
+        log(f"\u26A0\uFE0F WiFi pripojenie zlyhalo (pokracujem bez WiFi): {e}")
 
 
 def _iface_ipv4(iface):
@@ -637,7 +630,17 @@ def handle_box_command(obj, ser):
                 pass
             try:
                 from system_service import SystemService
-                res = SystemService.connect_wifi(ssid, password)
+
+                def _prog(text):
+                    # priebeh pripajania posielame do setupu (PC tak vidi, co sa deje)
+                    try:
+                        import json as _pj
+                        ser.write((_pj.dumps({'cmd': 'wifi_test_progress', 'message': str(text)}) + chr(10)).encode('utf-8'))
+                        ser.flush()
+                    except Exception:
+                        pass
+
+                res = SystemService.connect_wifi(ssid, password, progress=_prog)
                 ok = str(res.get('status', '')).lower() == 'success'
                 active = ''
                 ip = ''
@@ -667,7 +670,8 @@ def handle_box_command(obj, ser):
                     msg = 'Pripojené k Wi-Fi ' + (active or ssid) + ((' · IP ' + ip) if ip else '')
                 else:
                     msg = str(res.get('message') or 'Pripojenie k Wi-Fi zlyhalo.')
-                resp.update({'ok': bool(ok), 'ssid': ssid, 'active_ssid': active, 'ip': ip, 'message': msg})
+                resp.update({'ok': bool(ok), 'ssid': ssid, 'active_ssid': active, 'ip': ip,
+                             'key_mgmt': res.get('key_mgmt', ''), 'message': msg})
                 log(f"📶 WiFi test výsledok: {'OK' if ok else 'CHYBA'} - {msg}")
             except Exception as e:
                 resp.update({'ok': False, 'error': str(e)[:180]})

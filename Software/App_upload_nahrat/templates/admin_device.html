@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><?php echo htmlspecialchars($device['name'] ?? 'Zariadenie'); ?> | ElvoControll</title>
+    <link rel="icon" type="image/png" href="/templates/ElvosolarLogo1.png">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="/templates/ElvosolarLogoBlack.png">
+    <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <script src="/templates/lucide.min.js"></script>
+    <script src="/templates/chart.umd.min.js"></script>
+    <style>
+        *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+        :root {
+            --paper: #f6f4ef;
+            --ink: #14131a;
+            --ink-2: #2c2a33;
+            --muted: #7a7683;
+            --line: #e5e0d5;
+            --card: #ffffff;
+            --accent: #5b4bff;
+            --accent-soft: #eeebff;
+            --ok: #0f9d76;
+            --ok-soft: #e6f7f1;
+            --bad: #e0454b;
+            --bad-soft: #fdeced;
+            --warn: #d98b13;
+            --warn-soft: #fdf3e2;
+            --radius: 18px;
+        }
+
+        body {
+            font-family: 'Sora', system-ui, sans-serif;
+            background: var(--paper);
+            color: var(--ink);
+            min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        a { color: inherit; }
+
+        .shell { display: flex; min-height: 100vh; }
+
+        /* ---------- ĽAVÝ PANEL ---------- */
+        .rail {
+            width: 246px;
+            flex-shrink: 0;
+            background: var(--ink);
+            color: #f4f2ee;
+            padding: 26px 18px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 26px;
+            position: sticky;
+            top: 0;
+            height: 100vh;
+        }
+
+        .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; }
+        .brand img { height: 26px; object-fit: contain; }
+
+        .rail-label {
+            font-size: 9.5px;
+            letter-spacing: .18em;
+            text-transform: uppercase;
+            color: #6f6a7c;
+            padding: 0 10px;
+            margin-bottom: 8px;
+        }
+
+        .rail-nav { display: flex; flex-direction: column; gap: 3px; }
+
+        .rail-link {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 11px;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: #a7a2b2;
+            text-decoration: none;
+            border: 0;
+            background: none;
+            cursor: pointer;
+            width: 100%;
+            text-align: left;
+            transition: background .18s, color .18s;
+        }
+        .rail-link:hover { background: rgba(255,255,255,.06); color: #fff; }
+        .rail-link.active { background: rgba(91,75,255,.24); color: #fff; }
+        .rail-link.active .dot { background: #b9b1ff; }
+        .rail-link i { width: 15px; height: 15px; opacity: .9; }
+        .rail-link .dot { width: 5px; height: 5px; border-radius: 50%; background: transparent; margin-left: auto; }
+
+        .rail-sep { height: 1px; background: rgba(255,255,255,.08); margin: 4px 6px; }
+
+        .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+
+        .who {
+            display: flex; align-items: center; gap: 10px;
+            background: rgba(255,255,255,.05);
+            border: 1px solid rgba(255,255,255,.07);
+            border-radius: 13px;
+            padding: 10px 11px;
+        }
+        .who-mark {
+            width: 32px; height: 32px; border-radius: 10px;
+            background: linear-gradient(140deg, #5b4bff, #8f7dff);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 12px; font-weight: 800; color: #fff; flex-shrink: 0;
+        }
+        .who-name { font-size: 11.5px; font-weight: 700; color: #fff; line-height: 1.25; word-break: break-all; }
+        .who-role { font-size: 10px; color: #8f8a9c; }
+
+        .rail-out {
+            display: flex; align-items: center; gap: 8px;
+            font-size: 11.5px; font-weight: 600; color: #ff8f93;
+            text-decoration: none; padding: 8px 12px; border-radius: 10px;
+            transition: background .18s;
+        }
+        .rail-out:hover { background: rgba(224,69,75,.14); }
+
+        /* ---------- ZBALENÝ BOK (len ikony) ---------- */
+        .rail-toggle {
+            position: absolute; top: 20px; right: 10px;
+            width: 26px; height: 26px; border-radius: 8px;
+            background: rgba(255,255,255,.07); border: 0; cursor: pointer;
+            color: #b6b1c4; display: flex; align-items: center; justify-content: center;
+            transition: background .18s, color .18s;
+        }
+        .rail-toggle:hover { background: rgba(255,255,255,.14); color: #fff; }
+        .rail-toggle i { width: 14px; height: 14px; }
+        html.rail-mini .rail { width: 76px; padding: 26px 10px 20px; }
+        html.rail-mini .brand { display: none; }
+        html.rail-mini .rail-label { display: none; }
+        html.rail-mini .rail-link { font-size: 0; justify-content: center; padding: 10px 0; }
+        html.rail-mini .rail-link i { width: 17px; height: 17px; }
+        html.rail-mini .rail-link .dot { display: none; }
+        html.rail-mini .who { justify-content: center; padding: 8px 4px; }
+        html.rail-mini .who-name, html.rail-mini .who-role { display: none; }
+        html.rail-mini .rail-out { justify-content: center; padding: 8px 0; font-size: 0; }
+        html.rail-mini .rail-out i { width: 17px; height: 17px; }
+        html.rail-mini .rail-toggle i { transform: rotate(180deg); }
+        html.rail-mini .rail-toggle { right: 50%; transform: translateX(50%); top: 16px; }
+        html.rail-mini .rail { padding-top: 52px; }
+
+
+        /* ---------- OBSAH ---------- */
+        .stage { flex: 1; min-width: 0; padding: 26px 30px 40px; }
+
+        .topbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-bottom: 20px; }
+        .eyebrow { font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+        h1 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin-top: 4px; }
+        .subtitle { font-size: 12px; color: var(--muted); margin-top: 5px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+        .meta-chip {
+            font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; font-weight: 500;
+            background: #f1ede4; color: var(--ink-2); border-radius: 7px; padding: 3px 8px;
+        }
+
+        .top-actions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+
+        .btn {
+            display: inline-flex; align-items: center; gap: 7px;
+            border-radius: 11px; font-size: 12px; font-weight: 700;
+            padding: 10px 15px; cursor: pointer; border: 1px solid transparent;
+            text-decoration: none; transition: transform .15s, box-shadow .15s, background .15s;
+            font-family: inherit;
+        }
+        .btn:active { transform: translateY(1px); }
+        .btn-primary { background: var(--ink); color: #fff; }
+        .btn-primary:hover { background: #24222c; }
+        .btn-ghost { background: #fff; border-color: var(--line); color: var(--ink-2); }
+        .btn-ghost:hover { background: #faf8f3; }
+        .btn i { width: 15px; height: 15px; }
+
+        /* ---------- SEGMENTOVÝ PRUH ---------- */
+        .seg {
+            display: inline-flex; gap: 4px; background: #efece4;
+            border: 1px solid var(--line); border-radius: 13px; padding: 4px;
+            margin-bottom: 18px;
+        }
+        .seg button {
+            border: 0; background: transparent; cursor: pointer;
+            font-family: inherit; font-size: 12px; font-weight: 700;
+            color: var(--muted); padding: 8px 16px; border-radius: 10px;
+            display: inline-flex; align-items: center; gap: 7px;
+            transition: background .16s, color .16s;
+        }
+        .seg button i { width: 14px; height: 14px; }
+        .seg button:hover { color: var(--ink); }
+        .seg button.active { background: #fff; color: var(--ink); box-shadow: 0 2px 6px rgba(20,19,26,.08); }
+
+        /* ---------- DLAŽDICE ---------- */
+        .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 16px; }
+
+        .tile {
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            padding: 16px 16px 15px;
+            display: flex; flex-direction: column; gap: 12px;
+            position: relative; overflow: hidden;
+        }
+        .tile::after {
+            content: ''; position: absolute; inset: 0 0 auto 0; height: 3px;
+            background: var(--tone, var(--accent)); opacity: .8;
+        }
+        .tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .tile-label { font-size: 10.5px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+        .tile-ico {
+            width: 30px; height: 30px; border-radius: 9px;
+            background: var(--tone-soft, var(--accent-soft));
+            color: var(--tone, var(--accent));
+            display: flex; align-items: center; justify-content: center;
+        }
+        .tile-ico i { width: 15px; height: 15px; }
+        .tile-val { font-family: 'IBM Plex Mono', monospace; font-size: 23px; font-weight: 600; letter-spacing: -.03em; }
+        .tile-unit { font-size: 11px; color: var(--muted); font-weight: 500; margin-left: 3px; }
+
+        /* ---------- KARTY ---------- */
+        .card {
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            padding: 18px;
+            margin-bottom: 16px;
+        }
+        .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+        .card-title { font-size: 12.5px; font-weight: 700; letter-spacing: .01em; }
+        .card-tag {
+            font-size: 10px; font-weight: 700; color: var(--muted);
+            background: #f4f1ea; border-radius: 7px; padding: 4px 8px;
+        }
+        .card-tag.live { color: #0b6b52; background: var(--ok-soft); }
+
+        .chart-box { height: 300px; }
+
+        /* ---------- RIADENIE ---------- */
+        .ctrl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+        .ctrl-grid + .ctrl-grid { margin-top: 12px; }
+
+        .control-btn {
+            background: #fff;
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            padding: 16px;
+            font-family: inherit;
+            font-size: 12.5px;
+            font-weight: 700;
+            color: var(--ink-2);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            transition: border-color .16s, background .16s, color .16s;
+            text-align: left;
+        }
+        .control-btn i { width: 16px; height: 16px; color: var(--muted); flex-shrink: 0; }
+        .control-btn:hover { border-color: #d6cfc0; background: #fbfaf6; }
+        .control-btn.active {
+            background: var(--ok-soft);
+            border-color: #bfe6da;
+            color: #0b6b52;
+        }
+        .control-btn.active i { color: var(--ok); }
+
+        .hint { font-size: 11px; color: var(--muted); margin-top: 14px; line-height: 1.5; }
+
+        .view-section { display: none; }
+        .view-section.active { display: block; }
+
+        @media (max-width: 1180px) {
+            .tiles { grid-template-columns: repeat(2, 1fr); }
+        }
+
+        @media (max-width: 900px) {
+            .shell { display: block; }
+            .rail {
+                width: auto; height: auto; position: static;
+                padding: 14px 14px 10px; gap: 12px;
+            }
+            .rail-label, .rail-sep { display: none; }
+            .rail-nav { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; }
+            .rail-link { width: auto; white-space: nowrap; padding: 8px 12px; }
+            .rail-link .dot { display: none; }
+            .rail-foot { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+            .who { padding: 8px 10px; }
+            .stage { padding: 18px 14px 32px; }
+            h1 { font-size: 21px; }
+            .ctrl-grid { grid-template-columns: 1fr; }
+        }
+
+        @media (max-width: 560px) {
+            .tiles { grid-template-columns: 1fr; }
+            .seg { display: flex; width: 100%; }
+            .seg button { flex: 1; justify-content: center; }
+        }
+    </style>
+</head>
+<body>
+<script>try{if(localStorage.getItem('elvoRailMini')==='1')document.documentElement.classList.add('rail-mini');}catch(e){}</script>
+
+    <div id="php-metadata"
+         data-device-id="<?php echo htmlspecialchars($device['id'] ?? $device_id ?? 1); ?>"
+         data-slave-id="<?php echo htmlspecialchars($device['modbus_slave_id'] ?? 205); ?>"
+         style="display:none;"></div>
+
+    <?php
+        $base_url = htmlspecialchars($base_path ?? '');
+        $role_label = 'Admin';
+        $userInitial = strtoupper(substr((string)($_SESSION['username'] ?? 'R'), 0, 1));
+    ?>
+
+    <div class="shell">
+
+        <!-- ĽAVÝ PANEL -->
+        <aside class="rail">
+            <button class="rail-toggle" onclick="toggleRail()" title="Zbaliť / rozbaliť menu" aria-label="Zbaliť menu">
+                <i data-lucide="chevrons-left"></i>
+            </button>
+            <a href="<?php echo $base_url; ?>/dashboard" class="brand">
+                <img src="/templates/ElvosolarLogo1.png" alt="Elvosolar">
+            </a>
+
+            <div>
+                <div class="rail-label">Prehľad</div>
+                <nav class="rail-nav">
+                    <a href="<?php echo $base_url; ?>/" class="rail-link active">
+                        <i data-lucide="cpu"></i> Admin menu
+                        <span class="dot"></span>
+                    </a>
+                    <a href="<?php echo $base_url; ?>/monitoring" class="rail-link">
+                        <i data-lucide="activity"></i> Monitoring
+                    </a>
+                    <a href="<?php echo $base_url; ?>/dashboard" class="rail-link">
+                        <i data-lucide="layout-dashboard"></i> User menu
+                    </a>
+                    <a href="<?php echo $base_url; ?>/setup" class="rail-link">
+                        <i data-lucide="plus-circle"></i> Pridať zariadenie
+                    </a>
+                    <a href="<?php echo $base_url; ?>/navstevnost" class="rail-link">
+                        <i data-lucide="bar-chart-3"></i> Návštevnosť
+                    </a>
+                </nav>
+            </div>
+
+            <div class="rail-sep"></div>
+
+            <div class="rail-foot">
+                <div class="who">
+                    <div class="who-mark"><?php echo htmlspecialchars($userInitial); ?></div>
+                    <div>
+                        <div class="who-name"><?php echo htmlspecialchars($_SESSION['username'] ?? 'Root'); ?></div>
+                        <div class="who-role"><?php echo $role_label; ?></div>
+                    </div>
+                </div>
+                <a href="<?php echo $base_url; ?>/logout" class="rail-out">
+                    <i data-lucide="log-out" style="width:14px;height:14px;"></i> Odhlásiť sa
+                </a>
+            </div>
+        </aside>
+
+        <!-- HLAVNÁ ČASŤ -->
+        <div class="stage">
+
+            <div class="topbar">
+                <div>
+                    <div class="eyebrow">Zariadenie</div>
+                    <h1><?php echo htmlspecialchars($device['name'] ?? 'Zariadenie'); ?></h1>
+                    <div class="subtitle">
+                        <span class="meta-chip">SN: <?php echo htmlspecialchars($device['serial_number'] ?? 'SN-UNKNOWN'); ?></span>
+                        <span class="meta-chip">Slave ID: <?php echo htmlspecialchars($device['modbus_slave_id'] ?? '205'); ?></span>
+                    </div>
+                </div>
+                <div class="top-actions">
+                    <a href="<?php echo $base_url; ?>/dashboard" class="btn btn-ghost">
+                        <i data-lucide="layout-dashboard"></i> Dashboard
+                    </a>
+                    <button class="btn btn-primary" onclick="history.length > 1 ? history.back() : location.assign('<?php echo $base_url; ?>/')">
+                        <i data-lucide="arrow-left"></i> Späť na zoznam
+                    </button>
+                </div>
+            </div>
+
+            <div class="seg">
+                <button onclick="switchTab('dashboard')" id="tabBtnDashboard" class="active">
+                    <i data-lucide="layout-dashboard"></i> Prehľad
+                </button>
+                <button onclick="switchTab('meter')" id="tabBtnMeter">
+                    <i data-lucide="cpu"></i> Riadenie
+                </button>
+            </div>
+
+            <!-- 1. PREHĽAD -->
+            <section id="sectionDashboard" class="view-section active">
+
+                <section class="tiles">
+                    <div class="tile" style="--tone:#d98b13;--tone-soft:#fdf3e2;">
+                        <div class="tile-head">
+                            <span class="tile-label">Aktuálny výkon</span>
+                            <span class="tile-ico"><i data-lucide="activity"></i></span>
+                        </div>
+                        <div>
+                            <span class="tile-val" id="livePower" style="color:#d98b13;">0,00</span>
+                            <span class="tile-unit">kW</span>
+                        </div>
+                    </div>
+
+                    <div class="tile" style="--tone:#0f9d76;--tone-soft:#e6f7f1;">
+                        <div class="tile-head">
+                            <span class="tile-label">Kapacita batérie</span>
+                            <span class="tile-ico"><i data-lucide="battery-charging"></i></span>
+                        </div>
+                        <div>
+                            <span class="tile-val" id="liveSoc">-- %</span>
+                        </div>
+                    </div>
+
+                    <div class="tile" style="--tone:#5b4bff;--tone-soft:#eeebff;">
+                        <div class="tile-head">
+                            <span class="tile-label">Denný výnos</span>
+                            <span class="tile-ico"><i data-lucide="sun"></i></span>
+                        </div>
+                        <div>
+                            <span class="tile-val" id="dailyYield">0,00</span>
+                            <span class="tile-unit">kWh</span>
+                        </div>
+                    </div>
+                </section>
+
+                <div class="card">
+                    <div class="card-head">
+                        <span class="card-title">Priebeh výkonu</span>
+                        <span class="card-tag live" id="telemetryTag">Telemetria aktívna</span>
+                    </div>
+                    <div class="chart-box">
+                        <canvas id="deviceChart"></canvas>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 2. RIADENIE -->
+            <section id="sectionMeter" class="view-section">
+                <div class="card">
+                    <div class="card-head">
+                        <span class="card-title">Režimy riadenia zariadenia</span>
+                        <span class="card-tag">CM5 — admin príkaz</span>
+                    </div>
+
+                    <div class="ctrl-grid">
+                        <button class="control-btn" onclick="setMode('UNLIMITED', this)">
+                            <i data-lucide="zap"></i> Vynútené zapnutie (ON)
+                        </button>
+                        <button class="control-btn" onclick="setMode('PLUS', this)">
+                            <i data-lucide="power-off"></i> Vynútené vypnutie (OFF)
+                        </button>
+                        <button class="control-btn active" onclick="setMode('SMART', this)">
+                            <i data-lucide="brain"></i> Smart AI autonómne
+                        </button>
+                    </div>
+
+                    <p class="hint">
+                        Príkaz sa zapíše do <span class="meta-chip">devices.admin_command</span> a zariadenie ho prevezme pri najbližšom cykle.
+                    </p>
+                </div>
+            </section>
+
+        </div>
+    </div>
+
+    <script>
+        lucide.createIcons();
+
+        function toggleRail() {
+            const on = document.documentElement.classList.toggle('rail-mini');
+            try { localStorage.setItem('elvoRailMini', on ? '1' : '0'); } catch (e) {}
+        }
+
+
+        const devId = document.getElementById('php-metadata').getAttribute('data-device-id');
+
+        function switchTab(tabId) {
+            document.querySelectorAll('.view-section').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.seg button').forEach(el => el.classList.remove('active'));
+
+            if (tabId === 'meter') {
+                document.getElementById('sectionMeter').classList.add('active');
+                document.getElementById('tabBtnMeter').classList.add('active');
+            } else {
+                document.getElementById('sectionDashboard').classList.add('active');
+                document.getElementById('tabBtnDashboard').classList.add('active');
+            }
+            lucide.createIcons();
+        }
+
+        function setMode(mode, btn) {
+            document.querySelectorAll('#sectionMeter .control-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            sendSqlAdminCommand('SET_MODE ' + mode);
+        }
+
+        // ZÁPIS PRÍKAZU DO SQL STĹPCA cm5_config.admin_command
+        async function sendSqlAdminCommand(cmd) {
+            try {
+                const res = await fetch('/api/admin/terminal-command', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ device_id: devId, command: cmd })
+                });
+                const data = await res.json();
+
+                if (data.status !== 'success') {
+                    alert('Chyba: ' + (data.message || 'príkaz sa nepodarilo uložiť'));
+                }
+            } catch (err) {
+                alert('Nepodarilo sa kontaktovať server.');
+            }
+        }
+
+        async function loadDeviceData() {
+            try {
+                const res = await fetch(`/api/device/${devId}/telemetry`);
+                const data = await res.json();
+
+                if (data) {
+                    const powerEl = document.getElementById('livePower');
+                    const socEl = document.getElementById('liveSoc');
+                    const yieldEl = document.getElementById('dailyYield');
+
+                    if (powerEl) powerEl.innerText = (data.total_live_power ? (data.total_live_power / 1000).toFixed(2) : '0.00').replace('.', ',');
+                    if (socEl) socEl.innerText = (data.avg_live_soc ? Math.round(data.avg_live_soc) : '--') + ' %';
+                    if (yieldEl) yieldEl.innerText = (data.total_kwh ? data.total_kwh.toFixed(2) : '0.00').replace('.', ',');
+                    renderHistory(data.history);
+                }
+            } catch(e) {}
+        }
+
+        const chartCanvas = document.getElementById('deviceChart');
+        let deviceChart = null;
+
+        function historyLabel(ts) {
+            const d = new Date(ts * 1000);
+            if (isNaN(d.getTime())) return '';
+            return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        }
+
+        function renderHistory(history) {
+            const tag = document.getElementById('telemetryTag');
+            const pts = Array.isArray(history) ? history : [];
+            if (deviceChart) {
+                deviceChart.data.labels = pts.map(p => historyLabel(p.timestamp));
+                deviceChart.data.datasets[0].data = pts.map(p => Math.round(Number(p.power_ac) || 0));
+                deviceChart.update('none');
+            }
+            if (tag) {
+                tag.textContent = pts.length ? 'Telemetria aktívna' : 'Žiadne dáta';
+                tag.classList.toggle('live', pts.length > 0);
+            }
+        }
+
+        if (chartCanvas) {
+            deviceChart = new Chart(chartCanvas, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'Výkon (W)',
+                        data: [],
+                        borderColor: '#5b4bff',
+                        backgroundColor: 'rgba(91, 75, 255, 0.10)',
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.35,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        pointHoverBackgroundColor: '#5b4bff',
+                        spanGaps: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: (c) => Math.round(c.parsed.y) + ' W'
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            grid: { display: false },
+                            border: { color: '#e5e0d5' },
+                            ticks: { color: '#7a7683', font: { family: 'IBM Plex Mono', size: 10 }, maxTicksLimit: 8 }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            grid: { color: 'rgba(20,19,26,0.06)' },
+                            border: { display: false },
+                            ticks: { color: '#7a7683', font: { family: 'IBM Plex Mono', size: 10 } }
+                        }
+                    }
+                }
+            });
+        }
+
+        loadDeviceData();
+        setInterval(loadDeviceData, 5000);
+    </script>
+</body>
+</html>

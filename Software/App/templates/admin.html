@@ -1249,23 +1249,49 @@
         // ===== AKTUALIZACIA: pokyn pre CM5 stiahnut najnovsi kod z GitHubu =====
         let updateTargets = [];
 
+        function escUpdate(s) {
+            return String(s).replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[c]));
+        }
+
+        function toggleAllUpdateDevices(checked) {
+            document.querySelectorAll('#updateModalList .update-device-check')
+                .forEach(cb => { cb.checked = !!checked; });
+        }
+
+        function getSelectedUpdateTargets() {
+            return Array.from(document.querySelectorAll('#updateModalList .update-device-check'))
+                .filter(cb => cb.checked)
+                .map(cb => ({
+                    id: cb.value,
+                    name: cb.getAttribute('data-name') || ('ID ' + cb.value)
+                }));
+        }
+
         function askUpdateDevices() {
             const boxes = Array.from(document.querySelectorAll('#sitesTableBody .reset-check'));
             if (!boxes.length) {
                 alert('K tomuto účtu nie je priradené žiadne zariadenie.');
                 return;
             }
-            const selected = boxes.filter(cb => cb.checked);
-            updateTargets = (selected.length ? selected : boxes).map(cb => ({
+            updateTargets = boxes.map(cb => ({
                 id: cb.value,
                 name: cb.getAttribute('data-name') || ('ID ' + cb.value)
             }));
-            document.getElementById('updateModalIntro').textContent = selected.length
-                ? 'Vybrané zariadenia dostanú pokyn stiahnuť najnovší kód z GitHubu a reštartovať sa.'
-                : 'Všetky zariadenia dostanú pokyn stiahnuť najnovší kód z GitHubu a reštartovať sa.';
-            document.getElementById('updateModalList').innerHTML = updateTargets.map(d =>
-                '<div>• ' + d.name + '</div>'
-            ).join('');
+            document.getElementById('updateModalIntro').textContent =
+                'Vyber zariadenie (alebo viac zariadení), ktoré chceš aktualizovať, a potom potvrď.';
+            document.getElementById('updateModalList').innerHTML =
+                '<label style="display:flex;align-items:center;gap:8px;padding:4px 0 8px;border-bottom:1px solid #e9e4da;cursor:pointer;font-weight:700;">' +
+                    '<input type="checkbox" id="updateSelectAll" onchange="toggleAllUpdateDevices(this.checked)">' +
+                    '<span>Vybrať všetky zariadenia</span>' +
+                '</label>' +
+                updateTargets.map(d =>
+                    '<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #f4f1ea;cursor:pointer;">' +
+                        '<input type="checkbox" class="update-device-check" value="' + escUpdate(d.id) + '" data-name="' + escUpdate(d.name) + '">' +
+                        '<span>' + escUpdate(d.name) + '</span>' +
+                    '</label>'
+                ).join('');
             document.getElementById('updateModal').classList.remove('hidden');
         }
 
@@ -1274,7 +1300,12 @@
         }
 
         async function doUpdateSelected() {
-            if (!updateTargets.length) { closeUpdateModal(); return; }
+            const selectedTargets = getSelectedUpdateTargets();
+            if (!selectedTargets.length) {
+                alert('Vyber aspoň jedno zariadenie, ktoré chceš aktualizovať.');
+                return;
+            }
+            updateTargets = selectedTargets;
             const btn = document.getElementById('updateConfirmBtn');
             btn.disabled = true;
             btn.innerHTML = '⏳ ODOSIELAM…';

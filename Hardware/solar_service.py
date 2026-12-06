@@ -58,6 +58,10 @@ class SolarBackgroundService:
         self.last_internet_check = 0
         self.last_cloud_ok = 0.0   # cas posledneho uspesneho POSTu do cloudu (dokaz internetu)
         self.last_cloud_status = ""  # 'ok' / 'HTTP 500' / 'chyba: ...' — do diagnostics/led.log
+        self.internet_fail_since = 0.0
+        self.internet_fail_seconds = 30.0
+        self.internet_reboot_cooldown = 600.0
+        self._internet_reboot_scheduled = False
         self._sn_ok_ts = 0.0       # cas posledneho uspesneho precitania SN SmartLogera
         self.lock = threading.RLock()   
         self.ser = None
@@ -112,7 +116,9 @@ class SolarBackgroundService:
         self.failsafe_reason = ''              # preco sa straz aktivoval
         self.failsafe_last_write = 0           # posledny zapis 100% (opakovat kazdy 60 s)
         self.comm_fail_count = 0               # pocet po sebe iducich zlyhani komunikacie
-        self.comm_fail_threshold = 4           # po 4 zlyhaniach (~12 s) -> straz
+        self.comm_fail_since = 0.0             # cas zaciatku vypadku komunikacie
+        self.comm_fail_seconds = 30.0          # vypadok > 30 s -> offline + 100% (bez rebootu)
+        self._devices_status_cache = None
         self.snapshot = self._load_snapshot()  # zachrany stav pred poruchou
         self.last_good_state = self._load_last_good_state()
         # ========= BEZPECNOSTNY INTERLOCK (ochrana elektrarne) =========
@@ -245,6 +251,35 @@ class SolarBackgroundService:
             self.log_to_terminal(f"[POWER STATE] Chyba citania 40428: {e}")
         return {"percent": None, "raw": None, "source": "none", "readable": "--"}
 
+    def _schedule_internet_reboot(self):
+        """Po >30 s bez internetu restartuje CM5 (max raz za 10 min)."""
+        if self._internet_reboot_scheduled:
+            return
+        self._internet_reboot_scheduled = True
+        try:
+            now_ts = time.time()
+            last_ts = 0.0
+            rows = db_execute("SELECT value FROM system_settings WHERE key = 'internet_last_reboot_ts'")
+            if rows and str(rows[0]['value'] or '').strip():
+                last_ts = float(rows[0]['value'])
+            if now_ts - last_ts < self.internet_reboot_cooldown:
+                left = int(self.internet_reboot_cooldown - (now_ts - last_ts))
+                self.log_to_terminal(
+                    f"[NET] Reštart po výpadku internetu preskočený — ďalší je možný o {left} s"
+                )
+                return
+            db_execute(
+                "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('internet_last_reboot_ts', ?)",
+                (str(now_ts),)
+            )
+            self.log_to_terminal("[NET] Internet je nedostupný viac ako 30 s — reštartujem CM5")
+            threading.Thread(
+                target=lambda: (time.sleep(3), os.system("sudo reboot")),
+                daemon=True
+            ).start()
+        except Exception as e:
+            self.log_to_terminal(f"[NET] Reštart po výpadku internetu zlyhal: {e}")
+
     def check_self_healing(self):
         try:
             now_ts = time.time()
@@ -252,15 +287,27 @@ class SolarBackgroundService:
                 self.last_internet_check = now_ts
                 from system_service import SystemService
                 socket_ok = SystemService.test_internet_connection()
-                # TCP test na 8.8.8.8 moze zlyhat, aj ked internet funguje (routing cez LAN
-                # na SmartLogger). Preto: uspesny cloud sync za posledne 3 min = internet OK.
-                cloud_ok = (time.time() - float(getattr(self, 'last_cloud_ok', 0) or 0)) < 900
-                if not socket_ok and not cloud_ok:
+                # Pri detekcii vypadku je rozhodujuci cerstvy cloud sync (max 90 s),
+                # nie stara hodnota spred 15 min. Inak by sa vypadok WiFi nikdy nezachytil.
+                cloud_fresh = (time.time() - float(getattr(self, 'last_cloud_ok', 0) or 0)) < 90
+                internet_ok = socket_ok or cloud_fresh
+                if not internet_ok:
                     _cs = str(getattr(self, 'last_cloud_status', '') or '')
                     self.active_errors["INTERNET"] = "Výpadok lokálneho internetu." + (f" (cloud: {_cs})" if _cs else "")
+                    if self.internet_fail_since <= 0:
+                        self.internet_fail_since = now_ts
+                        self.log_to_terminal(
+                            f"[NET] Výpadok internetu — čakám {int(self.internet_fail_seconds)} s pred reštartom"
+                        )
+                    elif now_ts - self.internet_fail_since >= self.internet_fail_seconds:
+                        self._schedule_internet_reboot()
                     SystemService.auto_fallback_cellular()
                 else:
                     self.active_errors.pop("INTERNET", None)
+                    if self.internet_fail_since > 0:
+                        self.log_to_terminal("[NET] Internet obnovený — reštart zrušený")
+                    self.internet_fail_since = 0.0
+                    self._internet_reboot_scheduled = False
         except Exception:
             pass
 
@@ -1794,19 +1841,28 @@ class SolarBackgroundService:
                 self.push_to_cloud(self.live_data[slave_id])
 
     # ========= FAIL-SAFE WATCHDOG: porucha -> 100% vykon; oprava -> navrat stavu =========
+    def _set_devices_status(self, status):
+        """Zapise stav online/offline do DB pre vsetky zariadenia."""
+        try:
+            db_execute("UPDATE devices SET status = ?", (status,))
+            self._devices_status_cache = status
+            return True
+        except Exception as e:
+            self.log_to_terminal(f"[FAIL-SAFE] Nepodarilo sa nastaviť stav {status}: {e}")
+            return False
+
     def _failsafe_watchdog(self):
         try:
             now_ts = time.time()
             devices_rows = db_execute("SELECT id, slave_id, brand_id, category_id, model_id, connection_type FROM devices")
             any_device = len(devices_rows) > 0
             comm_ok_any = False
-            # Cerstvost dat: aspon 2x poll interval (min 10 min). Pri poll 300 s sa
-            # presne na hranici 300 s data javili ako stare -> fail-safe pisal 100 %,
-            # aj ked SmartLogger prave odpovedal.
+            # Cerstvost dat: poll ide kazdych 30 s, takze data starsie ako 45 s
+            # znamenaju realny vypadok komunikacie (nielen cakanie na dalsi poll).
             try:
-                _fresh_s = max(600.0, float(self._poll_interval_s()) * 2.0)
+                _fresh_s = max(45.0, float(self._poll_interval_s()) * 1.5)
             except Exception:
-                _fresh_s = 600.0
+                _fresh_s = 45.0
             # Komunikacia OK = aspon jedno zariadenie ma cerstve live data so spravou o uspechu
             for sid, item in (self.live_data or {}).items():
                 msg = str(item.get('status_msg', ''))
@@ -1820,11 +1876,16 @@ class SolarBackgroundService:
                         comm_ok_any = True
                         break
             
-            # --- DETEKCIA PORUCHY ---
+            # --- DETEKCIA PORUCHY: az po 30 s bez komunikacie so SmartLoggerom ---
             if any_device and not comm_ok_any:
                 self.comm_fail_count += 1
+                if self.comm_fail_since <= 0:
+                    self.comm_fail_since = now_ts
+                    self.log_to_terminal(
+                        f"[FAIL-SAFE] Výpadok komunikácie so SmartLoggerom — čakám {int(self.comm_fail_seconds)} s pred núdzovým režimom"
+                    )
             else:
-                if self.comm_fail_count >= self.comm_fail_threshold:
+                if self.failsafe_active and comm_ok_any:
                     # PORUCHA SKONCILA -> obnovime stav ako bol pred nou
                     self.log_to_terminal("[FAIL-SAFE] Komunikácia obnovená — obnovujem pôvodný stav regulácie")
                     restored = self.last_good_state or self.snapshot
@@ -1832,18 +1893,26 @@ class SolarBackgroundService:
                     self.failsafe_active = False
                     self.failsafe_reason = ''
                 self.comm_fail_count = 0
+                self.comm_fail_since = 0.0
+                if comm_ok_any and self._devices_status_cache != 'online':
+                    self._set_devices_status('online')
                 # Pri zdravej komunikacii si periodicky ukladame zdravy stav (max 1x / 5 min)
                 if comm_ok_any and now_ts - float(self.last_good_state.get('ts', 0) or 0) > 300:
                     self._save_last_good_state()
                     self.last_good_state = self._load_last_good_state()
             
-            # --- AKTIVACIA STRAZE (100% VYKON) ---
-            if not self.failsafe_active and any_device and self.comm_fail_count >= self.comm_fail_threshold:
+            # --- AKTIVACIA STRAZE (OFFLINE + 100% VYKON, BEZ REBOOTU) ---
+            _comm_down_s = (now_ts - self.comm_fail_since) if self.comm_fail_since > 0 else 0.0
+            if (not self.failsafe_active and any_device
+                    and _comm_down_s >= self.comm_fail_seconds):
                 self.failsafe_active = True
-                self.failsafe_reason = f'Žiadna komunikácia so zariadeniami ({self.comm_fail_count}x za sebou)'
+                self.failsafe_reason = f'Žiadna komunikácia so zariadeniami ({int(_comm_down_s)} s)'
                 self.snapshot = self._save_snapshot()
                 self.last_good_state = self._load_last_good_state()
-                self.log_to_terminal(f"[FAIL-SAFE] 🚨 AKTIVOVANÝ: {self.failsafe_reason} — nastavujem 100% výkon")
+                self._set_devices_status('offline')
+                self.log_to_terminal(
+                    f"[FAIL-SAFE] 🚨 AKTIVOVANÝ: {self.failsafe_reason} — stav OFFLINE, nastavujem 100% výkon"
+                )
             
             # --- V 100% REZIME: kazdych 60 s opakovane zapis 100% na vsetky zariadenia ---
             if self.failsafe_active and now_ts - self.failsafe_last_write >= 60:
@@ -1885,14 +1954,14 @@ class SolarBackgroundService:
             self.log_to_terminal(f"[FAIL-SAFE] Watchdog chyba: {eW}")
 
     def _poll_interval_s(self):
-        """Ako casto sa pytame SmartLoggera / striedaca (predvolene 5 min)."""
+        """Ako casto sa pytame SmartLoggera / striedaca (predvolene 30 s)."""
         try:
             rows = db_execute("SELECT value FROM system_settings WHERE key = 'poll_interval_s'")
             if rows and str(rows[0]['value']).strip():
                 return max(30, int(float(rows[0]['value'])))
         except Exception:
             pass
-        return 300
+        return 30
 
     def _live_snapshot(self):
         """Plocha kopla stavu (bez vnorenych objektov) na porovnanie zmien."""

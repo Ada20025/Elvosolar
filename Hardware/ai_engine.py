@@ -142,11 +142,17 @@ class OktePriceService:
 
     def __init__(self):
         self.lock = threading.Lock()
+        # Kedy sa naposledy nepodarilo stiahnut ceny pre dany den.
+        # Zajtrajsie ceny OKTE sa zverejnuju pocas dna -> skusame ich priebezne,
+        # ale nie pri kazdom 15 s cykle.
+        self._miss_cache = {}
 
     def fetch_prices_for_day(self, day_str: str) -> list[float]:
         cached = self._load_from_db(day_str)
         if cached and len(cached) >= 24:
             return cached
+        if time.time() - float(self._miss_cache.get(day_str, 0) or 0) < 600:
+            return []
 
         url = f"{self.API_URL}?deliveryDayFrom={day_str}&deliveryDayTo={day_str}"
         headers = {
@@ -167,12 +173,10 @@ class OktePriceService:
         except Exception as e:
             print(f"[OKTE SERVICE] Varovanie: Zlyhalo sťahovanie cien z OKTE ({day_str}): {e}")
 
-        fallback = [
-            75.0, 70.0, 68.0, 65.0, 68.0, 85.0, 110.0, 135.0,
-            120.0, 95.0, 80.0, 70.0, 65.0, 60.0, 75.0, 90.0,
-            115.0, 145.0, 160.0, 140.0, 115.0, 95.0, 85.0, 78.0
-        ]
-        return fallback
+        # Ziadne vymyslene ceny: ked OKTE neodpovie, vrat prazdny zoznam.
+        # (Fake 24 hodnot sa inak tvari ako realna cena a zajtrajsie data chybaju.)
+        self._miss_cache[day_str] = time.time()
+        return []
 
     def get_schedule_for_today_and_tomorrow(self) -> dict:
         now = datetime.now()
@@ -180,9 +184,9 @@ class OktePriceService:
         tomorrow_str = (now + timedelta(days=1)).strftime("%Y-%m-%d")
 
         today_prices = self.fetch_prices_for_day(today_str)
-        tomorrow_prices = []
-        if now.hour >= 13:
-            tomorrow_prices = self.fetch_prices_for_day(tomorrow_str)
+        # Zajtrajsie ceny skusame pocas celeho dna (OKTE ich zverejnuje
+        # nepravidelne, casto pred 13:00). Miss-cache brani opakovanym requestom.
+        tomorrow_prices = self.fetch_prices_for_day(tomorrow_str)
 
         today_hourly = self._to_hourly_prices(today_prices)
         tomorrow_hourly = self._to_hourly_prices(tomorrow_prices) if tomorrow_prices else []

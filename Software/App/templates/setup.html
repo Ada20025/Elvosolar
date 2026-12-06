@@ -27,10 +27,11 @@
         .indicator-step { height: 4px; transition: all 0.3s ease; }
         .indicator-step.active { background: linear-gradient(90deg, #06b6d4, #3b82f6); box-shadow: 0 0 8px rgba(6,182,212,0.4); }
         .indicator-step.done { background: linear-gradient(90deg, #10b981, #06b6d4); }
+        html, body { max-width: 100%; overflow-x: hidden; }
         .slider-viewport { overflow: hidden; width: 100%; position: relative; min-height: 200px; transition: height 0.4s ease; }
         .slider-container { display: flex; width: 700%; transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1); align-items: flex-start; }
         .slide .button-group { position: relative; z-index: 10; }
-        .slide { width: 14.2857%; flex-shrink: 0; }
+        .slide { width: 14.2857%; flex-shrink: 0; min-width: 0; }
         @keyframes scanPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(6,182,212,0.4); } 50% { box-shadow: 0 0 20px 4px rgba(6,182,212,0.2); } }
         @keyframes foundGlow { 0% { box-shadow: 0 0 0 0 rgba(16,185,129,0.6); } 50% { box-shadow: 0 0 25px 8px rgba(16,185,129,0.3); } 100% { box-shadow: 0 0 10px 2px rgba(16,185,129,0.1); } }
         @keyframes successBounce { 0% { transform: scale(0.8); opacity: 0; } 50% { transform: scale(1.05); } 100% { transform: scale(1); opacity: 1; } }
@@ -287,22 +288,14 @@
                             <h2 class="text-lg font-extrabold text-white">Pripojenie k lokálnej sieti</h2>
                             <p class="text-xs text-slate-400">Zvoľte typ pripojenia pre jednotku CM5.</p>
                         </div>
-                        <div class="grid grid-cols-3 gap-2">
-                            <label class="cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-3 text-center block" id="lblEth">
-                                <input type="radio" name="netType" id="netTypeEth" value="eth" checked class="sr-only" onchange="toggleNetType('eth')">
-                                <span class="block text-xs font-bold text-white">Ethernet</span>
-                                <span class="text-[9px] text-slate-400 block mt-0.5">Kábel RJ45</span>
-                            </label>
-                            <label class="cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-3 text-center block" id="lblWifi">
-                                <input type="radio" name="netType" id="netTypeWifi" value="wifi" class="sr-only" onchange="toggleNetType('wifi')">
-                                <span class="block text-xs font-bold text-white">Wi-Fi</span>
-                                <span class="text-[9px] text-slate-400 block mt-0.5">Bezdrôtovo</span>
-                            </label>
-                            <label class="cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-3 text-center block" id="lblSim">
-                                <input type="radio" name="netType" id="netTypeSim" value="sim" class="sr-only" onchange="toggleNetType('sim')">
-                                <span class="block text-xs font-bold text-white">SIM karta</span>
-                                <span class="text-[9px] text-slate-400 block mt-0.5">LTE modem</span>
-                            </label>
+                        <div class="space-y-2">
+                            <button type="button" id="netTypeBtn" onclick="cycleNetType()" class="w-full bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition shadow-lg hover:opacity-95 cursor-pointer">🔌 ETHERNET (RJ45)</button>
+                            <div id="netTypeNote" class="text-[9px] text-slate-400 leading-relaxed text-center">Hlavné pripojenie Ethernet; Wi-Fi ako záloha, ak je dostupná.</div>
+                            <div class="hidden">
+                                <input type="radio" name="netType" id="netTypeEth" value="eth" checked onchange="toggleNetType('eth')">
+                                <input type="radio" name="netType" id="netTypeWifi" value="wifi" onchange="toggleNetType('wifi')">
+                                <input type="radio" name="netType" id="netTypeSim" value="sim" onchange="toggleNetType('sim')">
+                            </div>
                         </div>
                         
                         <div id="wifiInputs" class="hidden space-y-3">
@@ -326,7 +319,9 @@
                             <div class="space-y-2 pt-1">
                                 <button type="button" id="btnWifiTest" onclick="testWifiOverCable()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-extrabold text-[11px] py-3 rounded-xl transition border border-slate-700 uppercase tracking-wide cursor-pointer">📶 OVERIŤ WI-FI</button>
                                 <div id="wifiTestResult" class="hidden text-[11px] font-bold leading-relaxed rounded-xl p-3 border"></div>
-                                <p class="text-[9px] text-slate-500 leading-relaxed">CM5 sa pripojí k tejto sieti a pošle späť, či pripojenie naozaj funguje (SSID + IP).<br><strong class="text-amber-300/90">Po Wi-Fi ešte nasleduje skúška 1/2, skúška 2/2 a dokončenie.</strong></p>
+                                <p class="text-[9px] text-slate-500 leading-relaxed">CM5 sa pripojí k tejto sieti a pošle späť, či pripojenie naozaj funguje (SSID + IP + typ zabezpečenia).
+                                    <strong class="text-cyan-300/90">WPA2-Personal aj WPA3-Personal (aj kombinovaná WPA2/WPA3) idú automaticky</strong> — CM5 vyskúša PSK aj SAE. Otvorená sieť ide bez hesla, WEP tiež. WPA2/WPA3-Enterprise potrebuje údaje z IT.
+                                    <br><strong class="text-amber-300/90">Po Wi-Fi ešte nasleduje skúška 1/2, skúška 2/2 a dokončenie.</strong></p>
                             </div>
                         </div>
 
@@ -451,8 +446,7 @@
                             <div class="grid grid-cols-3 gap-2">
                                 <label class="cursor-pointer bg-slate-900 border-2 border-cyan-500 rounded-xl p-2.5 text-center block transition hover:border-cyan-400" id="lblConnTcp">
                                     <input type="radio" name="smartConnType" id="connTypeTcp" value="tcp" checked class="sr-only" onchange="switchSmartConnType('tcp')">
-                                    <span class="block text-xs font-extrabold text-white">🌐 Modbus TCP</span>
-                                    <span class="text-[9px] text-cyan-400 block mt-0.5">LAN / Wi-Fi</span>
+                                    <span class="block text-xs font-extrabold text-white whitespace-nowrap">🌐 Modbus TCP (LAN / Wi-Fi)</span>
                                 </label>
                                 <label class="cursor-pointer bg-slate-900 border-2 border-slate-800 rounded-xl p-2.5 text-center block transition hover:border-cyan-400" id="lblConnRtu">
                                     <input type="radio" name="smartConnType" id="connTypeRtu" value="rtu" class="sr-only" onchange="switchSmartConnType('rtu')">
@@ -606,7 +600,6 @@
                                 </div>
                                 <p class="text-[10px] text-slate-400 ml-7">Ak nepoužívate LAN: V <strong class="text-white">Settings → Comm. Param. → RS485</strong> nechajte <strong class="text-white">9600 · 8 · None · 1</strong> a kábel pripojte priamo do CM5. Adresa je <strong class="text-white">205</strong> — CM5 ju použije automaticky.</p>
                             </div>
-                        </div>
 
                         <!-- HUAWEI SUN2000 NÁVOD -->
                         <div id="sun2000Guide" class="hidden space-y-4">
@@ -669,57 +662,6 @@
                             <div class="flex justify-between font-semibold">
                                 <span class="text-slate-400">Aktívne ID striedačov:</span>
                                 <strong id="repActiveSlaves" class="text-yellow-400 font-bold">Vyhľadávam...</strong>
-                            </div>
-                        </div>
-                        <!-- AKO BUDE SYSTÉM FUNGOVAŤ -->
-                        <div class="p-4 bg-gradient-to-br from-indigo-950/60 to-slate-950 rounded-2xl border border-indigo-900/40 space-y-3">
-                            <div class="flex items-center gap-2">
-                                <span class="w-6 h-6 rounded-lg bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center text-xs">🔄</span>
-                                <span class="text-[11px] font-extrabold text-white uppercase tracking-wider">Ako bude systém fungovať</span>
-                            </div>
-
-                            <div class="space-y-2.5">
-                                <div class="flex items-start gap-2.5">
-                                    <span class="w-5 h-5 rounded-full bg-emerald-600 text-white text-[9px] font-black flex items-center justify-center flex-shrink-0 mt-0.5">1</span>
-                                    <div class="flex-1">
-                                        <div class="text-[11px] font-bold text-white">Meranie dát zo zariadenia</div>
-                                        <div class="text-[10px] text-slate-400 leading-relaxed">CM5 sa každých 15 minút automaticky pýta striedača (alebo SmartLoggera) na výkon, stav batérie a teplotu — cez Modbus TCP (LAN) alebo RS485 kábel.</div>
-                                    </div>
-                                </div>
-
-                                <div class="flex items-start gap-2.5">
-                                    <span class="w-5 h-5 rounded-full bg-cyan-600 text-white text-[9px] font-black flex items-center justify-center flex-shrink-0 mt-0.5">2</span>
-                                    <div class="flex-1">
-                                        <div class="text-[11px] font-bold text-white">Odosielanie do cloudu</div>
-                                        <div class="text-[10px] text-slate-400 leading-relaxed">Zmerané dáta CM5 posiela na server elvocontrol.elvosolar.sk, kde sa ukladajú do databázy. Vidíš ich v aplikácii v reálnom čase — na mobile aj počítači.</div>
-                                    </div>
-                                </div>
-
-                                <div class="flex items-start gap-2.5">
-                                    <span class="w-5 h-5 rounded-full bg-purple-600 text-white text-[9px] font-black flex items-center justify-center flex-shrink-0 mt-0.5">3</span>
-                                    <div class="flex-1">
-                                        <div class="text-[11px] font-bold text-white">Chytrá optimalizácia OKTE</div>
-                                        <div class="text-[10px] text-slate-400 leading-relaxed">Systém porovnáva aktuálnu cenu elektriny (OKTE spot trh) so stavom batérie. Keď je energia lacná — nabíja. Keď drahá — šetrí a predáva. Nastaviteľné v Riadení.</div>
-                                    </div>
-                                </div>
-
-                                <div class="flex items-start gap-2.5">
-                                    <span class="w-5 h-5 rounded-full bg-amber-600 text-white text-[9px] font-black flex items-center justify-center flex-shrink-0 mt-0.5">4</span>
-                                    <div class="flex-1">
-                                        <div class="text-[11px] font-bold text-white">Ovládanie a notifikácie</div>
-                                        <div class="text-[10px] text-slate-400 leading-relaxed">Z appky môžeš kedykoľvek prepínať režimy, relé a režim dovolenky. Pri poruche alebo odpojení zariadenia ti príde email aj notifikácia do appky.</div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="pt-1 flex items-center justify-center gap-1.5 flex-wrap">
-                                <span class="px-2 py-1 rounded-lg bg-slate-900/80 border border-slate-800 text-[8px] font-mono text-slate-400">Zariadenie</span>
-                                <span class="text-slate-600 text-[9px]">→</span>
-                                <span class="px-2 py-1 rounded-lg bg-cyan-950/60 border border-cyan-900/60 text-[8px] font-mono text-cyan-400">CM5 box</span>
-                                <span class="text-slate-600 text-[9px]">→</span>
-                                <span class="px-2 py-1 rounded-lg bg-indigo-950/60 border border-indigo-900/60 text-[8px] font-mono text-indigo-400">Cloud</span>
-                                <span class="text-slate-600 text-[9px]">→</span>
-                                <span class="px-2 py-1 rounded-lg bg-emerald-950/60 border border-emerald-900/60 text-[8px] font-mono text-emerald-400">Appka</span>
                             </div>
                         </div>
 
@@ -855,6 +797,7 @@
                 loadBrands();
                 selectCableType(2);
 
+                applySlideLayout();
                 goToSlide(0);
                 detectCableConnection();
                 checkWebSerialSupport();
@@ -1358,7 +1301,7 @@
         // (CM5 sa po zapnutí samo zaregistruje svojím serialom)
         async function discoverCm5Serial(devId) {
             if (window._cm5Serial) return window._cm5Serial;
-            for (let i = 0; i < 6; i++) {
+            for (let i = 0; i < 2; i++) {
                 try {
                     const r = await fetch('/api/user/devices', {credentials: 'same-origin'});
                     const d = await r.json();
@@ -1370,7 +1313,7 @@
                         }
                     }
                 } catch (e) { /* retry */ }
-                await new Promise(r => setTimeout(r, 2000));
+                await new Promise(r => setTimeout(r, 600));
             }
             return '';
         }
@@ -1388,162 +1331,194 @@
             }
         }
 
+        // fetch s tvrdým timeoutom + čitateľnou chybou — skúška 2 nesmie nikdy "ticho" zlyhať
+        async function elvoFetchJson(url, opts, timeoutMs) {
+            const ms = timeoutMs || 15000;
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, ms);
+            try {
+                const r = await fetch(url, Object.assign({ credentials: 'same-origin' }, opts || {}, { signal: ctrl.signal }));
+                const txt = await r.text();
+                let data = null;
+                try { data = JSON.parse(txt); } catch (e) { data = null; }
+                if (!data || typeof data !== 'object') {
+                    const clean = (txt || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+                    return { http: r.status, data: { status: 'error', message: 'HTTP ' + r.status + ' — server nevrátil JSON. ' + clean } };
+                }
+                if (!r.ok && data.status !== 'error') {
+                    data = { status: 'error', message: data.message || ('HTTP ' + r.status) };
+                }
+                return { http: r.status, data: data };
+            } catch (e) {
+                const msg = (e && e.name === 'AbortError')
+                    ? 'server neodpovedal do ' + Math.round(ms / 1000) + ' s'
+                    : (e && e.message ? e.message : 'chyba siete');
+                return { http: 0, data: { status: 'error', message: msg } };
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
         async function _runWebPowerTestInner() {
             const btn = document.getElementById('btnTestSmartlogger');
             const resultBox = document.getElementById('verifyResult');
             const scanStatus = document.getElementById('scanStatus');
             const confirmRow = document.getElementById('testConfirmRow');
             const pct = parseFloat(document.getElementById('testPowerInput').value);
-            const serial = window._cm5Serial || '';
-            // Zariadenie sa ZAPÍŠE do cloud DB TERAZ (pred skúškou 2) — musí existovať, aby vedelo prijať príkaz cez WiFi
-            const devId = await ensureCloudDevice();
-            // bez kábla: doplň serial CM5 z cloudu, aby príkaz trafil správny riadok
-            if (devId && !window._cm5Serial) { await discoverCm5Serial(devId); }
 
-            if (isNaN(pct) || pct < 0 || pct > 100) {
-                resultBox.classList.remove('hidden');
-                resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
-                resultBox.innerHTML = 'Zadaj hodnotu od 0 do 100 (%).';
-                return;
-            }
-            if (!devId) {
-                resultBox.classList.remove('hidden');
-                resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300 space-y-1';
-                resultBox.innerHTML = '✗ Nepodarilo sa zapísať zariadenie do databázy — skúška 2 nemôže bežať.' +
-                    (window._claimError ? '<div class="text-[10px] mt-1">Dôvod: ' + window._claimError + '</div>' : '') +
-                    '<div class="text-[10px] mt-1">Skontroluj internet a prihlásenie, potom skús znova. (Detaily v konzole F12)</div>';
-                return;
-            }
-            btn.disabled = true;
-            const origHtml = btn.innerHTML;
-            btn.innerHTML = '⏳ POSIELAM CEZ WEB...';
+            // 1) OKAMŽITÁ ODOZVA — klik musí byť vidieť hneď, ešte pred sieťou
+            confirmRow.classList.add('hidden');
             resultBox.classList.remove('hidden');
             resultBox.className = 'text-xs rounded-xl p-3 bg-slate-950/80 border border-cyan-500/30 text-cyan-300';
-            resultBox.innerHTML = 'Skúška 2/2 (web): posielam ' + pct + ' % cez cloud do CM5 (WiFi) → CM5 zapisuje na SmartLogger cez LAN...';
+            resultBox.innerHTML = '<div id="webStep">Skúška 2/2 (web): pripravujem zariadenie v cloud DB…</div>';
+            const step = (txt) => { const el = document.getElementById('webStep'); if (el) el.textContent = txt; };
+            const fail = (html) => {
+                resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300 space-y-1';
+                resultBox.innerHTML = html;
+                setSlLed('error', 'skúška 2 zlyhala');
+            };
+
+            if (isNaN(pct) || pct < -100 || pct > 100) {
+                fail('<div>Zadaj hodnotu od −100 do 100 (%) — rovnaký rozsah ako skúška 1.</div>');
+                return;
+            }
+
+            const origHtml = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '⏳ POSIELAM CEZ WEB...';
             setSlLed('sending', 'posielam cez web…');
             try {
-                const r = await fetch('/api/device/' + devId + '/set-power', {
-                    method: 'POST', credentials: 'same-origin',
+                // 2) zariadenie musí existovať v cloud DB (inak CM5 nemá odkiaľ príkaz vziať)
+                let devId = await ensureCloudDevice();
+                if (devId && !window._cm5Serial) {
+                    step('Hľadám serial CM5 v cloud DB…');
+                    await discoverCm5Serial(devId);
+                }
+                if (!devId) {
+                    fail('<div>✗ Nepodarilo sa zapísať zariadenie do databázy — skúška 2 nemôže bežať.</div>' +
+                        (window._claimError ? '<div class="text-[10px] mt-1">Dôvod: ' + window._claimError + '</div>' : '') +
+                        '<div class="text-[10px] mt-1">Skontroluj internet a prihlásenie, potom skús znova. (Detaily v konzole F12)</div>');
+                    return;
+                }
+
+                const sendCmd = () => elvoFetchJson('/api/device/' + devId + '/set-power', {
+                    method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-Elvo-Setup': '1' },
                     body: JSON.stringify({ pct: pct, serial: window._cm5Serial || '' })
-                });
-                const d = await r.json();
-                btn.disabled = false; btn.innerHTML = origHtml;
-                if (d.status === 'success') {
-                    // STAVOVY RETAZEC: Odoslane -> Prijate -> Vykonane (viditelny priamy prehlad)
-                    const chainEl = () => {
-                        const st = {
-                            sent:     ['⏳', 'Odoslané do cloudu', 'text-cyan-300'],
-                            received: ['📡', 'Prijaté — CM5 si vyzdvihol príkaz', 'text-blue-300'],
-                            success:  ['✅', 'Vykonané — zápis na SmartLogger prebehol', 'text-emerald-400'],
-                            error:    ['❌', 'Chyba vykonania', 'text-rose-400'],
-                        };
-                        return st;
-                    };
-                    resultBox.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-1';
-                    resultBox.innerHTML =
-                        '<div id="stSent" class="flex items-center gap-2"><span>⏳</span><span class="text-cyan-300 font-semibold">Odoslané do cloudu</span></div>' +
-                        '<div id="stReceived" class="flex items-center gap-2 opacity-30"><span>📡</span><span class="text-blue-300 font-semibold">Prijaté — CM5 si vyzdvihol príkaz</span></div>' +
-                        '<div id="stExecuted" class="flex items-center gap-2 opacity-30"><span>✅</span><span class="text-emerald-400 font-semibold">Vykonané — zápis na SmartLogger</span></div>' +
-                        '<div class="text-[10px] text-slate-400 mt-1">Príkaz ' + pct + ' % ide cez WiFi do CM5 → CM5 zapisuje cez LAN na SmartLogger...</div>';
-                    // POLLING: CM5 po zápise pošle výsledok do cloudu → my ho vyzdvihneme (max 30 s)
-                    let confirmed = null;
-                    let receivedShown = false;
-                    for (let i = 0; i < 20; i++) {
-                        await new Promise(r => setTimeout(r, 1000));
-                        try {
-                            const rr = await fetch('/api/device/' + devId + '/last-cmd-result?serial=' + encodeURIComponent(window._cm5Serial || ''), {credentials: 'same-origin'});
-                            const rd = await rr.json();
-                            if (rd.status === 'success' && rd.result && rd.result.at) {
-                                const at = new Date(rd.result.at).getTime();
-                                // berieme len čerstvý výsledok (posledných 60 s)
-                                if (Date.now() - at < 60000) {
-                                    // LIVE status: prijaté (kym nie je vykonané)
-                                    if (!receivedShown && (rd.result.status === 'received')) {
-                                        receivedShown = true;
-                                        const rec = document.getElementById('stReceived');
-                                        if (rec) { rec.classList.remove('opacity-30'); rec.querySelector('span').textContent = '📡'; }
-                                    }
-                                    // po 'received' cakaj na 'success'/'error' (nie sent/received ako finálny)
-                                    if (rd.result.status === 'success' || rd.result.status === 'error') { confirmed = rd.result; break; }
+                }, 20000);
+
+                step('Odosielam príkaz ' + pct + ' % do CM5 (WiFi)…');
+                const cmdStartedAt = Date.now();
+                let res = await sendCmd();
+                // riadok mohol byť medzitým zmazaný z DB (Vymazať z DB) → založ ho znova a skús raz
+                if (res.http === 404) {
+                    step('Zariadenie chýba v DB — zakladám znova…');
+                    window._setupDeviceId = null;
+                    window._cloudDeviceEnsured = false;
+                    const again = await ensureCloudDevice();
+                    if (again) { devId = again; res = await sendCmd(); }
+                }
+                const d = res.data;
+
+                if (d.status !== 'success') {
+                    fail('<div>✗ Web príkaz zlyhal: ' + (d.message || 'neznáma chyba') + '</div>' +
+                        '<div class="text-[10px] mt-1">CM5 musí mať WiFi (krok 3) a bežať. Prípadne dokonči setup a otestuj z dashboarde.</div>');
+                    return;
+                }
+
+                // STAVOVY RETAZEC: Odoslane -> Prijate -> Vykonane (viditelny priamy prehlad)
+                resultBox.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-1';
+                resultBox.innerHTML =
+                    '<div id="stSent" class="flex items-center gap-2"><span>⏳</span><span class="text-cyan-300 font-semibold">Odoslané do cloudu</span></div>' +
+                    '<div id="stReceived" class="flex items-center gap-2 opacity-30"><span>📡</span><span class="text-blue-300 font-semibold">Prijaté — CM5 si vyzdvihol príkaz</span></div>' +
+                    '<div id="stExecuted" class="flex items-center gap-2 opacity-30"><span>✅</span><span class="text-emerald-400 font-semibold">Vykonané — zápis na SmartLogger</span></div>' +
+                    '<div id="stWait" class="text-[10px] text-slate-400 mt-1">Príkaz ' + pct + ' % ide cez WiFi do CM5 → CM5 zapisuje cez LAN na SmartLogger... (0 s)</div>';
+
+                // POLLING: CM5 po zápise pošle výsledok do cloudu → my ho vyzdvihneme
+                // RÝCHLO: každých 300 ms, max 10 s (CM5 príkaz vyzdvihne do ~5 s)
+                let receivedShown = false;
+                const POLL_MS = 300;
+                const POLL_MAX_S = 10;
+                const pollResult = async (maxSec) => {
+                    const deadline = Date.now() + maxSec * 1000;
+                    while (Date.now() < deadline) {
+                        await new Promise(r => setTimeout(r, POLL_MS));
+                        const w = document.getElementById('stWait');
+                        if (w) w.textContent = 'Čakám na potvrdenie z CM5… ' + ((Date.now() - cmdStartedAt) / 1000).toFixed(1) + ' s';
+                        const rr = await elvoFetchJson('/api/device/' + devId + '/last-cmd-result?serial=' + encodeURIComponent(window._cm5Serial || ''), {}, 3000);
+                        const rd = rr.data;
+                        if (rd && rd.status === 'success' && rd.result && rd.result.at) {
+                            const at = new Date(rd.result.at).getTime();
+                            // berieme len výsledok pre tento príkaz (nie starý z minulosti)
+                            if (at >= cmdStartedAt - 5000) {
+                                if (!receivedShown && rd.result.status === 'received') {
+                                    receivedShown = true;
+                                    const rec = document.getElementById('stReceived');
+                                    if (rec) rec.classList.remove('opacity-30');
                                 }
+                                if (rd.result.status === 'success' || rd.result.status === 'error') return rd.result;
                             }
-                        } catch (e) { /* retry */ }
-                    }
-                    // Ak dorazilo len "received" bez finalneho — skus este raz krat
-                    if (!confirmed && receivedShown) {
-                        for (let i = 0; i < 10; i++) {
-                            await new Promise(r => setTimeout(r, 1000));
-                            try {
-                                const rr2 = await fetch('/api/device/' + devId + '/last-cmd-result?serial=' + encodeURIComponent(window._cm5Serial || ''), {credentials: 'same-origin'});
-                                const rd2 = await rr2.json();
-                                if (rd2.status === 'success' && rd2.result && (rd2.result.status === 'success' || rd2.result.status === 'error')) {
-                                    const at2 = new Date(rd2.result.at).getTime();
-                                    if (Date.now() - at2 < 90000) { confirmed = rd2.result; break; }
-                                }
-                            } catch (e) { /* retry */ }
                         }
                     }
-                    if (confirmed && confirmed.status === 'success') {
-                        const rb = confirmed.readback_pct !== null && confirmed.readback_pct !== undefined ? confirmed.readback_pct : '?';
-                        setSlLed('ok', rb + ' % v SmartLogere');
-                        const og = confirmed.original_pct !== null && confirmed.original_pct !== undefined ? confirmed.original_pct : null;
-                        if (og !== null && (window._origPct === null || window._origPct === undefined)) window._origPct = og;
-                        resultBox.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-1';
-                        resultBox.innerHTML =
-                            '<div class="flex items-center gap-2"><span>⏳</span><span class="text-cyan-300">Odoslané do cloudu</span></div>' +
-                            '<div class="flex items-center gap-2"><span>📡</span><span class="text-blue-300">Prijaté — CM5 si vyzdvihol príkaz</span></div>' +
-                            '<div class="flex items-center gap-2"><span>✅</span><span class="text-emerald-400 font-bold">Vykonané — SmartLogger vrátil ' + rb + ' %</span></div>' +
-                            (og !== null ? '<div class="text-[10px] text-slate-400 mt-1">Pôvodná hodnota: ' + og + ' % (tú vráť späť na konci).</div>' : '') +
-                            '<div class="text-[10px] text-slate-400 mt-1">Over aj v Enspire a potvrď:</div>';
-                    } else if (confirmed) {
-                        setSlLed('error', 'CM5 nezapísal');
-                        resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300 space-y-1';
-                        resultBox.innerHTML = '✗ CM5 NEDOKÁZAL zapísať: ' + (confirmed.message || 'neznáma chyba') +
-                            '<div class="text-[10px] mt-1">Skontroluj LAN kábel CM5 ↔ SmartLogger a IP v kroku 4.</div>';
-                        confirmRow.classList.add('hidden');
-                        return;
-                    } else {
-                        setSlLed('error', 'bez potvrdenia');
-                        resultBox.className = 'text-xs rounded-xl p-3 bg-amber-950/40 border border-amber-500/40 text-amber-300 space-y-1';
-                        resultBox.innerHTML = '⚠ Potvrdenie od CM5 nedorazilo do 20 s.' +
-                            '<div class="text-[10px] mt-1">Box príkaz nepotvrdil — skontroluj, či beží a má internet. Ak sa hodnota v Enspire ZMENILA, klikni ANO.</div>' +
-                            '<div id="cm5diag" class="text-[10px] text-slate-400 mt-1"></div>';
-                        // DIAGNOSTIKA: ozvalo sa CM5 cloudu? akym serialom? caka prikaz?
-                        fetch('/api/device/' + devId + '/cm5-status', {credentials: 'same-origin'})
-                            .then(r => r.json())
-                            .then(s => {
-                                const el = document.getElementById('cm5diag');
-                                if (!el || s.status !== 'success') return;
-                                const lp = s.last_poll || {};
-                                const at = lp.at ? new Date(lp.at).getTime() : 0;
-                                const ago = at ? Math.round((Date.now() - at) / 1000) : null;
-                                el.innerHTML =
-                                    'Diagnostika: CM5 sa cloudu ozvalo ' +
-                                    (ago === null ? 'zatiaľ NIKDY' : 'naposledy pred ' + ago + ' s') +
-                                    (lp.serial ? ' so serialom „' + lp.serial + '“ (' + (lp.result || '?') + ')' : '') +
-                                    ' · riadok v DB má serial „' + (s.device_serial || '(prázdny)') + '“' +
-                                    ' · čakajúci príkaz: ' + (s.pending_command ? 'áno' : 'NIE');
-                            })
-                            .catch(() => {});
-                    }
-                    refreshActualState(confirmed).catch(() => {});
-                    confirmRow.classList.remove('hidden');
-                    // Restore tlačidlo aj po skúške 2 (ak poznáme pôvodnú hodnotu)
-                    if (window._origPct !== null && window._origPct !== undefined) {
-                        const rr = document.getElementById('restoreRow');
-                        if (rr) rr.classList.remove('hidden');
-                    }
+                    return null;
+                };
+                const confirmed = await pollResult(POLL_MAX_S);
+
+                if (confirmed && confirmed.status === 'success') {
+                    const rb = confirmed.readback_pct !== null && confirmed.readback_pct !== undefined ? confirmed.readback_pct : '?';
+                    setSlLed('ok', rb + ' % v SmartLogere');
+                    const og = confirmed.original_pct !== null && confirmed.original_pct !== undefined ? confirmed.original_pct : null;
+                    if (og !== null && (window._origPct === null || window._origPct === undefined)) window._origPct = og;
+                    resultBox.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-1';
+                    resultBox.innerHTML =
+                        '<div class="flex items-center gap-2"><span>⏳</span><span class="text-cyan-300">Odoslané do cloudu</span></div>' +
+                        '<div class="flex items-center gap-2"><span>📡</span><span class="text-blue-300">Prijaté — CM5 si vyzdvihol príkaz</span></div>' +
+                        '<div class="flex items-center gap-2"><span>✅</span><span class="text-emerald-400 font-bold">Vykonané — SmartLogger vrátil ' + rb + ' %</span></div>' +
+                        (og !== null ? '<div class="text-[10px] text-slate-400 mt-1">Pôvodná hodnota: ' + og + ' % (tú vráť späť na konci).</div>' : '') +
+                        '<div class="text-[10px] text-slate-400 mt-1">Over aj v Enspire a potvrď:</div>';
+                } else if (confirmed) {
+                    setSlLed('error', 'CM5 nezapísal');
+                    resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300 space-y-1';
+                    resultBox.innerHTML = '✗ CM5 NEDOKÁZAL zapísať: ' + (confirmed.message || 'neznáma chyba') +
+                        '<div class="text-[10px] mt-1">Skontroluj LAN kábel CM5 ↔ SmartLogger a IP v kroku 4.</div>';
+                    confirmRow.classList.add('hidden');
+                    return;
                 } else {
-                    setSlLed('error', 'príkaz zlyhal');
-                    resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
-                    resultBox.innerHTML = '✗ Web príkaz zlyhal: ' + (d.message || 'neznáma chyba') +
-                        '<div class="text-[10px] mt-1">CM5 musí mať WiFi (krok 3) a bežať. Prípadne dokonči setup a otestuj z dashboarde.</div>';
+                    setSlLed('error', 'bez potvrdenia');
+                    resultBox.className = 'text-xs rounded-xl p-3 bg-amber-950/40 border border-amber-500/40 text-amber-300 space-y-1';
+                    resultBox.innerHTML = '⚠ Potvrdenie od CM5 nedorazilo do 10 s.' +
+                        '<div class="text-[10px] mt-1">Box príkaz nepotvrdil — skontroluj, či beží a má internet. Ak sa hodnota v Enspire ZMENILA, klikni ANO.</div>' +
+                        '<div id="cm5diag" class="text-[10px] text-slate-400 mt-1"></div>';
+                    // DIAGNOSTIKA: ozvalo sa CM5 cloudu? akym serialom? caka prikaz?
+                    elvoFetchJson('/api/device/' + devId + '/cm5-status', {}, 8000)
+                        .then(r => {
+                            const el = document.getElementById('cm5diag');
+                            const s = r.data;
+                            if (!el || !s || s.status !== 'success') return;
+                            const lp = s.last_poll || {};
+                            const at = lp.at ? new Date(lp.at).getTime() : 0;
+                            const ago = at ? Math.round((Date.now() - at) / 1000) : null;
+                            el.innerHTML =
+                                'Diagnostika: CM5 sa cloudu ozvalo ' +
+                                (ago === null ? 'zatiaľ NIKDY' : 'naposledy pred ' + ago + ' s') +
+                                (lp.serial ? ' so serialom „' + lp.serial + '“ (' + (lp.result || '?') + ')' : '') +
+                                ' · riadok v DB má serial „' + (s.device_serial || '(prázdny)') + '“' +
+                                ' · čakajúci príkaz: ' + (s.pending_command ? 'áno' : 'NIE');
+                        })
+                        .catch(() => {});
+                }
+                refreshActualState(confirmed).catch(() => {});
+                confirmRow.classList.remove('hidden');
+                // Restore tlačidlo aj po skúške 2 (ak poznáme pôvodnú hodnotu)
+                if (window._origPct !== null && window._origPct !== undefined) {
+                    const rr2 = document.getElementById('restoreRow');
+                    if (rr2) rr2.classList.remove('hidden');
                 }
             } catch (e) {
-                btn.disabled = false; btn.innerHTML = origHtml;
-                resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
-                resultBox.innerHTML = '✗ Chyba siete: ' + e.message;
+                fail('<div>✗ Chyba pri skúške 2: ' + (e && e.message ? e.message : e) + '</div>');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
             }
         }
 
@@ -1597,7 +1572,7 @@
                         const startedAt = Date.now();
                         let confirmed = null;
                         for (let i = 0; i < 14; i++) {
-                            await new Promise(res => setTimeout(res, 1000));
+                            await new Promise(res => setTimeout(res, 300));
                             try {
                                 const rr2 = await fetch('/api/device/' + devId + '/last-cmd-result?serial=' + encodeURIComponent(window._cm5Serial || ''), {credentials: 'same-origin'});
                                 const rd2 = await rr2.json();
@@ -1859,18 +1834,38 @@
         }
 
         // VÝŠKA VIEWPORTU = výška aktívneho slide-u (meraná spoľahlivo — aj po načítaní fontov/Tailwindu)
+        function getWizardSlides() {
+            const slider = document.getElementById("sliderContainer");
+            if (!slider) return [];
+            return Array.from(slider.children).filter(el => el.classList && el.classList.contains('slide'));
+        }
+
+        // Šírka krokov sa ráta z reálneho počtu slide-ov — layout tak ostane celý viditeľný
+        function applySlideLayout() {
+            const slider = document.getElementById("sliderContainer");
+            const slides = getWizardSlides();
+            if (!slider || !slides.length) return;
+            const count = slides.length;
+            slider.style.width = (count * 100) + '%';
+            slides.forEach(s => {
+                s.style.flex = `0 0 ${100 / count}%`;
+                s.style.width = (100 / count) + '%';
+            });
+        }
+
         function syncViewportHeight() {
             try {
                 const slider = document.getElementById("sliderContainer");
                 const viewport = slider ? slider.parentElement : null;
-                const activeSlide = slider ? slider.children[currentStep] : null;
+                const slides = getWizardSlides();
+                const activeSlide = slides[currentStep] || null;
                 if (viewport && activeSlide && activeSlide.scrollHeight > 0) {
                     viewport.style.height = activeSlide.scrollHeight + 'px';
                 }
             } catch (e) { /* fallback — ostane pôvodná výška */ }
         }
         window.addEventListener('load', syncViewportHeight);
-        window.addEventListener('resize', syncViewportHeight);
+        window.addEventListener('resize', () => { applySlideLayout(); syncViewportHeight(); });
         if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncViewportHeight);
         setInterval(syncViewportHeight, 1200); // bezpečná sieť — vždy sa prispôsobí reálnemu obsahu
 
@@ -1879,7 +1874,8 @@
             currentStep = slideIndex;
             showValidationError(null);
             const slider = document.getElementById("sliderContainer");
-            const slideCount = (slider && slider.children.length) ? slider.children.length : 7;
+            applySlideLayout();
+            const slideCount = getWizardSlides().length || 7;
             const translatePercent = slideIndex * (100 / slideCount);
             slider.style.transform = `translateX(-${translatePercent}%)`;
             syncViewportHeight();
@@ -2157,6 +2153,13 @@
 
         // === OVERENIE KONFIGURACIE PO SKUSKE 2 (Wi-Fi / Ethernet / SIM) ===
         let configCheckNetType = 'eth';
+        function closeConfigCheck() {
+            const box = document.getElementById('configCheckResult');
+            if (box) box.classList.add('hidden');
+            const wrap = document.getElementById('configCheckBox');
+            if (wrap) wrap.classList.add('hidden');
+            goToSlide(5);
+        }
         function showConfigCheckBox() {
             const box = document.getElementById('configCheckBox');
             if (!box) return;
@@ -2239,15 +2242,9 @@
                         (piEnd.ago === null ? ' (cloud sa mu neozval ani raz — chyba internet/Wi-Fi)' : ' (naposledy sa ozval pred ' + piEnd.ago + ' s)') +
                         ' — skontroluj internet (pri Wi-Fi správne heslo) a či box beží.';
                 } else if (res.status === 'success') {
-                    box.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300';
-                    box.innerHTML = '✅ Konfigurácia funguje: ' + (res.message || 'zariadenie potvrdilo pripojenie') + '<div class="text-[10px] text-slate-400 mt-1">Odpoveď prišla priamo zo zariadenia.</div>';
-                    // Overenie prešlo — obrazovka sa zavrie a vráti sa na finálny krok
-                    setTimeout(function () {
-                        box.classList.add('hidden');
-                        const wrap = document.getElementById('configCheckBox');
-                        if (wrap) wrap.classList.add('hidden');
-                        goToSlide(5);
-                    }, 1600);
+                    box.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-2';
+                    box.innerHTML = '✅ Konfigurácia funguje: ' + (res.message || 'zariadenie potvrdilo pripojenie') + '<div class="text-[10px] text-slate-400 mt-1">Odpoveď prišla priamo zo zariadenia.</div>' +
+                        '<button type="button" onclick="closeConfigCheck()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-extrabold text-xs py-2.5 rounded-xl transition cursor-pointer border border-slate-700">Zatvoriť</button>';
                 } else {
                     box.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
                     box.innerHTML = '✗ Konfigurácia nefunguje: ' + (res.message || 'zariadenie hlási chybu') + '<div class="text-[10px] text-slate-400 mt-1">Oprav pripojenie a over to znova.</div>';
@@ -2276,11 +2273,26 @@
             goToSlide(2); 
         }
 
+        const NET_TYPE_LABELS = {
+            eth: { btn: '🔌 ETHERNET (RJ45)', note: 'Hlavné pripojenie Ethernet; Wi-Fi ako záloha, ak je dostupná.' },
+            wifi: { btn: '📶 WI-FI', note: 'Wi-Fi — dáta sa odošlú 3× do cloud sync (jedna možnosť pripojenia).' },
+            sim: { btn: '📱 SIM / LTE', note: 'SIM karta bez PIN kódu v slote.' }
+        };
+        function cycleNetType() {
+            const order = ['eth', 'wifi', 'sim'];
+            const current = (document.querySelector('input[name="netType"]:checked') || {}).value || 'eth';
+            const next = order[(order.indexOf(current) + 1) % order.length];
+            const r = document.getElementById('netType' + next.charAt(0).toUpperCase() + next.slice(1));
+            if (r) { r.checked = true; }
+            toggleNetType(next);
+        }
         function toggleNetType(type) {
             document.getElementById("wifiInputs").classList.toggle("hidden", type !== "wifi");
-            document.getElementById("lblEth").className = type === 'eth' ? "cursor-pointer bg-blue-950/30 border-2 border-cyan-500 rounded-xl p-3 text-center block" : "cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-3 text-center block";
-            document.getElementById("lblWifi").className = type === 'wifi' ? "cursor-pointer bg-blue-950/30 border-2 border-cyan-500 rounded-xl p-3 text-center block" : "cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-3 text-center block";
-            document.getElementById("lblSim").className = type === 'sim' ? "cursor-pointer bg-blue-950/30 border-2 border-cyan-500 rounded-xl p-3 text-center block" : "cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-3 text-center block";
+            const btn = document.getElementById("netTypeBtn");
+            const note = document.getElementById("netTypeNote");
+            if (btn && NET_TYPE_LABELS[type]) btn.textContent = NET_TYPE_LABELS[type].btn;
+            if (note && NET_TYPE_LABELS[type]) note.textContent = NET_TYPE_LABELS[type].note;
+            if (type === 'wifi') scanWifiNetworks();
         }
 
         function togglePasswordVisibility(inputId, buttonIconId) {
@@ -2439,10 +2451,9 @@ const cat = document.getElementById('categorySelect');
                 document.getElementById('wifiSsidManual')?.focus();
                 return false;
             }
+            // otvorené siete heslo nemajú — box si to overí sám a vráti presnú chybu
             if (!pass) {
-                show('bg-rose-950/40 border-rose-500/40 text-rose-300', '✕ Zadaj heslo k Wi-Fi sieti.');
-                document.getElementById('wifiPass')?.focus();
-                return false;
+                show('bg-slate-950/80 border-cyan-500/30 text-cyan-300', 'Bez hesla (otvorená sieť) — overujem…');
             }
             if (selectedTransport !== 'SERIAL' || !activeSerialPort) {
                 show('bg-amber-950/40 border-amber-500/40 text-amber-300', '🔌 Pripoj CM5 cez USB kábel — overenie Wi-Fi ide káblom do boxu.');
@@ -2460,10 +2471,15 @@ const cat = document.getElementById('categorySelect');
                 await writer.write(enc.encode(JSON.stringify({ cmd: 'wifi_test', ssid: ssid, password: pass }) + '\n'));
                 writer.releaseLock();
 
-                const r = await readBoxResponse(60000, ['wifi_test_result'], (m) => {
-                    if (m && m.cmd === 'wifi_test_ack') {
+                const r = await readBoxResponse(75000, ['wifi_test_result'], (m) => {
+                    if (!m) return;
+                    if (m.cmd === 'wifi_test_ack') {
                         show('bg-slate-950/80 border-cyan-500/30 text-cyan-300',
-                            '✓ CM5 údaje prijal — pripájam sa k sieti „' + ssid + '“ (môže to trvať 20–40 s)…');
+                            '✓ CM5 údaje prijal — pripájam sa k sieti „' + ssid + '“ (skúšam WPA2 aj WPA3)…');
+                    } else if (m.cmd === 'wifi_test_progress') {
+                        show('bg-slate-950/80 border-cyan-500/30 text-cyan-300',
+                            '⏳ ' + (m.message || 'Pripájam…') +
+                            '<div class="text-[10px] text-slate-400 mt-1">CM5 skúša šifrovanie siete „' + ssid + '“.</div>');
                     }
                 });
                 if (!r) {
@@ -2471,16 +2487,20 @@ const cat = document.getElementById('categorySelect');
                         '⚠ Zariadenie neodpovedalo do 60 s. Skontroluj, či je CM5 zapnuté a či máš správny kábel — alebo over Wi-Fi až po zápise konfigurácie.');
                 } else if (r.ok) {
                     const ip = r.ip ? (' · IP ' + r.ip) : '';
+                    const modeMap = {'wpa-psk': 'WPA2-Personal', 'sae': 'WPA3-Personal',
+                                     'open': 'otvorená sieť', 'wep': 'WEP'};
+                    const mode = modeMap[r.key_mgmt] || '';
                     window._wifiVerified = true;
                     window._wifiVerifiedSsid = (r.active_ssid || ssid);
+                    window._wifiVerifiedMode = r.key_mgmt || '';
                     show('bg-emerald-950/40 border-emerald-500/50 text-emerald-300',
-                        '✅ Wi-Fi pripojená: ' + (r.active_ssid || ssid) + ip +
+                        '✅ Wi-Fi pripojená: ' + (r.active_ssid || ssid) + ip + (mode ? (' · ' + mode) : '') +
                         '<div class="text-[10px] text-slate-400 mt-1">Potvrdilo priamo zariadenie CM5.</div>');
                 } else {
                     window._wifiVerified = false;
                     show('bg-rose-950/40 border-rose-500/40 text-rose-300',
                         '✗ Wi-Fi sa nepripojila: ' + (r.message || r.error || 'neznáma chyba') +
-                        '<div class="text-[10px] text-slate-400 mt-1">Skontroluj názov siete a heslo (pozor na veľké/malé písmená).</div>');
+                        '<div class="text-[10px] text-slate-400 mt-1">WPA2-Personal aj WPA3-Personal (aj kombinovaná WPA2/WPA3) skúša CM5 sám, rovnako WEP a otvorené siete — skontroluj názov a heslo (veľké/malé písmena). WPA2/WPA3-Enterprise potrebuje meno aj heslo z IT.</div>');
                 }
             } catch (e) {
                 show('bg-rose-950/40 border-rose-500/40 text-rose-300', '✗ ' + (e && e.message ? e.message : 'Overenie zlyhalo.'));

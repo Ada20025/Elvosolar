@@ -87,7 +87,7 @@ class InverterSetupRequest(BaseModel):
 
 class WifiConnectRequest(BaseModel):
     ssid: str
-    password: str
+    password: str = ""   # otvorena siet heslo nema
 
 class LedRequest(BaseModel):
     # mode: off | flashlight | white | color
@@ -596,6 +596,24 @@ def api_save_smartlogger():
                    ('smartlogger_ip', ip))
     cursor.execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)",
                    ('smartlogger_port', str(port)))
+    # Rovnaku IP zapis aj do devices — odtial ju cita meraci cyklus.
+    # Predtym ostala v devices stara IP a box sa pripajal na nu, hoci
+    # v nastaveniach bola uz nova (192.168.8.10).
+    try:
+        cursor.execute("SELECT id FROM devices LIMIT 1")
+        _row_dev = cursor.fetchone()
+        if _row_dev:
+            _cols = [r[1] for r in cursor.execute("PRAGMA table_info(devices)").fetchall()]
+            _sets, _vals = [], []
+            if 'smartlogger_ip' in _cols:
+                _sets.append('smartlogger_ip = ?'); _vals.append(ip)
+            if 'smartlogger_port' in _cols:
+                _sets.append('smartlogger_port = ?'); _vals.append(int(port) or 502)
+            if _sets:
+                _vals.append(_row_dev[0])
+                cursor.execute("UPDATE devices SET " + ', '.join(_sets) + " WHERE id = ?", _vals)
+    except Exception:
+        pass
     
     conn.commit()
     conn.close()
@@ -1519,9 +1537,22 @@ def cloud_sync_loop():
         pass
 
     _net_heal_counter = 0
+    _wifi_retry_counter = 0
     while True:
         time.sleep(5)  # kazdych 5 sekund poll
         _net_heal_counter += 1
+        _wifi_retry_counter += 1
+        if _wifi_retry_counter % 12 == 0:  # raz za minutu: WiFi vypadla -> skus znovu
+            try:
+                _wifi_res = SystemService.ensure_wifi_connected()
+                _wifi_state = str(_wifi_res.get('status') or '')
+                if _wifi_state == 'connected' and _wifi_res.get('profile'):
+                    log_message(f"[WIFI] Obnovene pripojenie: {_wifi_res.get('ssid') or '?'} ({_wifi_res.get('profile')})")
+                elif _wifi_state == 'error' and _wifi_retry_counter % 60 == 0:
+                    log_message(f"[WIFI] WiFi nie je pripojena, skusam znova kazdu minutu: {_wifi_res.get('message') or ''}")
+            except Exception as _e_wifi:
+                if _wifi_retry_counter % 60 == 0:
+                    log_message(f"[WIFI] Kontrola WiFi zlyhala: {_e_wifi}")
         if _net_heal_counter % 36 == 0:  # raz za ~3 minúty: skontroluj route konflikt
             try:
                 from serial_config_service import heal_default_route
@@ -1553,13 +1584,29 @@ def cloud_sync_loop():
                                 _sn_alive = str(_sn_rows[0]['smartlogger_sn'] or '')
                         except Exception:
                             _sn_alive = ""
-                    # SmartLogger žije? (SN sa čítá každých 5 min; 15 min tolerancia)
+                    # SmartLogger žije? Rozhoduje cerstva komunikacia, nie stara SN:
+                    #  1) uspesne citanie SN za poslednych 15 min, alebo
+                    #  2) cerstve live_data so statusom "SmartLogger online".
+                    # Predtym sa pri prazdnom _sn_ok_ts pouzila stara SN z DB,
+                    # takze box hlasil "online", hoci logger bol odpojeny.
                     _sl_ok = False
                     try:
+                        _now_poll = time.time()
                         _sn_ts = float(getattr(bg_service, '_sn_ok_ts', 0) or 0)
-                        _sl_ok = (time.time() - _sn_ts) < 900 if _sn_ts else bool(_sn_alive)
+                        if _sn_ts and (_now_poll - _sn_ts) < 900:
+                            _sl_ok = True
+                        else:
+                            for _it in (getattr(bg_service, 'live_data', {}) or {}).values():
+                                _msg = str(_it.get('status_msg', ''))
+                                _ts = float(_it.get('_ts', 0) or 0)
+                                _fresh = (_now_poll - _ts) < 600
+                                if _fresh and ('SmartLogger online' in _msg
+                                               or ('Akt' in _msg and 'pripojenie' in _msg)
+                                               or 'Via SmartLogger' in _msg):
+                                    _sl_ok = True
+                                    break
                     except Exception:
-                        _sl_ok = bool(_sn_alive)
+                        _sl_ok = False
                     resp = requests.post(CLOUD_SERVER_URL + "/api/cm5/poll",
                         json={"serial": serial_num, "smartlogger_sn": _sn_alive, "smartlogger_ok": _sl_ok},
                         timeout=15, verify=False)
@@ -2066,7 +2113,9 @@ def cloud_sync_loop():
                 # RESET: vycistenie lokalnej databazy (cloud riadok je uz zmazany adminom)
                 try:
                     wiped = []
-                    for _t in ["telemetry", "ai_profiles", "ai_learning_state", "ai_energy_plan",
+                    # 'devices' MUSI byt v zozname — bez toho ostalo zariadenie
+                    # v lokalnej DB CM5 aj po zmazani v cloud DB.
+                    for _t in ["telemetry", "devices", "ai_profiles", "ai_learning_state", "ai_energy_plan",
                                "ai_decision_logs", "ai_custom_rules", "okte_prices_cache",
                                "third_party_devices", "notifications", "system_notifications"]:
                         try:
@@ -2074,6 +2123,12 @@ def cloud_sync_loop():
                             wiped.append(_t)
                         except Exception:
                             pass
+                    # Zariadenie sa vrati do setup rezimu (caka na novy setup)
+                    try:
+                        db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('is_claimed', '0')")
+                        wiped.append("is_claimed=0")
+                    except Exception:
+                        pass
                     try:
                         db_execute("VACUUM")
                     except Exception:
@@ -2435,9 +2490,9 @@ threading.Thread(target=_start_solar_loop, daemon=True).start()
 
 # ─── STAV SVETLA (3 LED) PODĽA REÁLNEHO STAVU SYSTÉMU ─────────────────────
 UPDATE_STAGE_FILE = "/tmp/elvo_update_stage.json"
-# Merací cyklus beží každých 300 s, takže 90 s bola príliš krátka tolerancia —
-# LED potom blikala červeno (bus_error), aj keď TCP zápisy prechádzali.
-LED_BUS_TIMEOUT_S = 360
+# Merací cyklus beží každých 30 s; 60 s tolerancia znamená, že červená
+# (bus_error) sa rozsvieti až pri reálnom výpadku SmartLoggera, nie medzi pollmi.
+LED_BUS_TIMEOUT_S = 60
 
 
 def _read_update_stage():
@@ -2476,9 +2531,9 @@ def resolve_led_state():
         return "update_" + stage
     errors = getattr(bg_service, "active_errors", {}) or {}
     if errors.get("INTERNET"):
-        # Úspešný cloud sync za posledné 3 min je dôkaz, že internet funguje —
+        # Úspešný cloud sync za posledných 90 s je dôkaz, že internet funguje —
         # TCP test na 8.8.8.8 môže zlyhať pri routovaní cez LAN na SmartLogger.
-        _cloud_ok = (time.time() - float(getattr(bg_service, "last_cloud_ok", 0) or 0)) < 900
+        _cloud_ok = (time.time() - float(getattr(bg_service, "last_cloud_ok", 0) or 0)) < 90
         if not _cloud_ok:
             return "net_error"
     live = getattr(bg_service, "live_data", {}) or {}
@@ -2529,7 +2584,7 @@ def _led_note(state):
             return ('WiFi/internet: ' + str(_e.get('INTERNET') or 'cloud neodpovedá')
                     + (' | cloud: ' + _cs if _cs else '') + (' | ' + _ls if _ls else ''))
         if state == 'bus_error':
-            return 'SmartLogger/Modbus neodpovedá (posledný kontakt > 360 s)'
+            return 'SmartLogger/Modbus neodpovedá (posledný kontakt > 60 s)'
         if state == 'inverter_fault':
             return 'striedač hlási poruchu (fault)'
         if state == 'warn':

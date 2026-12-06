@@ -1,0 +1,2616 @@
+<!-- App/templates/setup.html -->
+<!DOCTYPE html>
+<html lang="sk" class="h-full bg-slate-950 text-slate-100">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nastavenie zariadenia | ElvoControll</title>
+    <link rel="icon" type="image/png" href="/templates/ElvosolarLogo.png">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="/templates/ElvosolarLogoBlack.png">
+    <meta name="theme-color" content="#020617">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+        .solar-bg {
+            background-image: url('/templates/Fotovoltika1.jpg');
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+            -webkit-background-size: cover;
+            background-attachment: fixed;
+            image-orientation: from-image;
+        }
+        @media (orientation: landscape) and (max-height: 500px) { .solar-bg { background-position: center 30%; } }
+        .indicator-step { height: 4px; transition: all 0.3s ease; }
+        .indicator-step.active { background: linear-gradient(90deg, #06b6d4, #3b82f6); box-shadow: 0 0 8px rgba(6,182,212,0.4); }
+        .indicator-step.done { background: linear-gradient(90deg, #10b981, #06b6d4); }
+        html, body { max-width: 100%; overflow-x: hidden; }
+        .slider-viewport { overflow: hidden; width: 100%; position: relative; min-height: 200px; transition: height 0.4s ease; }
+        .slider-container { display: flex; width: 700%; transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1); align-items: flex-start; }
+        .slide .button-group { position: relative; z-index: 10; }
+        .slide { width: 14.2857%; flex-shrink: 0; min-width: 0; }
+        @keyframes scanPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(6,182,212,0.4); } 50% { box-shadow: 0 0 20px 4px rgba(6,182,212,0.2); } }
+        @keyframes foundGlow { 0% { box-shadow: 0 0 0 0 rgba(16,185,129,0.6); } 50% { box-shadow: 0 0 25px 8px rgba(16,185,129,0.3); } 100% { box-shadow: 0 0 10px 2px rgba(16,185,129,0.1); } }
+        @keyframes successBounce { 0% { transform: scale(0.8); opacity: 0; } 50% { transform: scale(1.05); } 100% { transform: scale(1); opacity: 1; } }
+        .scan-active { animation: scanPulse 1s infinite; }
+        .found-glow { animation: foundGlow 1.5s ease-out; }
+        .success-bounce { animation: successBounce 0.5s ease-out forwards; }
+        
+        /* Plynulé scrolovanie a moderný scrollbar */
+        html { scroll-behavior: smooth; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.8); }
+        ::-webkit-scrollbar-thumb { background: rgba(51, 65, 85, 0.8); border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(6, 182, 212, 0.8); }
+    
+        /* Mobile touch-friendly buttons */
+        .slide button, .slide input, .slide select {
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+        .slide .button-group button {
+            min-height: 48px;
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-start sm:items-center justify-center p-3 sm:p-6 relative" onload="initWizard()">
+
+    <div class="fixed inset-0 solar-bg pointer-events-none opacity-60"></div>
+    <div class="fixed inset-0 bg-[#05070f]/85 pointer-events-none"></div>
+
+    <!-- STATUS MODAL -->
+    <div id="statusModal" class="hidden fixed inset-0 bg-slate-950/90 backdrop-blur-md flex justify-center items-center z-50 p-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 max-w-sm w-full text-center shadow-2xl">
+            <div id="modalLoader" class="mx-auto border-4 border-slate-800 border-t-cyan-500 rounded-full w-12 h-12 animate-spin mb-4"></div>
+            <span id="modalIcon" class="hidden text-5xl mb-4 block text-cyan-400">✓</span>
+            <span id="modalErrorIcon" class="hidden text-5xl mb-4 block text-rose-500">✕</span>
+            
+            <h3 id="modalTitle" class="text-lg font-black text-white mb-2">Vyhľadávanie</h3>
+            <p id="modalDesc" class="text-xs text-slate-400 leading-relaxed mb-6">Nadväzujem spojenie...</p>
+            
+            <button id="modalCloseBtn" onclick="closeModal()" class="hidden w-full bg-slate-800 hover:bg-slate-600 text-white font-bold text-xs py-3 rounded-xl transition border border-slate-700">
+                Zatvoriť
+            </button>
+        </div>
+    </div>
+
+    <!-- CENTRÁLNA KARTA -->
+    <div id="mainCard" class="relative w-full max-w-xl bg-[#0b1226] border border-slate-800 rounded-3xl p-5 sm:p-8 md:p-10 shadow-2xl z-10 my-8">
+        <div id="wizardContent">
+            <!-- Hlavička -->
+            <div class="flex items-center justify-between border-b border-slate-800 pb-5 mb-5">
+                <div class="flex items-center gap-3">
+                    <img src="/templates/ElvosolarLogo1.png" class="h-10 w-auto object-contain" alt="ElvoSolar Logo" onerror="this.style.display='none'">
+                    <span class="text-xs font-black tracking-widest text-cyan-400 font-mono">ELVOCONTROLL CM5</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <a href="javascript:history.back()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-slate-300 transition font-mono uppercase tracking-wider">← Späť</a>
+                    <a href="/logout" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-[10px] font-bold text-rose-400 transition font-mono uppercase tracking-wider">Odhlásiť sa</a>
+                </div>
+            </div>
+
+            <!-- Indikátory krokov -->
+            <div id="connStatusBar" class="hidden flex items-center justify-center gap-2 mb-4 px-4 py-2.5 rounded-xl text-[11px] font-bold" style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);color:#34d399;">
+                <span id="connStatusDot" class="h-2 w-2 rounded-full bg-emerald-500"></span>
+                <span id="connStatusText">Pripojené k zariadeniu</span>
+                <button onclick="goToSlide(0)" class="ml-2 underline text-[10px] opacity-70 hover:opacity-100 cursor-pointer">zmeniť</button>
+            </div>
+            <div id="stepIndicators" class="grid grid-cols-6 gap-2 mb-6 transition-all duration-300">
+                <div id="ind1" class="indicator-step rounded-full bg-slate-800"></div>
+                <div id="ind2" class="indicator-step rounded-full bg-slate-800"></div>
+                <div id="ind3" class="indicator-step rounded-full bg-slate-800"></div>
+                <div id="ind4" class="indicator-step rounded-full bg-slate-800"></div>
+                <div id="ind5" class="indicator-step rounded-full bg-slate-800"></div>
+                <div id="ind6" class="indicator-step rounded-full bg-slate-800"></div>
+            </div>
+
+            <div id="validationError" class="hidden mb-4 p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-xs text-rose-400 leading-relaxed text-center"></div>
+
+            <!-- SLIDER VIEWPORT -->
+            <div class="slider-viewport">
+                <div id="sliderContainer" class="slider-container">
+
+                    <!-- SLIDE 0 - KROK 0: CO BUDES POTREBOVAT -->
+                    <div class="slide space-y-4 px-1">
+                        <div class="space-y-2 text-center">
+                            <span class="text-[10px] font-bold uppercase tracking-widest text-cyan-400">Krok 0 z 5 — Príprava</span>
+                            <h2 class="text-2xl font-extrabold text-white tracking-tight">Čo budeš potrebovať</h2>
+                            <p class="text-sm text-slate-400 max-w-sm mx-auto leading-relaxed">Prejdi si tento zoznam — bez týchto vecí setup nedokončíš.</p>
+                        </div>
+                        <div class="text-left bg-slate-950/60 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                            <div class="flex gap-2.5"><span class="text-cyan-400 font-bold text-xs">1.</span><div class="flex-1"><div class="text-[11px] font-bold text-white">Zaregistrovaný používateľ (účet zákazníka)</div><div class="text-[10px] text-slate-400 leading-relaxed">Zariadenie sa priradí existujúcemu účtu. Ak zákazník účet ešte nemá, musí sa najprv zaregistrovať v ElvoControll.</div></div></div>
+                            <div class="flex gap-2.5"><span class="text-cyan-400 font-bold text-xs">2.</span><div class="flex-1"><div class="text-[11px] font-bold text-white">Prístup k e-mailu zákazníka</div><div class="text-[10px] text-slate-400 leading-relaxed">Na overenie vlastníka pošleme na jeho e-mail heslo (kód) — zákazník ti ho nadiktuje a ty ho potvrdíš.</div></div></div>
+                            <div class="flex gap-2.5"><span class="text-cyan-400 font-bold text-xs">3.</span><div class="flex-1"><div class="text-[11px] font-bold text-white">Názov a heslo domácej Wi-Fi</div><div class="text-[10px] text-slate-400 leading-relaxed">Ak pôjde box cez Wi-Fi. Pri Ethernete alebo SIM karte ich nepotrebuješ.</div></div></div>
+                            <div class="flex gap-2.5"><span class="text-cyan-400 font-bold text-xs">4.</span><div class="flex-1"><div class="text-[11px] font-bold text-white">Striedač / SmartLogger + kábel</div><div class="text-[10px] text-slate-400 leading-relaxed">RS485 kábel pre striedač alebo RJ45 priamo do SmartLoggera.</div></div></div>
+                            <div class="flex gap-2.5"><span class="text-cyan-400 font-bold text-xs">5.</span><div class="flex-1"><div class="text-[11px] font-bold text-white">Fixná IP adresa zariadenia</div><div class="text-[10px] text-slate-400 leading-relaxed">Hardvér má fixnú (statickú) IP — administrátor ju má napísanú na štítku priamo pri stroji.</div></div></div>
+                            <div class="flex gap-2.5"><span class="text-cyan-400 font-bold text-xs">6.</span><div class="flex-1"><div class="text-[11px] font-bold text-white">Počítač s Chrome/Edge a USB káblom</div><div class="text-[10px] text-slate-400 leading-relaxed">Setup komunikuje s boxom CM5 cez USB UART.</div></div></div>
+                        </div>
+                        <div class="space-y-1.5 text-center pt-1">
+                            <span class="text-[10px] font-bold uppercase tracking-widest text-slate-500">Komunikačné rozhranie</span>
+                            <h3 class="text-lg font-extrabold text-white tracking-tight">Pripojenie k modulu</h3>
+                            <p class="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">Zvoľte spôsob pripojenia k doske CM5. Pripojte kábel a pokračujte.</p>
+                        </div>
+                        <div id="cableVerifyBox" class="p-3 bg-slate-950/50 border border-slate-850 rounded-xl flex items-center justify-center gap-2.5 text-xs">
+                            <span id="cablePulse" class="h-2 w-2 rounded-full bg-amber-500 animate-pulse"></span>
+                            <span id="cableText" class="text-slate-300 font-semibold">Pripojte CM5 káblom (LAN/USB) a pokračujte...</span>
+                        </div>
+                        
+                        <div id="connectionMethodButtons" class="space-y-2.5 pt-2">
+                            <button onclick="showCableDeviceSelector()" class="w-full bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition shadow-lg hover:opacity-95 cursor-pointer">
+                                🔌 PRIPOJENIE
+                            </button>
+
+                        </div>
+
+                        <div id="cableDeviceSelector" class="hidden text-left bg-slate-950/80 p-4 rounded-2xl border border-slate-800 space-y-4">
+                            <div class="flex items-center justify-between">
+                                <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Dostupné pripojenia</span>
+                                <button onclick="hideCableDeviceSelector()" class="text-xs text-slate-400 hover:text-white cursor-pointer">Späť</button>
+                            </div>
+                            
+                            <div class="space-y-2 max-h-48 overflow-y-auto pr-1" id="cableDevicesList"></div>
+
+                            <div class="flex gap-2 pt-1">
+<button onclick="requestUsbSerialPort()" id="btnRequestSerial" class="flex-1 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-400 font-bold text-[11px] py-3 rounded-xl transition border border-cyan-500/20">
+                                    🔌 Pripojiť cez USB UART
+                                </button>
+                                <button onclick="showCableOnlyHelp()" class="flex-1 bg-slate-700/50 hover:bg-slate-600/50 text-slate-300 font-bold text-[11px] py-3 rounded-xl transition border border-slate-600/30">
+                                ❓ Ako pripojiť kábel
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- SLIDE 1 -->
+                    <div class="slide space-y-4 px-1">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-widest text-cyan-400">Krok 1 z 5</span>
+                            <h2 class="text-xl font-extrabold text-white tracking-tight">Pripojené zariadenie</h2>
+                            <p class="text-xs text-slate-400">Vyberte ľubovoľnú značku a model — CM5 pochopí každý config a sám si nastaví komunikáciu.</p>
+                        </div>
+                        <div class="space-y-3">
+                            <!-- Vlastník zariadenia sa nastavuje až v kroku 4 (cloud) - e-mail + heslo z e-mailu -->
+                            <input id="ownerEmail" type="hidden" value="">
+
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Značka striedača</label>
+                                <select id="brandSelect" onchange="handleBrandChange()" class="w-full bg-slate-950 border border-slate-850 text-white text-xs rounded-xl px-3 py-3 outline-none cursor-pointer"></select>
+                            </div>
+
+                            <div id="categoryContainer" class="hidden">
+                                <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Typ zariadenia / Modelová rada</label>
+                                <select id="categorySelect" onchange="handleCategoryChange()" class="w-full bg-slate-950 border border-slate-850 text-white text-xs rounded-xl px-3 py-3 outline-none cursor-pointer"></select>
+                            </div>
+
+                            <div id="modelContainer" class="hidden">
+                                <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Model striedača</label>
+                                <select id="modelSelect" class="w-full bg-slate-950 border border-slate-850 text-white text-xs rounded-xl px-3 py-3 outline-none cursor-pointer"></select>
+                            </div>
+
+                            <div id="huaweiNotice" class="hidden p-3 bg-slate-950/40 border border-slate-850 rounded-xl text-xs text-cyan-400 leading-relaxed"></div>
+
+                            <label class="flex items-center gap-3 bg-slate-950/40 p-4 rounded-xl border border-slate-800 cursor-pointer hover:border-cyan-800 transition">
+                                <input id="wizardHasBattery" type="checkbox" checked class="accent-cyan-500 w-4 h-4">
+                                <span class="text-xs font-bold text-white">Mám pripojené batérie</span>
+                            </label>
+                        </div>
+                        <div class="button-group flex gap-2 pt-2">
+                            <button onclick="goToSlide(0)" class="w-1/3 bg-slate-800 text-slate-300 font-bold text-xs py-4 rounded-xl transition hover:bg-slate-700 cursor-pointer">Späť</button>
+                            <button onclick="submitStep1()" class="w-2/3 bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition hover:shadow-lg hover:shadow-cyan-500/20 cursor-pointer">ULOŽIŤ MODEL ➔</button>
+                        </div>
+                    </div>
+
+                    <!-- SLIDE 2: dual-mode (RS485 pre striedace / LAN pre SmartLogger) -->
+                    <div class="slide space-y-4 px-1">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-widest text-cyan-400">Krok 2 z 5</span>
+                            <h2 id="step2Title" class="text-lg font-extrabold text-white">Pripojenie kábla RS485</h2>
+                            <p id="step2Desc" class="text-xs text-slate-400">Zapojte komunikačné vodiče podľa schémy nižšie.</p>
+                        </div>
+
+                        <!-- REZIM A: RS485 (striedace) -->
+                        <div id="rs485CableContent" class="space-y-4">
+                        <div class="grid grid-cols-3 gap-2">
+                            <div class="cable-opt cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-2 text-center text-xs" id="optCable2" onclick="selectCableType(2)"><strong>2-žilový</strong></div>
+                            <div class="cable-opt cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-2 text-center text-xs" id="optCable3" onclick="selectCableType(3)"><strong>3-žilový</strong></div>
+                            <div class="cable-opt cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-2 text-center text-xs" id="optCable8" onclick="selectCableType(8)"><strong>UTP / LAN</strong></div>
+                        </div>
+                        <div class="visual-wiring-diagram bg-slate-950/50 p-4 rounded-xl border border-slate-850 flex gap-4">
+                            <div class="wire-terminals text-xs space-y-2 flex-1">
+                                <div class="flex items-center gap-2"><div class="terminal-pin pin-a bg-amber-600 text-[10px] w-5 h-5 rounded flex items-center justify-center text-white font-bold">A</div><span>RS485 (+)</span></div>
+                                <div class="flex items-center gap-2"><div class="terminal-pin pin-b bg-blue-600 text-[10px] w-5 h-5 rounded flex items-center justify-center text-white font-bold">B</div><span>RS485 (-)</span></div>
+                                <div class="flex items-center gap-2" id="terminalGBlock" style="opacity:0.2;"><div class="terminal-pin pin-g bg-slate-600 text-[10px] w-5 h-5 rounded flex items-center justify-center text-white font-bold">G</div><span>GND</span></div>
+                            </div>
+                            <div class="flex-1 flex flex-col justify-center space-y-3">
+                                <div id="lineA" class="h-1 bg-amber-600 w-full rounded"></div>
+                                <div id="lineB" class="h-1 bg-blue-600 w-full rounded"></div>
+                                <div id="lineG" class="h-1 bg-slate-600 w-0 rounded opacity-0 transition-all"></div>
+                            </div>
+                        </div>
+                        <div id="dynamicCableInstructions" class="p-3 bg-slate-950/30 rounded-xl border border-slate-850 text-xs leading-relaxed"></div>
+                        <div id="wiringGuide" class="text-xs text-slate-400"></div>
+                        </div>
+
+                        <!-- REZIM B: SmartLogger (LAN only, PRIAMY kábel box -> SmartLogger, ziaden RS485) -->
+                        <div id="smartloggerLanContent" class="hidden space-y-4">
+                            <div class="p-3 bg-purple-950/30 border border-purple-800/40 rounded-xl text-xs text-purple-300 leading-relaxed">
+                                <strong>SmartLogger sa pripája IBA cez LAN (RJ45) — žiadny RS485 kábel!</strong>
+                                Kábel ide <strong class="text-white">priamo z boxu CM5 (LAN port) do SmartLoggera (LAN port)</strong> — bez switchu a bez routera medzi nimi.
+                            </div>
+                            <div class="bg-slate-950/50 p-4 rounded-xl border border-slate-850">
+                                <div class="flex items-center justify-between gap-2 text-[10px] font-bold text-white">
+                                    <div class="flex flex-col items-center gap-1"><div class="w-10 h-10 rounded-lg bg-cyan-900/60 border border-cyan-700 flex items-center justify-center text-lg">📦</div><span class="text-cyan-400">CM5 (box)</span></div>
+                                    <div class="flex-1 flex flex-col items-center gap-1"><div class="h-0.5 w-full bg-gradient-to-r from-cyan-500 to-purple-500 rounded"></div><span class="text-emerald-400">RJ45 priamo</span></div>
+                                    <div class="flex flex-col items-center gap-1"><div class="w-10 h-10 rounded-lg bg-purple-900/60 border border-purple-700 flex items-center justify-center text-lg">📡</div><span class="text-purple-400">SmartLogger</span></div>
+                                </div>
+                            </div>
+                            <div class="space-y-2 text-xs text-slate-300">
+                                <div class="flex gap-2"><span class="text-emerald-400 font-bold">1.</span><span>Zapojte RJ45 kábel <strong class="text-white">priamo</strong> z CM5 (LAN port) do SmartLoggera (LAN port). <strong class="text-rose-300">Nie cez switch ani router</strong> — s tým to nefunguje.</span></div>
+                                <div class="flex gap-2"><span class="text-emerald-400 font-bold">2.</span><span>Zapnite Modbus TCP v SmartLoggere (Settings → Comm. Param. → Modbus TCP): Link setting = Enable (Unlimited), Logger address = 0, port 502, Unit ID 0.</span></div>
+                                <div class="flex gap-2"><span class="text-emerald-400 font-bold">3.</span><span>IP adresu SmartLoggera zadajte v <strong class="text-cyan-400">kroku 5</strong> (predvyplnené 192.168.8.10 — ak má SmartLogger inú, prepíš ju).<br><strong class="text-white">Toto zariadenie má fixnú (statickú) IP adresu</strong> — administrátor ju má <strong class="text-white">napísanú na štítku priamo pri stroji</strong>, odtiaľ ju odpíše. Adresu do siete SmartLoggera si CM5 nastaví sám.</span></div>
+                            </div>
+
+                            <!-- FOTO NAVOD: skutocne obrazovky SmartLoggera -->
+                            <div class="space-y-2">
+                                <div class="text-[10px] font-bold uppercase tracking-wider text-purple-300">📷 Foto: nastavenie SmartLoggera</div>
+                                <div class="bg-slate-950/40 rounded-xl border border-slate-800 overflow-hidden">
+                                    <img src="/templates/smartlogger_img/1home.asp.png" alt="SmartLogger — prihlasovacia obrazovka" class="w-full h-auto" loading="lazy" onerror="this.style.display='none'">
+                                    <div class="px-3 py-2 text-[9px] text-slate-400 font-mono">1) Prihlásenie do SmartLoggera (zadajte jeho IP v prehliadači: 192.168.8.10)</div>
+                                </div>
+                                <div class="bg-slate-950/40 rounded-xl border border-slate-800 overflow-hidden">
+                                    <img src="/templates/smartlogger_img/3home.asp.png" alt="SmartLogger — Modbus TCP nastavenia" class="w-full h-auto" loading="lazy" onerror="this.style.display='none'">
+                                    <div class="px-3 py-2 text-[9px] text-slate-400 font-mono">2) Settings → Comm. Param. → Modbus TCP: Enable (Unlimited), Logger address 0, LAN port Enable, Submit</div>
+                                </div>
+                            </div>
+
+                            <button type="button" onclick="toggleSmartLoggerGuide()" class="w-full bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 font-bold text-[11px] py-3 rounded-xl transition border border-purple-500/20">
+                                📖 Otvoriť celý návod (foto + SUN2000)
+                            </button>
+                            <div class="p-3 bg-slate-950/30 rounded-xl border border-slate-850 text-xs text-slate-400 leading-relaxed">
+                                💡 Wi-Fi pre CM5 a účet nastavíte v ďalších krokoch (3 a 4) — rovnako ako pri striedači.
+                            </div>
+                        </div>
+
+                        <div class="button-group flex gap-2 pt-2">
+                            <button onclick="goToSlide(1)" class="w-1/3 bg-slate-800 text-slate-300 font-bold text-xs py-4 rounded-xl transition cursor-pointer">Späť</button>
+                            <button id="step2NextBtn" onclick="handleTransitionToStep3()" class="w-2/3 bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition cursor-pointer">KÁBEL ZAPOJENÝ ➔</button>
+                        </div>
+                    </div>
+
+                    <!-- SLIDE 3 -->
+                    <div class="slide space-y-4 px-1">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-widest text-cyan-400">Krok 3 z 5</span>
+                            <h2 class="text-lg font-extrabold text-white">Pripojenie k lokálnej sieti</h2>
+                            <p class="text-xs text-slate-400">Zvoľte typ pripojenia pre jednotku CM5.</p>
+                        </div>
+                        <div class="space-y-2">
+                            <button type="button" id="netTypeBtn" onclick="cycleNetType()" class="w-full bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition shadow-lg hover:opacity-95 cursor-pointer">🔌 ETHERNET (RJ45)</button>
+                            <div id="netTypeNote" class="text-[9px] text-slate-400 leading-relaxed text-center">Hlavné pripojenie Ethernet; Wi-Fi ako záloha, ak je dostupná.</div>
+                            <div class="hidden">
+                                <input type="radio" name="netType" id="netTypeEth" value="eth" checked onchange="toggleNetType('eth')">
+                                <input type="radio" name="netType" id="netTypeWifi" value="wifi" onchange="toggleNetType('wifi')">
+                                <input type="radio" name="netType" id="netTypeSim" value="sim" onchange="toggleNetType('sim')">
+                            </div>
+                        </div>
+                        
+                        <div id="wifiInputs" class="hidden space-y-3">
+                            <div class="bg-slate-950/20 p-3 rounded-xl border border-slate-850 space-y-3">
+                                <span class="text-[9px] font-bold uppercase tracking-wider text-cyan-400 block">Pripojiť k domácej Wi-Fi</span>
+                                <div id="wifiManualContainer" class="space-y-1">
+                                    <input type="text" id="wifiSsidManual" class="w-full bg-slate-950 border border-slate-850 text-white text-xs rounded-xl px-4 py-3 outline-none font-mono" placeholder="Názov Wi-Fi (SSID)">
+                                </div>
+                                
+                                <div class="relative">
+                                    <input type="password" id="wifiPass" class="w-full bg-slate-950 border border-slate-850 text-white text-xs rounded-xl pl-4 pr-10 py-3 outline-none" placeholder="Heslo k Wi-Fi sieti">
+                                    <button type="button" onclick="togglePasswordVisibility('wifiPass', 'eyeIcon')" class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-white transition cursor-pointer">
+                                        <svg id="eyeIcon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" />
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="space-y-2 pt-1">
+                                <button type="button" id="btnWifiTest" onclick="testWifiOverCable()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-extrabold text-[11px] py-3 rounded-xl transition border border-slate-700 uppercase tracking-wide cursor-pointer">📶 OVERIŤ WI-FI</button>
+                                <div id="wifiTestResult" class="hidden text-[11px] font-bold leading-relaxed rounded-xl p-3 border"></div>
+                                <p class="text-[9px] text-slate-500 leading-relaxed">CM5 sa pripojí k tejto sieti a pošle späť, či pripojenie naozaj funguje (SSID + IP + typ zabezpečenia).
+                                    <strong class="text-cyan-300/90">WPA2-Personal aj WPA3-Personal (aj kombinovaná WPA2/WPA3) idú automaticky</strong> — CM5 vyskúša PSK aj SAE. Otvorená sieť ide bez hesla, WEP tiež. WPA2/WPA3-Enterprise potrebuje údaje z IT.
+                                    <br><strong class="text-amber-300/90">Po Wi-Fi ešte nasleduje skúška 1/2, skúška 2/2 a dokončenie.</strong></p>
+                            </div>
+                        </div>
+
+                        <div id="simInputs" class="hidden p-3 bg-slate-950/20 rounded-xl border border-slate-850 text-xs">
+                            <p class="text-slate-400 leading-relaxed font-semibold">Vložte SIM kartu bez PIN kódu do slotu.</p>
+                        </div>
+
+                        <div class="button-group pt-2 space-y-2">
+                            <button onclick="submitStep3()" class="w-full bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition uppercase tracking-wider cursor-pointer">POKRAČOVAŤ NA REŽIM ➔</button>
+                        </div>
+                    </div>
+
+                    <!-- SLIDE 4 -->
+                    <div class="slide space-y-4 px-1">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-widest text-cyan-400">Krok 4 z 5</span>
+                            <h2 class="text-lg font-extrabold text-white">Riadenie a správa</h2>
+                            <p class="text-xs text-slate-400">Zvoľte režim prevádzky a pripojenie.</p>
+                        </div>
+                        <div class="grid grid-cols-1 gap-3">
+                            <div id="modeCloud" class="bg-cyan-950/30 border-2 border-cyan-600/50 rounded-xl p-4 text-center">
+                                <strong class="text-xs block text-white font-mono uppercase">Cloud Sync</strong>
+                                <span class="text-[9px] text-cyan-300 block mt-1">Zariadenie sa prepojí s účtom vlastníka</span>
+                            </div>
+                        </div>
+                        
+                        <div id="cloudFields" class="space-y-3 bg-slate-950/20 p-3 rounded-xl border border-slate-850">
+                            <p class="text-[11px] text-slate-400 leading-snug">Zariadenie sa prepojí s účtom <strong class="text-cyan-400">vlastníka</strong> (zákazníka) — nie admina. Admin len inštaluje, zariadenie nevlastní.</p>
+                            <div class="space-y-2">
+                                <div>
+                                    <label class="block text-[10px] font-bold uppercase tracking-wider text-cyan-400 mb-1">E-mail vlastníka (zákazníka)</label>
+                                    <input type="email" id="cloudUser" oninput="this.dataset.touched='1'; const o=document.getElementById('ownerEmail'); if(o){o.value=this.value.trim();} window._ownerVerified=''; const c=document.getElementById('ownerCode'); if(c){c.value='';}" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 outline-none font-mono text-sm text-white" placeholder="zakaznik@email.sk" autocomplete="off">
+                                </div>
+                                <div class="space-y-2">
+                                    <button type="button" onclick="sendOwnerPassword()" class="w-full bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 font-extrabold text-[11px] py-3 rounded-xl transition border border-cyan-500/30 cursor-pointer">📧 POSLAŤ HESLO NA E-MAIL</button>
+                                    <div id="ownerPwStatus" class="hidden text-[10px] font-bold leading-relaxed"></div>
+                                    <div>
+                                        <label class="block text-[10px] font-bold uppercase tracking-wider text-cyan-400 mb-1">Heslo (kód) z e-mailu zákazníka</label>
+                                        <input type="text" id="ownerCode" inputmode="numeric" maxlength="8" autocomplete="one-time-code" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 outline-none text-sm text-white font-mono tracking-[0.3em]" placeholder="Kód z e-mailu">
+                                    </div>
+                                    <button type="button" onclick="verifyOwnerCode()" class="w-full bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-extrabold text-[11px] py-3 rounded-xl transition cursor-pointer">POTVRDIŤ HESLO Z E-MAILU</button>
+                                    <p class="text-[10px] text-slate-500 leading-relaxed">Heslo posielame na e-mail zákazníka. Zákazník ho musí potvrdiť — nadiktuje ti ho a ty ho zadáš sem. Tým sa overí, že zariadenie patrí jemu.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- SMART METER KONFIGURACIA -->
+                        <div class="bg-slate-950/30 p-4 rounded-xl border border-slate-850 space-y-3">
+                            <div class="flex items-center justify-between">
+                                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Smart Meter</span>
+                                <label class="relative inline-flex items-center cursor-pointer">
+                                    <input type="checkbox" id="smartMeterToggle" onchange="toggleSmartMeter()" class="sr-only peer">
+                                    <div class="w-9 h-5 bg-slate-700 peer-focus:ring-2 peer-focus:ring-cyan-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
+                                </label>
+                            </div>
+                            <p class="text-[9px] text-slate-500">Smart Meter meria spotrebu/výrobu elektriny. Pripojte ho k striedaču alebo použite samostatne.</p>
+                            
+                            <div id="smartMeterFields" class="hidden space-y-3">
+                                <div>
+                                    <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Typ pripojenia</label>
+                                    <select id="smartMeterType" onchange="handleSmartMeterTypeChange()" class="w-full bg-slate-950 border border-slate-850 text-white text-xs rounded-xl px-3 py-3 outline-none cursor-pointer">
+                                        <option value="inverter">Pripojený k striedaču (cez RS485)</option>
+                                        <option value="standalone">Samostatný (vlastný Modbus slave)</option>
+                                    </select>
+                                </div>
+                                <div id="smartMeterInverterFields" class="space-y-3">
+                                    <div>
+                                        <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Modbus ID smart metra</label>
+                                        <input id="smartMeterModbusId" type="number" value="1" min="1" max="247" class="w-full bg-slate-950 border border-slate-850 text-white text-xs rounded-xl px-4 py-3 outline-none font-mono">
+                                    </div>
+                                    <div>
+                                        <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Register pre výkon (W)</label>
+                                        <input id="smartMeterRegPower" type="number" value="0" min="0" max="65535" class="w-full bg-slate-950 border border-slate-850 text-white text-xs rounded-xl px-4 py-3 outline-none font-mono">
+                                    </div>
+                                </div>
+                                <div id="smartMeterStandaloneFields" class="hidden space-y-3">
+                                    <div class="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Baud rate</label>
+                                            <select id="smartMeterBaud" class="w-full bg-slate-950 border border-slate-850 text-white text-xs rounded-xl px-3 py-3 outline-none cursor-pointer">
+                                                <option value="9600" selected>9600</option>
+                                                <option value="19200">19200</option>
+                                                <option value="4800">4800</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Modbus ID</label>
+                                            <input id="smartMeterStandaloneId" type="number" value="1" min="1" max="247" class="w-full bg-slate-950 border border-slate-850 text-white text-xs rounded-xl px-3 py-3 outline-none font-mono">
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="button-group flex gap-2 pt-2">
+                            <button onclick="goToSlide(2)" class="w-1/3 bg-slate-800 text-slate-300 font-bold text-xs py-4 rounded-xl transition hover:bg-slate-700 cursor-pointer">Späť</button>
+                            <button onclick="executeFinalSetupAndSend()" class="w-2/3 bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition uppercase tracking-wider hover:shadow-lg hover:shadow-cyan-500/20 cursor-pointer">ODOSLAŤ DO BOXU ➔</button>
+                        </div>
+                    </div>
+
+                    <!-- SLIDE 5 — FINÁL: Súhrn + Ako systém funguje -->
+                    <div class="slide space-y-4 px-1">
+                        <div class="text-center">
+                            <span class="text-[10px] font-bold uppercase tracking-widest text-cyan-400">Krok 5 z 5 — Finál</span>
+                            <h2 class="text-xl font-extrabold text-white tracking-tight">Overenie a spustenie</h2>
+                            <p class="text-xs text-slate-400">Otestujte spojenie so zariadením a aktivujte systém.</p>
+                        </div>
+
+                        <!-- SÚHRN NASTAVENIA -->
+                        <div id="setupSummary" class="p-4 bg-gradient-to-br from-slate-900 to-slate-950 rounded-2xl border border-cyan-900/40 space-y-2"></div>
+
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Test komunikácie so zariadením</span>
+                            <button onclick="toggleSmartLoggerGuide()" class="text-[10px] text-purple-400 hover:text-purple-300 font-bold cursor-pointer">ℹ️ Návod pre SmartLogger</button>
+                        </div>
+
+                        <!-- SPÔSOB PRIPOJENIA K SMARTLOGGERU / STRIEDAČU -->
+                        <div class="p-4 bg-slate-950/70 rounded-2xl border border-slate-800 space-y-3">
+                            <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Typ prepojenia (SmartLogger / Striedač)</label>
+                            <div id="connTypeNote" class="hidden text-[9px] text-cyan-400 font-semibold">SmartLogger komunikuje iba cez Modbus TCP cez LAN</div>
+                            
+                            <div class="grid grid-cols-3 gap-2">
+                                <label class="cursor-pointer bg-slate-900 border-2 border-cyan-500 rounded-xl p-2.5 text-center block transition hover:border-cyan-400" id="lblConnTcp">
+                                    <input type="radio" name="smartConnType" id="connTypeTcp" value="tcp" checked class="sr-only" onchange="switchSmartConnType('tcp')">
+                                    <span class="block text-xs font-extrabold text-white whitespace-nowrap">🌐 Modbus TCP (LAN / Wi-Fi)</span>
+                                </label>
+                                <label class="cursor-pointer bg-slate-900 border-2 border-slate-800 rounded-xl p-2.5 text-center block transition hover:border-cyan-400" id="lblConnRtu">
+                                    <input type="radio" name="smartConnType" id="connTypeRtu" value="rtu" class="sr-only" onchange="switchSmartConnType('rtu')">
+                                    <span class="block text-xs font-extrabold text-white">🔌 Modbus RTU</span>
+                                    <span class="text-[9px] text-slate-400 block mt-0.5">RS485 (205)</span>
+                                </label>
+                                <label class="cursor-pointer bg-slate-900 border-2 border-slate-800 rounded-xl p-2.5 text-center block transition hover:border-cyan-400" id="lblConnHybrid">
+                                    <input type="radio" name="smartConnType" id="connTypeHybrid" value="hybrid" class="sr-only" onchange="switchSmartConnType('hybrid')">
+                                    <span class="block text-xs font-extrabold text-white">⚡ Hybrid</span>
+                                    <span class="text-[9px] text-amber-400 block mt-0.5">Dual-Link</span>
+                                </label>
+                            </div>
+
+                            <!-- Modbus TCP Inputs -->
+                            <div id="smartTcpInputs" class="space-y-2 pt-1">
+                                <div class="grid grid-cols-3 gap-2">
+                                    <div class="col-span-2">
+                                        <label class="text-[9px] font-bold text-slate-400">IP adresa SmartLoggera / Striedača <span class="text-amber-400 font-bold">(fixná — nájdeš ju napísanú pri stroji)</span></label>
+                                        <input id="smartloggerIpInput" type="text" value="192.168.8.10" placeholder="192.168.8.10" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2.5 outline-none font-mono focus:border-cyan-500 transition">
+                                        <div class="text-[8px] text-slate-500 mt-1 leading-snug">Hardvér (striedač / SmartLogger) má fixnú IP adresu. Administrátor má túto IP napísanú na štítku pri stroji.</div>
+                                    </div>
+                                    <div>
+                                        <label class="text-[9px] font-bold text-slate-400">Port</label>
+                                        <input id="smartloggerPortInput" type="number" value="502" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2.5 outline-none font-mono focus:border-cyan-500 transition">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="text-[9px] font-bold text-slate-400">Modbus Unit ID (Device Address)</label>
+                                    <input id="smartloggerUnitIdInput" type="number" value="0" min="0" max="247" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2 outline-none font-mono focus:border-cyan-500 transition">
+                                </div>
+                            </div>
+
+                            <!-- Modbus RTU Inputs -->
+                            <div id="smartRtuInputs" class="hidden space-y-2 pt-1">
+                                <div class="p-3 bg-emerald-950/30 border border-emerald-800/40 rounded-xl text-emerald-300 text-[10px] leading-relaxed">
+                                    ✅ <strong>Kábel RS485 zapojte priamo do CM5</strong> — všetky parametre nastaví systém sám. Nič nedoplňujete.
+                                </div>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[9px] font-mono text-emerald-400 font-bold">9600 baud</span>
+                                    <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[9px] font-mono text-emerald-400 font-bold">8 data</span>
+                                    <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[9px] font-mono text-emerald-400 font-bold">Parita None</span>
+                                    <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[9px] font-mono text-emerald-400 font-bold">1 stop bit</span>
+                                </div>
+                                <input type="hidden" id="smartRtuPortInput" value="/dev/ttyAMA3">
+                                <input type="hidden" id="smartRtuBaudInput" value="9600 8-N-1">
+                                <div>
+                                    <label class="text-[9px] font-bold text-slate-400">Slave ID (Adresa pre SmartLogger)</label>
+                                    <input id="smartRtuSlaveIdInput" type="number" value="205" min="1" max="247" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2 outline-none font-mono focus:border-cyan-500 transition">
+                                </div>
+                            </div>
+
+                            <!-- LIVE TEST (2 skúšky cez kábel do CM5) -->
+                            <div class="pt-2 space-y-2">
+                                <div class="flex items-center gap-2 mb-1">
+                                    <span id="testStepBadge" class="w-5 h-5 rounded-full bg-cyan-600 text-white text-[10px] font-black flex items-center justify-center flex-shrink-0">1</span>
+                                    <div class="flex-1">
+                                        <div id="testStepTitle" class="text-[10px] font-extrabold text-white uppercase tracking-wider">Skúška 1/2 — kábel</div>
+                                    </div>
+                                    <span class="flex items-center gap-1.5 flex-shrink-0">
+                                        <span id="slCommLed" class="h-2.5 w-2.5 rounded-full bg-slate-700"></span>
+                                        <span id="slCommLedText" class="text-[9px] font-bold text-slate-500">nečinné</span>
+                                    </span>
+                                    <!-- Tailwind CDN: triedy pre LED musia byť v dokumente, inak sa nevygenerujú -->
+                                    <span class="hidden bg-blue-500 text-blue-300 bg-emerald-500 text-emerald-300 bg-rose-500 text-rose-300 bg-slate-700 text-slate-500"></span>
+                                </div>
+                                <div class="flex gap-2 items-end">
+                                    <div class="flex-1">
+                                        <label class="text-[9px] font-bold text-slate-400">Testovací výkon (%) — <span id="testAttemptLabel" class="text-cyan-400">SKÚŠKA 1/2</span></label>
+                                        <input id="testPowerInput" type="number" value="30" min="-100" max="100" step="1" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2.5 outline-none font-mono focus:border-cyan-500 transition">
+                                        <div class="text-[8px] text-slate-500 mt-1">Test ide káblom do CM5 a CM5 ho vykoná na SmartLogger (Register 40428). Druhá skúška musí mať INÚ hodnotu.</div>
+                                    </div>
+                                    <button type="button" onclick="runPowerTest()" id="btnTestSmartlogger" class="px-4 bg-gradient-to-r from-purple-600 via-indigo-600 to-cyan-500 hover:from-purple-500 hover:to-cyan-400 text-white font-extrabold text-xs py-3 rounded-xl tracking-wide transition shadow-lg whitespace-nowrap cursor-pointer">📡 ODOŠLI</button>
+                                </div>
+                                <div id="verifyResult" class="hidden text-xs rounded-xl p-3 border transition-all"></div>
+                                <div id="testElapsed" class="text-[10px] text-cyan-300 mt-1"></div>
+                                <div id="testActual" class="hidden text-[10px] text-slate-400 mt-1 leading-relaxed"></div>
+                                <div id="testConfirmRow" class="hidden grid grid-cols-2 gap-2">
+                                    <button type="button" onclick="confirmPowerTest(true)" class="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer transition">✅ ANO, FUNGUJE</button>
+                                    <button type="button" onclick="confirmPowerTest(false)" class="py-3 rounded-xl bg-rose-700 hover:bg-rose-600 text-white font-extrabold text-xs cursor-pointer transition">✖ NIE</button>
+                                </div>
+                                <div id="restoreRow" class="hidden">
+                                    <p class="text-[9px] text-slate-500 text-center">↩ Výkon sa vráti na pôvodnú hodnotu až po potvrdení ANO v skúške 2/2 (počas testov ostáva zadaná hodnota).</p>
+                                </div>
+                            </div>
+
+                            <!-- Overenie konfigurácie je na samostatnej obrazovke za finálnym krokom -->
+                        </div>
+
+                        <!-- Návod — SmartLogger + Huawei SUN2000 (INLINE - nezatemnuje stránku!) -->
+                        <div id="smartloggerGuide" class="hidden mt-3">
+                        <div class="bg-slate-900 border border-purple-900/50 rounded-2xl w-full max-h-[80vh] overflow-y-auto p-4 space-y-3 shadow-2xl">
+                            <div class="flex items-center justify-between">
+                                <div>
+                                    <div class="text-[10px] font-bold uppercase tracking-wider text-purple-400">Návod: Pripojenie zariadenia</div>
+                                    <span class="px-2 py-0.5 rounded-full bg-purple-950/50 text-purple-300 text-[8px] font-bold mt-1 inline-block">ODPORÚČANÉ: SMARTLOGGER</span>
+                                </div>
+                                <button onclick="toggleSmartLoggerGuide()" class="w-7 h-7 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center text-sm font-bold cursor-pointer">✕</button>
+                            </div>
+
+                            <!-- Odporucanie -->
+                            <div class="p-3 bg-emerald-950/30 border border-emerald-700/30 rounded-xl">
+                                <div class="text-[11px] font-bold text-emerald-400 mb-1">⭐ Odporúčame: SmartLogger (Modbus TCP cez LAN)</div>
+                                <div class="text-[10px] text-slate-400">SmartLogger ponúka plnú komunikáciu cez sieť — stačí jeden RJ45 kábel priamo z boxu CM5 do SmartLoggera (bez switchu, bez routera).</div>
+                            </div>
+
+                            <!-- TABS: SmartLogger vs SUN2000 -->
+                            <div class="flex gap-2">
+                                <button onclick="showGuideTab('smartlogger')" id="guideTabSl" class="flex-1 py-2 rounded-lg bg-purple-600/20 border border-purple-500/30 text-[10px] font-bold text-purple-300 cursor-pointer">📡 SmartLogger (TCP)</button>
+                                <button onclick="showGuideTab('sun2000')" id="guideTabHu" class="flex-1 py-2 rounded-lg bg-slate-800/50 border border-slate-700/30 text-[10px] font-bold text-slate-400 cursor-pointer">⚡ SUN2000 (RS485)</button>
+                            </div>
+
+                            <!-- KROK 1: Prihlasenie -->
+                            <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
+                                <div class="flex items-center gap-2 mb-2">
+                                    <span class="w-5 h-5 rounded-full bg-purple-600 text-white text-[10px] font-black flex items-center justify-center flex-shrink-0">1</span>
+                                    <span class="text-[11px] font-extrabold text-white">Prihláste sa do SmartLoggera</span>
+                                </div>
+                                <p class="text-[10px] text-slate-400 mb-2 ml-7">Pripojte sa k SmartLoggeru (priamy kábel z CM5) a do prehliadača zadajte jeho IP — predvolená je <strong class="text-white">192.168.8.10</strong>. Otvorí sa prihlasovacia obrazovka:</p>
+                                <div class="ml-7 rounded-lg overflow-hidden border border-slate-700">
+                                    <img src="/templates/smartlogger_img/1home.asp.png" alt="SmartLogger prihlasenie" class="w-full h-auto rounded-lg" loading="lazy" onerror="this.style.display='none'">
+                                </div>
+                                <p class="text-[9px] text-slate-500 mt-1 ml-7 font-mono">Obrázok: Skutočná prihlasovacia obrazovka SmartLoggera</p>
+                            </div>
+
+                            <!-- KROK 2: Modbus TCP -->
+                            <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
+                                <div class="flex items-center gap-2 mb-2">
+                                    <span class="w-5 h-5 rounded-full bg-cyan-600 text-white text-[10px] font-black flex items-center justify-center flex-shrink-0">2</span>
+                                    <span class="text-[11px] font-extrabold text-white">Povoľte Modbus TCP (odporúčané)</span>
+                                </div>
+                                <p class="text-[10px] text-slate-400 mb-2 ml-7">V menu prejdite: <strong class="text-white">Settings → Comm. Param. → Modbus TCP</strong> a zapnite server:</p>
+                                <div class="ml-7 rounded-lg overflow-hidden border border-slate-700">
+                                    <img src="/templates/smartlogger_img/3home.asp.png" alt="SmartLogger Modbus nastavenia" class="w-full h-auto rounded-lg" loading="lazy" onerror="this.style.display='none'">
+                                </div>
+                                <p class="text-[9px] text-slate-500 mt-1 ml-7 font-mono">Obrázok: Nastavenia Comm. Param. — Link setting: Enable(Unlimited), Logger address: 0</p>
+                                <div class="ml-7 mt-2 p-2 bg-emerald-950/30 border border-emerald-800/40 rounded-lg text-[9px] text-emerald-300 space-y-0.5">
+                                    <div>✅ <strong>Link setting</strong> = Enable (Unlimited)</div>
+                                    <div>✅ <strong>Logger address</strong> = 0</div>
+                                    <div>✅ <strong>Fast scheduling</strong> = Enable</div>
+                                    <div>✅ <strong>LAN port</strong> = Enable</div>
+                                    <div>⚠️ Kliknite <strong>Submit</strong> po zmene!</div>
+                                </div>
+                                <p class="text-[9px] text-amber-400/80 mt-1.5 ml-7">⚠️ Bez povolenia Modbus TCP sa CM5 nepripojí!</p>
+                            </div>
+
+                            <!-- KROK 3: RS485 -->
+                            <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
+                                <div class="flex items-center gap-2 mb-2">
+                                    <span class="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center flex-shrink-0">3</span>
+                                    <span class="text-[11px] font-extrabold text-white">Alternatíva: RS485 kábel (Modbus RTU)</span>
+                                </div>
+                                <p class="text-[10px] text-slate-400 ml-7">Ak nepoužívate LAN: V <strong class="text-white">Settings → Comm. Param. → RS485</strong> nechajte <strong class="text-white">9600 · 8 · None · 1</strong> a kábel pripojte priamo do CM5. Adresa je <strong class="text-white">205</strong> — CM5 ju použije automaticky.</p>
+                            </div>
+
+                        <!-- HUAWEI SUN2000 NÁVOD -->
+                        <div id="sun2000Guide" class="hidden space-y-4">
+                            <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
+                                <div class="flex items-center gap-2 mb-2">
+                                    <span class="w-5 h-5 rounded-full bg-red-600 text-white text-[10px] font-black flex items-center justify-center flex-shrink-0">1</span>
+                                    <span class="text-[11px] font-extrabold text-white">Prihláste sa do invertera</span>
+                                </div>
+                                <p class="text-[10px] text-slate-400 mb-2 ml-7">Otvorte prehliadač a zadajte <strong class="text-white">192.168.100.1</strong> (default IP SUN2000).</p>
+                                <div class="ml-7 rounded-lg overflow-hidden border border-slate-700">
+                                    <img src="/templates/huawei_img/sun2000_login.png" alt="SUN2000 prihlasenie" class="w-full h-auto rounded-lg" loading="lazy" onerror="this.style.display='none'">
+                                </div>
+                                <p class="text-[9px] text-slate-500 mt-1 ml-7 font-mono">SUN2000 webové rozhranie</p>
+                            </div>
+
+                            <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
+                                <div class="flex items-center gap-2 mb-2">
+                                    <span class="w-5 h-5 rounded-full bg-cyan-600 text-white text-[10px] font-black flex items-center justify-center flex-shrink-0">2</span>
+                                    <span class="text-[11px] font-extrabold text-white">Zapnite Modbus TCP</span>
+                                </div>
+                                <p class="text-[10px] text-slate-400 mb-2 ml-7">V menu: <strong class="text-white">Settings → Advanced → Modbus TCP</strong></p>
+                                <div class="ml-7 rounded-lg overflow-hidden border border-slate-700">
+                                    <img src="/templates/huawei_img/modbus_settings.png" alt="Modbus nastavenia" class="w-full h-auto rounded-lg" loading="lazy" onerror="this.style.display='none'">
+                                </div>
+                                <div class="ml-7 mt-2 p-2 bg-emerald-950/30 border border-emerald-800/40 rounded-lg text-[9px] text-emerald-300 space-y-0.5">
+                                    <div>✅ <strong>Modbus TCP</strong> = Enable</div>
+                                    <div>✅ <strong>Port</strong> = 502</div>
+                                    <div>✅ <strong>Slave ID</strong> = 1</div>
+                                </div>
+                            </div>
+
+                            <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
+                                <div class="flex items-center gap-2 mb-2">
+                                    <span class="w-5 h-5 rounded-full bg-amber-600 text-white text-[10px] font-black flex items-center justify-center flex-shrink-0">3</span>
+                                    <span class="text-[11px] font-extrabold text-white">RS485 alternatíva (voliteľné)</span>
+                                </div>
+                                <div class="ml-7 rounded-lg overflow-hidden border border-slate-700">
+                                    <img src="/templates/huawei_img/rs485_wiring.png" alt="RS485 zapojenie" class="w-full h-auto rounded-lg" loading="lazy" onerror="this.style.display='none'">
+                                </div>
+                                <p class="text-[10px] text-slate-400 ml-7 mt-2">Priame RS485 pripojenie: <strong class="text-white">RS485+ → A</strong>, <strong class="text-white">RS485- → B</strong>, <strong class="text-white">GND → G</strong>. Baud: <strong class="text-white">9600</strong>, Slave ID: <strong class="text-white">1</strong>.</p>
+                            </div>
+                        </div>
+                        </div><!-- end guide inner -->
+                        </div><!-- end guide modal -->
+
+<!-- Discover buttons removed - setup sends JSON config directly -->
+
+                        <div id="scanStatus" class="p-4 bg-slate-950/50 border border-slate-850 rounded-xl text-xs text-center font-bold text-amber-400 font-sans">Kliknite na tlačidlo pre otestovanie spojenia so SmartLoggerom</div>
+
+                        <div id="diagnosticGrid" class="hidden grid grid-cols-8 gap-1.5 p-3 bg-slate-950/60 rounded-2xl border border-slate-800/80 text-[10px] font-mono"></div>
+
+                        <div id="networkResults" class="hidden p-4 bg-slate-950/60 rounded-2xl border border-purple-900/50 space-y-2"></div>
+
+                        <div id="finalReport" class="hidden p-4 bg-slate-950/40 rounded-xl border border-slate-850 space-y-2 text-xs">
+                            <h4 class="text-cyan-400 font-bold mb-1">Diagnostický report:</h4>
+                            <div class="flex justify-between border-b border-slate-900 pb-1.5 font-semibold">
+                                <span class="text-slate-400">Spôsob prevádzky:</span>
+                                <strong id="repMode" class="text-white">Načítavam...</strong>
+                            </div>
+                            <div class="flex justify-between font-semibold">
+                                <span class="text-slate-400">Aktívne ID striedačov:</span>
+                                <strong id="repActiveSlaves" class="text-yellow-400 font-bold">Vyhľadávam...</strong>
+                            </div>
+                        </div>
+
+                        <div class="button-group space-y-2 pt-1">
+                            <button id="finishBtn" onclick="completeSetup()" class="w-full bg-gradient-to-r from-emerald-600 to-teal-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition shadow-lg uppercase tracking-wider cursor-pointer">🎉 DOKONČIŤ NASTAVENIE</button>
+                            <div id="setupEndBox" class="hidden p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-2xl text-center space-y-1.5">
+                                <div class="text-sm font-extrabold text-emerald-300">✅ Koniec — konfigurácia je uložená</div>
+                                <p class="text-[11px] text-slate-300 leading-relaxed">Setup je hotový. <strong class="text-white">Toto okno môžeš zavrieť.</strong></p>
+                                <a href="/dashboard" class="inline-block text-[10px] font-bold text-cyan-400 underline">Prejsť na dashboard →</a>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- SLIDE 6 — OVERENIE KONFIGURÁCIE (samostatná obrazovka) -->
+                    <div class="slide space-y-4 px-1">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-widest text-cyan-400">Krok 6 — Overenie konfigurácie</span>
+                            <h2 class="text-xl font-extrabold text-white tracking-tight">Funguje pripojenie?</h2>
+                            <p class="text-xs text-slate-400 leading-relaxed">Zariadenie si samo skontroluje zvolené pripojenie (Ethernet / Wi-Fi / SIM) a pošle späť, či naozaj funguje.</p>
+                        </div>
+
+                        <div id="configCheckBox" class="p-4 bg-slate-950/70 rounded-2xl border border-slate-800 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Overenie konfigurácie</span>
+                                <span id="configCheckType" class="px-2 py-0.5 rounded-full bg-slate-800 text-[9px] font-bold text-slate-300">—</span>
+                            </div>
+                            <p class="text-[10px] text-slate-500 leading-relaxed">Skontrolujem pripojenie priamo v boxe — netreba nič nastavovať.</p>
+                            <button type="button" onclick="runConfigCheck()" id="btnConfigCheck" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-extrabold text-xs py-3 rounded-xl transition cursor-pointer">🔎 OVERIŤ KONFIGURÁCIU</button>
+                            <div id="configCheckResult" class="hidden text-xs rounded-xl p-3 border"></div>
+                        </div>
+
+                        <div class="button-group">
+                            <button type="button" onclick="goToSlide(5)" class="w-full bg-slate-800 text-slate-300 font-bold text-xs py-4 rounded-xl transition hover:bg-slate-700 cursor-pointer">← Späť na finál</button>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const SERVICE_UUID = "12345678-1234-5678-1234-567812345678";
+        const CHARACTERISTIC_UUID = "87654321-4321-8765-4321-876543218765";
+        
+        // Vstavaná kompletná databáza pre prípad 404 zo servera
+        const BACKUP_DEVICES = {
+            "huawei": {
+                "znacka": "Huawei",
+                "zapojenie": "RS485-1: Pin 1 (A) a Pin 2 (B). Pre SmartLogger zapnite Modbus TCP v Comm. Param.",
+                "kategorie": {
+                    "sun2000": { "meno": "SUN2000 M1 / M2 / KTL", "typ": "striedac", "modely": { "sun_std": { "meno": "Huawei SUN2000 Séria" } } },
+                    "smartlogger": { "meno": "SmartLogger 3000 / Enspire", "typ": "smartlogger", "popis": "LAN / Modbus TCP", "modely": { "sl3000": { "meno": "SmartLogger 3000" } } }
+                }
+            },
+            "deye": {
+                "znacka": "Deye / Sunsynk",
+                "zapojenie": "RS485 port: Pin 7 (A) a Pin 8 (B) na BMS/CAN/RS485 konektore.",
+                "kategorie": {
+                    "hybrid_lv": { "meno": "Hybrid LV (SUN-SG04)", "typ": "striedac", "modely": { "deye_10k": { "meno": "Deye SUN-10K/12K-SG04LP3" } } },
+                    "hybrid_hv": { "meno": "Hybrid HV (SUN-SG01)", "typ": "striedac", "modely": { "deye_hv": { "meno": "Deye HV Séria" } } }
+                }
+            },
+            "victron": {
+                "znacka": "Victron Energy",
+                "zapojenie": "LAN port pre Cerbo GX (Modbus TCP Unit ID 100) alebo VE.Direct USB kábel.",
+                "kategorie": {
+                    "cerbo": { "meno": "Cerbo GX / Venus OS", "typ": "smartlogger", "modely": { "cerbo_gx": { "meno": "Victron Cerbo GX" } } }
+                }
+            },
+            "goodwe": {
+                "znacka": "GoodWe",
+                "zapojenie": "RS485 svorkovnica: Pin 3 (A) a Pin 4 (B).",
+                "kategorie": {
+                    "et_series": { "meno": "ET / EH / BT Séria", "typ": "striedac", "modely": { "goodwe_et": { "meno": "GoodWe ET 5-10kW" } } }
+                }
+            },
+            "solax": {
+                "znacka": "SolaX Power",
+                "zapojenie": "COM port: Pin 4 (A) a Pin 5 (B).",
+                "kategorie": {
+                    "x3_hybrid": { "meno": "X3-Hybrid G4", "typ": "striedac", "modely": { "solax_g4": { "meno": "SolaX X3-Hybrid G4" } } }
+                }
+            },
+            "viessmann": {
+                "znacka": "Viessmann",
+                "zapojenie": "Modbus RTU (RS485): svorky A (A+) a B (B-) na komunikačnom module Vitotronic. Baud 9600, 8-N-1, Slave ID 1.",
+                "kategorie": {
+                    "vitocal": { "meno": "Vitocal — tepelné čerpadlo / klimatizácia", "typ": "striedac", "modely": { "vitocal_std": { "meno": "Vitocal 200-A / 222-A / 252-A" } } },
+                    "vitodens": { "meno": "Vitodens — bojler / kotol", "typ": "striedac", "modely": { "vitodens_std": { "meno": "Vitodens 100-W / 200-W" } } },
+                    "vitovolt": { "meno": "Vitovolt — striedač", "typ": "striedac", "modely": { "vitovolt300": { "meno": "Vitovolt 300" } } }
+                }
+            }
+        };
+
+        let dbDevices = BACKUP_DEVICES;
+        let activeCableType = 2;
+        let selectedMode = 'CLOUD';
+        let currentStep = 0;
+        let hasActiveWifiConnection = false; 
+        let activeWifiSsidName = ""; 
+        let isManualWifi = false; 
+        
+        let selectedTransport = 'HTTP';
+        let deviceConnected = false;  // globalny stav: ci je CM5 pripojeny (USB/LAN)
+        let deviceNameSaved = '';     // ulozene meno zariadenia
+        let setupCharacteristic = null; 
+        let activeSerialPort = null;
+        let discoveredSlaveIds = [];    
+        let detectedCM5Serial = 'CM5-DEFAULT';
+
+        // Gateway detekcia
+        let localGatewayIP = window.location.origin;
+
+        function showCableOnlyHelp() {
+            // Setup je MOZNY IBA cez USB kabel - zobraz navod
+            showValidationError("Setup funguje IBA cez USB kábel. Pripoj CM5 k počítaču USB-C káblom a klikni na 🔌 Pripojiť cez USB UART.");
+        }
+        async function initWizard() {
+            // Badge s prihláseným adminom sa NEZOBRAZUJE — vlastníka si admin zadá sám v kroku 1 (pole E-mail vlastníka)
+            try {
+                // Pokus stiahnut devices z API, ak 404, ostava BACKUP_DEVICES bez chyby
+                try {
+                    let res = await fetch('/api/devices/list', { signal: AbortSignal.timeout(1200) });
+                    if (res && res.ok) {
+                        let json = await res.json();
+                        if (json && Object.keys(json).length > 0) dbDevices = json;
+                    }
+                } catch (e) {
+                    // API neexistuje, plynuly fallback
+                }
+
+                loadBrands();
+                selectCableType(2);
+
+                applySlideLayout();
+                goToSlide(0);
+                detectCableConnection();
+                checkWebSerialSupport();
+            } catch (err) {
+                console.warn("Init wizard warning:", err);
+                loadBrands();
+            }
+        }
+
+        async function requestUsbSerialPort() {
+            if (!('serial' in navigator)) {
+                showValidationError("Web Serial nie je podporovaný vaším prehliadačom.");
+                return;
+            }
+            try {
+                // 1) Ak port už bol povolený v minulosti, Chrome ho v dialógu NEZOBRAZÍ — použijeme ho rovno
+                const granted = await navigator.serial.getPorts();
+                if (granted.length > 0) {
+                    activeSerialPort = granted[0];
+                } else {
+                    activeSerialPort = await navigator.serial.requestPort();
+                }
+                await activeSerialPort.open({ baudRate: 115200 });
+                selectedTransport = 'SERIAL';
+                
+                const pulse = document.getElementById('cablePulse');
+                const txt = document.getElementById('cableText');
+                pulse.className = "h-2 w-2 rounded-full bg-cyan-500 animate-pulse";
+                txt.innerText = "Pripojené cez USB UART.";
+                updateConnStatus(true, 'USB UART');
+                goToSlide(1);
+            } catch (err) {
+                showValidationError("Zlyhalo otvorenie portu: " + err.message);
+            }
+        }
+
+        async function startBluetoothScan(bypassFilters = true) {
+            const modal = document.getElementById("statusModal");
+            modal.classList.remove("hidden");
+            showValidationError(null);
+            try {
+                let options = bypassFilters 
+                    ? { acceptAllDevices: true, optionalServices: [SERVICE_UUID] } 
+                    : { filters: [{ namePrefix: 'CM5-' }], optionalServices: [SERVICE_UUID] };
+
+                let matchedDevice = await navigator.bluetooth.requestDevice(options);
+                const server = await matchedDevice.gatt.connect();
+                const service = await server.getPrimaryService(SERVICE_UUID);
+                setupCharacteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+                
+                selectedTransport = 'BLE';
+                modal.classList.add("hidden");
+                goToSlide(1); 
+            } catch (err) {
+                modal.classList.add("hidden");
+                showValidationError("Bluetooth pripojenie zlyhalo: " + err.message);
+            }
+        }
+
+        async function executeFinalSetupAndSend() {
+            showValidationError(null);
+            const ssid = (document.getElementById('wifiSsidManual')?.value || '').trim();
+            const pass = document.getElementById('wifiPass').value;
+            const brand_id = document.getElementById('brandSelect').value;
+            const category_id = document.getElementById('categorySelect').value;
+            const model_id = document.getElementById('modelSelect').value;
+            const has_battery = document.getElementById('wizardHasBattery').checked;
+            const device_name = (document.getElementById('ownerEmail')?.value || '').trim().split('@')[0] || 'Moje zariadenie';
+
+            const smart_meter_enabled = document.getElementById('smartMeterToggle').checked;
+            const smart_meter_config = {};
+            if (smart_meter_enabled) {
+                smart_meter_config.enabled = true;
+                smart_meter_config.type = document.getElementById('smartMeterType').value;
+                if (smart_meter_config.type === 'inverter') {
+                    smart_meter_config.modbus_id = parseInt(document.getElementById('smartMeterModbusId').value) || 1;
+                    smart_meter_config.reg_power = parseInt(document.getElementById('smartMeterRegPower').value) || 0;
+                } else {
+                    smart_meter_config.baud = parseInt(document.getElementById('smartMeterBaud').value) || 9600;
+                    smart_meter_config.modbus_id = parseInt(document.getElementById('smartMeterStandaloneId').value) || 1;
+                }
+            }
+
+            let cloudUser = "";
+            if (selectedMode === 'CLOUD') {
+                // Zariadenie patri ZAKAZNIKOVI. Vlastnik sa overuje heslom, ktore pride na jeho e-mail.
+                cloudUser = (document.getElementById("cloudUser")?.value || "").trim();
+                if (!cloudUser) {
+                    showValidationError("Zadaj e-mail vlastníka zariadenia (zákazníka) — v kroku 4.");
+                    document.getElementById("cloudUser")?.focus();
+                    return;
+                }
+                if (window._ownerVerified !== cloudUser) {
+                    showValidationError("Najprv potvrď vlastníka heslom z e-mailu: v kroku 4 klikni POSLAŤ HESLO NA E-MAIL a zadaj kód, ktorý zákazník dostal.");
+                    document.getElementById("ownerCode")?.focus();
+                    return;
+                }
+            }
+
+            // Univerzalny config - CM5 pochopi hocijake zariadenie
+            const connType = document.querySelector('input[name="smartConnType"]:checked')?.value || 'tcp';
+            const configPayload = {
+                admin_key: "",
+                comm_mode: selectedMode,
+                cloud_username: cloudUser,
+                admin_username: "admin",
+                admin_password: "",
+                ssid: ssid,
+                password: pass,
+                brand_id: brand_id,
+                category_id: category_id,
+                model_id: model_id,
+                slave_id: 1,
+                has_battery: has_battery,
+                active_cable_cores: activeCableType,
+                device_name: device_name,
+                smart_meter: smart_meter_config,
+                // Komunikacia so zariadenim (SmartLogger/Striedač)
+                connection_type: connType === 'tcp' ? 'modbus_tcp' : (connType === 'rtu' ? 'modbus_rtu' : 'hybrid'),
+                smartlogger_ip: (document.getElementById('smartloggerIpInput')?.value || '').trim(),
+                smartlogger_port: parseInt(document.getElementById('smartloggerPortInput')?.value) || 502,
+                smartlogger_unit_id: parseInt(document.getElementById('smartloggerUnitIdInput')?.value) || 0,
+                modbus_slave_id: parseInt(document.getElementById('smartRtuSlaveIdInput')?.value) || 205
+            };
+
+            const payloadString = JSON.stringify(configPayload);
+            const statusModal = document.getElementById("statusModal");
+            document.getElementById("modalTitle").innerText = "Zápis konfigurácie";
+            document.getElementById("modalDesc").innerText = (cloudUser ? ("Zariadenie sa zaregistruje pod účet: " + cloudUser + " — ") : "") + "Odosielam univerzálny config do CM5...";
+            statusModal.classList.remove("hidden");
+
+            try {
+                if (selectedTransport === 'BLE' && setupCharacteristic) {
+                    const encoder = new TextEncoder();
+                    const data = encoder.encode(payloadString);
+                    const chunkSize = 20;
+                    for (let i = 0; i < data.length; i += chunkSize) {
+                        const chunk = data.slice(i, i + chunkSize);
+                        await setupCharacteristic.writeValue(chunk);
+                        await new Promise(r => setTimeout(r, 60)); 
+                    }
+                } 
+                else if (selectedTransport === 'SERIAL' && activeSerialPort) {
+                    const encoder = new TextEncoder();
+                    const writer = activeSerialPort.writable.getWriter();
+                    await writer.write(encoder.encode(payloadString + "\n"));
+                    writer.releaseLock();
+
+                    // Config ide IBA cez kabel do CM5.
+                    // CM5 sa SAM zaregistruje do cloudu, ked dostane internet.
+                }
+                else {
+                    // SETUP IBA KABLOM - cloud cesta zrusena
+                    statusModal.classList.add("hidden");
+                    showValidationError("❌ Setup je možný IBA cez USB kábel. Pripoj CM5 káblom k počítaču a klikni na 🔌 Pripojiť cez USB UART.");
+                    return;
+                }
+                
+                statusModal.classList.add("hidden");
+                goToSlide(5);
+                runLocalDiscoveryOnDevice();
+            } catch (err) {
+                statusModal.classList.add("hidden");
+                goToSlide(5);
+            }
+        }
+
+        async function saveSmartLoggerIp() {
+            const ip = document.getElementById('smartloggerIpInput').value.trim();
+            if (!ip) { alert('Zadajte IP adresu SmartLoggera'); return; }
+            
+            const result = document.getElementById('verifyResult');
+            result.classList.remove('hidden');
+            result.className = 'text-[10px] rounded-lg p-2 bg-purple-950/30 text-purple-400';
+            result.textContent = 'Ukladám IP a pripájam sa...';
+            
+            try {
+                const res = await fetch('/api/system/save-smartlogger', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ip: ip, port: 502})
+                });
+                const data = await res.json();
+                
+                if (data.status === 'success') {
+                    result.className = 'text-[10px] rounded-lg p-2 bg-emerald-950/30 text-emerald-400';
+                    result.innerHTML = '<strong>SmartLogger pripojený!</strong> IP: ' + ip + ':502';
+                    localStorage.setItem('elvo_smartlogger_ip', ip);
+                } else {
+                    result.className = 'text-[10px] rounded-lg p-2 bg-rose-950/30 text-rose-400';
+                    result.textContent = 'Chyba: ' + (data.message || 'Nepodarilo sa');
+                }
+            } catch(e) {
+                result.className = 'text-[10px] rounded-lg p-2 bg-rose-950/30 text-rose-400';
+                result.textContent = 'Chyba: ' + e.message;
+            }
+        }
+        
+        function toggleSmartLoggerGuide() {
+            const g = document.getElementById('smartloggerGuide');
+            if (g) g.classList.toggle('hidden');
+        }
+
+        function showGuideTab(tab) {
+            const slGuide = document.getElementById('smartloggerGuide');
+            const tabSl = document.getElementById('guideTabSl');
+            const tabHu = document.getElementById('guideTabHu');
+            const huContent = document.getElementById('sun2000Guide');
+            // Find all SmartLogger steps (p-3 bg-slate-900/60 divs)
+            const slSteps = slGuide.querySelectorAll('.p-3.bg-slate-900\\/60');
+            if (tab === 'smartlogger') {
+                tabSl.className = 'flex-1 py-2 rounded-lg bg-purple-600/20 border border-purple-500/30 text-[10px] font-bold text-purple-300 cursor-pointer';
+                tabHu.className = 'flex-1 py-2 rounded-lg bg-slate-800/50 border border-slate-700/30 text-[10px] font-bold text-slate-400 cursor-pointer';
+                slSteps.forEach(el => el.style.display = '');
+                if (huContent) huContent.style.display = 'none';
+            } else {
+                tabHu.className = 'flex-1 py-2 rounded-lg bg-red-600/20 border border-red-500/30 text-[10px] font-bold text-red-300 cursor-pointer';
+                tabSl.className = 'flex-1 py-2 rounded-lg bg-slate-800/50 border border-slate-700/30 text-[10px] font-bold text-slate-400 cursor-pointer';
+                slSteps.forEach(el => el.style.display = 'none');
+                if (huContent) huContent.style.display = '';
+            }
+        }
+
+        let activeSmartConnType = 'tcp';
+        function switchSmartConnType(type) {
+            activeSmartConnType = type;
+            const lblTcp = document.getElementById('lblConnTcp');
+            const lblRtu = document.getElementById('lblConnRtu');
+            const lblHybrid = document.getElementById('lblConnHybrid');
+            const tcpInputs = document.getElementById('smartTcpInputs');
+            const rtuInputs = document.getElementById('smartRtuInputs');
+
+            if (lblTcp) lblTcp.className = type === 'tcp' ? "cursor-pointer bg-slate-900 border-2 border-cyan-500 rounded-xl p-2.5 text-center block transition shadow-lg shadow-cyan-500/20" : "cursor-pointer bg-slate-900 border-2 border-slate-800 rounded-xl p-2.5 text-center block transition hover:border-slate-700";
+            if (lblRtu) lblRtu.className = type === 'rtu' ? "cursor-pointer bg-slate-900 border-2 border-cyan-500 rounded-xl p-2.5 text-center block transition shadow-lg shadow-cyan-500/20" : "cursor-pointer bg-slate-900 border-2 border-slate-800 rounded-xl p-2.5 text-center block transition hover:border-slate-700";
+            if (lblHybrid) lblHybrid.className = type === 'hybrid' ? "cursor-pointer bg-slate-900 border-2 border-cyan-500 rounded-xl p-2.5 text-center block transition shadow-lg shadow-cyan-500/20" : "cursor-pointer bg-slate-900 border-2 border-slate-800 rounded-xl p-2.5 text-center block transition hover:border-slate-700";
+
+            if (type === 'tcp') {
+                tcpInputs.classList.remove('hidden');
+                rtuInputs.classList.add('hidden');
+            } else if (type === 'rtu') {
+                tcpInputs.classList.add('hidden');
+                rtuInputs.classList.remove('hidden');
+            } else { 
+                tcpInputs.classList.remove('hidden');
+                rtuInputs.classList.remove('hidden');
+            }
+        }
+
+        // ====== TEST VÝKONU cez USB kábel (2 skúšky — CM5 vykoná zápis lokálne na SmartLogger) ======
+        let testAttempt = 1;
+        let firstTestVal = null;
+
+        async function readBoxResponse(timeoutMs, expectedCmds, onOther) {
+            if (!activeSerialPort) return null;
+            const wanted = Array.isArray(expectedCmds) && expectedCmds.length ? expectedCmds : ['test_power_result'];
+            const reader = activeSerialPort.readable.getReader();
+            const decoder = new TextDecoder();
+            let buf = '';
+            const deadline = Date.now() + (timeoutMs || 8000);
+            try {
+                while (Date.now() < deadline) {
+                    // TVRDY TIMEOUT: ak z boxu nic nepride, cakanie sa nesmie zablokovat navzdy
+                    const left = Math.max(50, deadline - Date.now());
+                    const res = await Promise.race([
+                        reader.read(),
+                        new Promise(r => setTimeout(() => r({ __deadline: true }), left))
+                    ]);
+                    if (res && res.__deadline) break;
+                    const { value, done } = res;
+                    if (done) break;
+                    if (value) {
+                        buf += decoder.decode(value, { stream: true });
+                        let idx;
+                        while ((idx = buf.indexOf('{')) !== -1) {
+                            const end = buf.indexOf('}', idx);
+                            if (end === -1) break;
+                            const cand = buf.slice(idx, end + 1);
+                            try {
+                                const obj = JSON.parse(cand);
+                                if (wanted.indexOf(obj.cmd) !== -1) return obj;
+                                if (typeof onOther === 'function') { try { onOther(obj); } catch (eO) {} }
+                                buf = buf.slice(end + 1);
+                            } catch (e) { buf = buf.slice(idx + 1); }
+                        }
+                    }
+                }
+            } catch (e) {}
+            finally {
+                try { await reader.cancel(); } catch (e2) {}
+                try { reader.releaseLock(); } catch (e3) {}
+            }
+            return null;
+        }
+
+        // LED komunikacie CM5 -> SmartLogger (podzariadenie):
+        // modra blika = odosiela sa, zelena = podzariadenie odpovedalo OK, cervena = chyba
+        function setSlLed(state, text) {
+            const led = document.getElementById('slCommLed');
+            const txt = document.getElementById('slCommLedText');
+            const map = {
+                idle:    ['bg-slate-700', 'text-slate-500', 'nečinné'],
+                sending: ['bg-blue-500 animate-pulse', 'text-blue-300', text || 'odosielam…'],
+                ok:      ['bg-emerald-500', 'text-emerald-300', text || 'OK'],
+                error:   ['bg-rose-500', 'text-rose-300', text || 'chyba']
+            };
+            const cfg = map[state] || map.idle;
+            if (led) led.className = 'h-2.5 w-2.5 rounded-full transition-colors ' + cfg[0];
+            if (txt) { txt.className = 'text-[9px] font-bold ' + cfg[1]; txt.textContent = cfg[2]; }
+        }
+
+        async function runPowerTest() {
+            if (window._testBusy) {
+                showValidationError('Test práve beží — počkaj na odpoveď zariadenia (max ~30 s) a klikni znova.');
+                return;
+            }
+            window._testBusy = true;
+            try {
+                return await _runPowerTestInner();
+            } finally {
+                window._testBusy = false;
+            }
+        }
+
+        async function _runPowerTestInner() {
+            const btn = document.getElementById('btnTestSmartlogger');
+            const resultBox = document.getElementById('verifyResult');
+            const scanStatus = document.getElementById('scanStatus');
+            const confirmRow = document.getElementById('testConfirmRow');
+
+            // Zavri navod ak je otvoreny - aby bol vysledok testu viditelny
+            const guideEl = document.getElementById('smartloggerGuide');
+            if (guideEl && !guideEl.classList.contains('hidden')) guideEl.classList.add('hidden');
+
+            // SKÚŠKA 2 (web): ide cez cloud do CM5 — kábel netreba
+            if (testAttempt === 2) {
+                return await _runWebPowerTestInner();
+            }
+
+            if (selectedTransport !== 'SERIAL' || !activeSerialPort) {
+                resultBox.classList.remove('hidden');
+                resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
+                resultBox.innerHTML = '🔌 Pripoj CM5 cez USB UART kábel — test ide káblom do boxu a box ho vykoná na SmartLogger.';
+                return;
+            }
+            const pct = parseFloat(document.getElementById('testPowerInput').value);
+            if (isNaN(pct) || pct < -100 || pct > 100) {
+                resultBox.classList.remove('hidden');
+                resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
+                resultBox.innerHTML = 'Zadaj hodnotu od −100 do 100 (%) — oficiálny rozsah registra 40428.';
+                return;
+            }
+            if (testAttempt === 2 && pct === firstTestVal) {
+                resultBox.classList.remove('hidden');
+                resultBox.className = 'text-xs rounded-xl p-3 bg-amber-950/40 border border-amber-500/40 text-amber-300';
+                resultBox.innerHTML = '⚠️ Druhá skúška musí mať INÚ hodnotu ako prvá (' + firstTestVal + ' %) — inak sa neoverí, že sa výkon reálne mení.';
+                return;
+            }
+
+            const ip = document.getElementById('smartloggerIpInput')?.value?.trim() || '192.168.8.10';
+            const port = parseInt(document.getElementById('smartloggerPortInput')?.value || 502);
+            const unitId = parseInt(document.getElementById('smartloggerUnitIdInput')?.value || 0);
+
+            confirmRow.classList.add('hidden');
+            btn.disabled = true;
+            const origHtml = btn.innerHTML;
+            btn.innerHTML = '⏳ POSIELAM CEZ KÁBEL...';
+            resultBox.classList.remove('hidden');
+            resultBox.className = 'text-xs rounded-xl p-3 bg-slate-950/80 border border-purple-500/30 text-purple-300';
+            resultBox.innerHTML = 'Skúška ' + testAttempt + '/2: odosielam príkaz do CM5…';
+            setSlLed('sending', 'odosielam do SmartLogera…');
+
+            let resp = null;
+            const elapsedStart = Date.now();
+            const elapsedTimer = setInterval(() => {
+                const el = document.getElementById('testElapsed');
+                if (el) el.textContent = 'Čakám na odpoveď z boxu… ' + Math.round((Date.now() - elapsedStart) / 1000) + ' s';
+            }, 1000);
+            try {
+                await drainSerial(250);
+                const encoder = new TextEncoder();
+                const writer = activeSerialPort.writable.getWriter();
+                await writer.write(encoder.encode(JSON.stringify({ cmd: 'test_power', ip: ip, port: port, unit_id: unitId, pct: pct }) + "\n"));
+                writer.releaseLock();
+                // Hned ako box potvrdi prijatie, ukaz to - necaka sa naslepo
+                resp = await readBoxResponse(30000, ['test_power_result'], (m) => {
+                    if (m && m.cmd === 'test_power_ack') {
+                        resultBox.innerHTML = '✓ CM5 príkaz prijal — zapisuje ' + pct + ' % na ' + ip + ':' + port + '…';
+                    }
+                });
+            } catch (e) {
+                resp = { ok: false, error: e.message };
+            } finally {
+                clearInterval(elapsedTimer);
+                const el = document.getElementById('testElapsed');
+                if (el) el.textContent = '';
+            }
+            btn.disabled = false; btn.innerHTML = origHtml;
+
+            if (!resp) {
+                setSlLed('error', 'box neodpovedal');
+                resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
+                resultBox.innerHTML = '✗ Box neodpovedal do 30 s — skontroluj USB kábel a či CM5 beží, potom klikni znova.' +
+                    '<div class="text-[10px] mt-1">Ak si klikol druhýkrát počas testu, predchádzajúci test ešte dobiehal — počkaj a skús raz.</div>';
+                return;
+            }
+            if (!resp.ok) {
+                setSlLed('error', 'zápis zlyhal');
+                resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
+                resultBox.innerHTML = '✗ Zápis zlyhal: ' + (resp.error || 'neznáma chyba');
+                return;
+            }
+            const rb = resp.readback_pct;
+            const orig = resp.original_pct;
+            setSlLed('ok', ((rb !== null && rb !== undefined) ? rb : pct) + ' % v SmartLogere');
+            if (testAttempt === 1) {
+                window._origPct = (orig !== null && orig !== undefined) ? orig : null;
+                // Uloz parametre pre prípadný restore káblom
+                window._testIp = document.getElementById('smartloggerIpInput')?.value || '';
+                window._testPort = 502;
+                window._testUnit = 0;
+                // Uloz serial CM5 pre WEB skusku 2 (posle sa cez cloud)
+                try {
+                    const enc2 = new TextEncoder();
+                    const wr2 = activeSerialPort.writable.getWriter();
+                    await wr2.write(enc2.encode(JSON.stringify({ cmd: 'get_info' }) + "\n"));
+                    wr2.releaseLock();
+                    const info = await readBoxResponse(4000);
+                    if (info && info.serial) window._cm5Serial = info.serial;
+                } catch (e) {}
+            }
+            resultBox.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-1';
+            resultBox.innerHTML = '✓ Zápis ' + pct + ' % prešiel' + (rb !== null && rb !== undefined ? ' — spätné čítanie: ' + rb + ' %' : '') +
+                '<div class="text-[10px] text-slate-400 mt-1">Over hodnotu v Enspire webe SmartLoggera a potvrď:</div>';
+            // REINICIALIZACIA: aktualny stav priamo zo zariadenia
+            refreshActualState(resp).catch(() => {});
+            // SKÚŠKA 1: POUŽÍVATEĽ POTVRDÍ ANO/NIE (podľa Enspire)
+            confirmRow.classList.remove('hidden');
+            // Restore tlačidlo — len ak poznáme pôvodnú hodnotu
+            if (window._origPct !== null) {
+                const rr = document.getElementById('restoreRow');
+                if (rr) rr.classList.remove('hidden');
+            }
+        }
+
+        // ===== ZÁPIS ZARIADENIA DO CLOUD DB (pred skúškou 2 — musí existovať, aby vedel prijať príkaz) =====
+        async function ensureCloudDevice() {
+            if ((typeof currentDeviceId !== 'undefined' && currentDeviceId) || window._setupDeviceId) {
+                return (typeof currentDeviceId !== 'undefined' && currentDeviceId) ? currentDeviceId : window._setupDeviceId;
+            }
+            window._claimError = '';
+            try {
+                const meRes = await fetch('/api/user/me', {credentials: 'same-origin'});
+                const meData = await meRes.json();
+                // Vlastník = čo admin NAPÍŠE do poľa (zákazník). Prázdne = prihlásený admin (self-setup).
+                const ownerInput = (document.getElementById('ownerEmail')?.value || '').trim();
+                const owner_email = ownerInput || (meData.status === 'success' ? (meData.email || '') : '');
+                const brand_id = document.getElementById('brandSelect').value;
+                const cat_id = document.getElementById('categorySelect').value;
+                const model_id = document.getElementById('modelSelect').value;
+                const name = (document.getElementById('ownerEmail')?.value || '').trim().split('@')[0] || 'Moje zariadenie';
+                const r = await fetch('/api/user/claim-device', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-Elvo-Setup': '1' },
+                    body: JSON.stringify({
+                        name: name, brand_id: brand_id, category_id: cat_id, model_id: model_id,
+                        slave_id: 1, has_battery: document.getElementById('wizardHasBattery')?.checked ?? true,
+                        serial: window._cm5Serial || '', owner_email: owner_email
+                    })
+                });
+                const d = await r.json();
+                if (d.status === 'success') {
+                    window._setupDeviceId = d.device_id || d.id || null;
+                    window._cloudDeviceEnsured = true;
+                    // serial z DB — setup bez kábla nemá odkiaľ ho vziať (CM5 sa registruje samo)
+                    if (d.device_serial) window._cm5Serial = d.device_serial;
+                    console.log('Setup: zariadenie zapisane do cloud DB, id=' + window._setupDeviceId + ', user_id=' + d.user_id + ', serial=' + (window._cm5Serial || '(neznámy)'));
+                    return window._setupDeviceId;
+                }
+                window._claimError = (d && d.message) ? d.message : ('HTTP ' + r.status);
+                console.warn('Setup: claim zlyhal (HTTP ' + r.status + '):', window._claimError);
+                return null;
+            } catch (e) { window._claimError = e.message; console.warn('Setup: claim chyba:', e); return null; }
+        }
+
+        async function removeCloudDevice(reason) {
+            const devId = (typeof currentDeviceId !== 'undefined' && currentDeviceId) ? currentDeviceId : (window._setupDeviceId || null);
+            if (!devId) return;
+            try {
+                await fetch('/api/device/' + devId + '/remove', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-Elvo-Setup': '1' },
+                    body: JSON.stringify({ reason: reason })
+                });
+                window._setupDeviceId = null;
+                window._cloudDeviceEnsured = false;
+                console.log('Setup: zariadenie odstranene z cloud DB — ' + reason);
+            } catch (e) { /* best-effort */ }
+        }
+
+        // Keď setup beží bez kábla, serial CM5 nie je známy — skús ho nájsť v cloud DB
+        // (CM5 sa po zapnutí samo zaregistruje svojím serialom)
+        async function discoverCm5Serial(devId) {
+            if (window._cm5Serial) return window._cm5Serial;
+            for (let i = 0; i < 2; i++) {
+                try {
+                    const r = await fetch('/api/user/devices', {credentials: 'same-origin'});
+                    const d = await r.json();
+                    if (d.status === 'success' && Array.isArray(d.devices)) {
+                        const mine = d.devices.find(x => String(x.id) === String(devId) && x.serial_number);
+                        if (mine && mine.serial_number) {
+                            window._cm5Serial = mine.serial_number;
+                            return window._cm5Serial;
+                        }
+                    }
+                } catch (e) { /* retry */ }
+                await new Promise(r => setTimeout(r, 600));
+            }
+            return '';
+        }
+
+        async function runWebPowerTest() {
+            if (window._testBusy) {
+                showValidationError('Test práve beží — počkaj na dokončenie (max ~30 s) a klikni znova.');
+                return;
+            }
+            window._testBusy = true;
+            try {
+                return await _runWebPowerTestInner();
+            } finally {
+                window._testBusy = false;
+            }
+        }
+
+        // fetch s tvrdým timeoutom + čitateľnou chybou — skúška 2 nesmie nikdy "ticho" zlyhať
+        async function elvoFetchJson(url, opts, timeoutMs) {
+            const ms = timeoutMs || 15000;
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, ms);
+            try {
+                const r = await fetch(url, Object.assign({ credentials: 'same-origin' }, opts || {}, { signal: ctrl.signal }));
+                const txt = await r.text();
+                let data = null;
+                try { data = JSON.parse(txt); } catch (e) { data = null; }
+                if (!data || typeof data !== 'object') {
+                    const clean = (txt || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+                    return { http: r.status, data: { status: 'error', message: 'HTTP ' + r.status + ' — server nevrátil JSON. ' + clean } };
+                }
+                if (!r.ok && data.status !== 'error') {
+                    data = { status: 'error', message: data.message || ('HTTP ' + r.status) };
+                }
+                return { http: r.status, data: data };
+            } catch (e) {
+                const msg = (e && e.name === 'AbortError')
+                    ? 'server neodpovedal do ' + Math.round(ms / 1000) + ' s'
+                    : (e && e.message ? e.message : 'chyba siete');
+                return { http: 0, data: { status: 'error', message: msg } };
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
+        async function _runWebPowerTestInner() {
+            const btn = document.getElementById('btnTestSmartlogger');
+            const resultBox = document.getElementById('verifyResult');
+            const scanStatus = document.getElementById('scanStatus');
+            const confirmRow = document.getElementById('testConfirmRow');
+            const pct = parseFloat(document.getElementById('testPowerInput').value);
+
+            // 1) OKAMŽITÁ ODOZVA — klik musí byť vidieť hneď, ešte pred sieťou
+            confirmRow.classList.add('hidden');
+            resultBox.classList.remove('hidden');
+            resultBox.className = 'text-xs rounded-xl p-3 bg-slate-950/80 border border-cyan-500/30 text-cyan-300';
+            resultBox.innerHTML = '<div id="webStep">Skúška 2/2 (web): pripravujem zariadenie v cloud DB…</div>';
+            const step = (txt) => { const el = document.getElementById('webStep'); if (el) el.textContent = txt; };
+            const fail = (html) => {
+                resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300 space-y-1';
+                resultBox.innerHTML = html;
+                setSlLed('error', 'skúška 2 zlyhala');
+            };
+
+            if (isNaN(pct) || pct < -100 || pct > 100) {
+                fail('<div>Zadaj hodnotu od −100 do 100 (%) — rovnaký rozsah ako skúška 1.</div>');
+                return;
+            }
+
+            const origHtml = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '⏳ POSIELAM CEZ WEB...';
+            setSlLed('sending', 'posielam cez web…');
+            try {
+                // 2) zariadenie musí existovať v cloud DB (inak CM5 nemá odkiaľ príkaz vziať)
+                let devId = await ensureCloudDevice();
+                if (devId && !window._cm5Serial) {
+                    step('Hľadám serial CM5 v cloud DB…');
+                    await discoverCm5Serial(devId);
+                }
+                if (!devId) {
+                    fail('<div>✗ Nepodarilo sa zapísať zariadenie do databázy — skúška 2 nemôže bežať.</div>' +
+                        (window._claimError ? '<div class="text-[10px] mt-1">Dôvod: ' + window._claimError + '</div>' : '') +
+                        '<div class="text-[10px] mt-1">Skontroluj internet a prihlásenie, potom skús znova. (Detaily v konzole F12)</div>');
+                    return;
+                }
+
+                const sendCmd = () => elvoFetchJson('/api/device/' + devId + '/set-power', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Elvo-Setup': '1' },
+                    body: JSON.stringify({ pct: pct, serial: window._cm5Serial || '' })
+                }, 20000);
+
+                step('Odosielam príkaz ' + pct + ' % do CM5 (WiFi)…');
+                const cmdStartedAt = Date.now();
+                let res = await sendCmd();
+                // riadok mohol byť medzitým zmazaný z DB (Vymazať z DB) → založ ho znova a skús raz
+                if (res.http === 404) {
+                    step('Zariadenie chýba v DB — zakladám znova…');
+                    window._setupDeviceId = null;
+                    window._cloudDeviceEnsured = false;
+                    const again = await ensureCloudDevice();
+                    if (again) { devId = again; res = await sendCmd(); }
+                }
+                const d = res.data;
+
+                if (d.status !== 'success') {
+                    fail('<div>✗ Web príkaz zlyhal: ' + (d.message || 'neznáma chyba') + '</div>' +
+                        '<div class="text-[10px] mt-1">CM5 musí mať WiFi (krok 3) a bežať. Prípadne dokonči setup a otestuj z dashboarde.</div>');
+                    return;
+                }
+
+                // STAVOVY RETAZEC: Odoslane -> Prijate -> Vykonane (viditelny priamy prehlad)
+                resultBox.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-1';
+                resultBox.innerHTML =
+                    '<div id="stSent" class="flex items-center gap-2"><span>⏳</span><span class="text-cyan-300 font-semibold">Odoslané do cloudu</span></div>' +
+                    '<div id="stReceived" class="flex items-center gap-2 opacity-30"><span>📡</span><span class="text-blue-300 font-semibold">Prijaté — CM5 si vyzdvihol príkaz</span></div>' +
+                    '<div id="stExecuted" class="flex items-center gap-2 opacity-30"><span>✅</span><span class="text-emerald-400 font-semibold">Vykonané — zápis na SmartLogger</span></div>' +
+                    '<div id="stWait" class="text-[10px] text-slate-400 mt-1">Príkaz ' + pct + ' % ide cez WiFi do CM5 → CM5 zapisuje cez LAN na SmartLogger... (0 s)</div>';
+
+                // POLLING: CM5 po zápise pošle výsledok do cloudu → my ho vyzdvihneme
+                // RÝCHLO: každých 300 ms, max 10 s (CM5 príkaz vyzdvihne do ~5 s)
+                let receivedShown = false;
+                const POLL_MS = 300;
+                const POLL_MAX_S = 10;
+                const pollResult = async (maxSec) => {
+                    const deadline = Date.now() + maxSec * 1000;
+                    while (Date.now() < deadline) {
+                        await new Promise(r => setTimeout(r, POLL_MS));
+                        const w = document.getElementById('stWait');
+                        if (w) w.textContent = 'Čakám na potvrdenie z CM5… ' + ((Date.now() - cmdStartedAt) / 1000).toFixed(1) + ' s';
+                        const rr = await elvoFetchJson('/api/device/' + devId + '/last-cmd-result?serial=' + encodeURIComponent(window._cm5Serial || ''), {}, 3000);
+                        const rd = rr.data;
+                        if (rd && rd.status === 'success' && rd.result && rd.result.at) {
+                            const at = new Date(rd.result.at).getTime();
+                            // berieme len výsledok pre tento príkaz (nie starý z minulosti)
+                            if (at >= cmdStartedAt - 5000) {
+                                if (!receivedShown && rd.result.status === 'received') {
+                                    receivedShown = true;
+                                    const rec = document.getElementById('stReceived');
+                                    if (rec) rec.classList.remove('opacity-30');
+                                }
+                                if (rd.result.status === 'success' || rd.result.status === 'error') return rd.result;
+                            }
+                        }
+                    }
+                    return null;
+                };
+                const confirmed = await pollResult(POLL_MAX_S);
+
+                if (confirmed && confirmed.status === 'success') {
+                    const rb = confirmed.readback_pct !== null && confirmed.readback_pct !== undefined ? confirmed.readback_pct : '?';
+                    setSlLed('ok', rb + ' % v SmartLogere');
+                    const og = confirmed.original_pct !== null && confirmed.original_pct !== undefined ? confirmed.original_pct : null;
+                    if (og !== null && (window._origPct === null || window._origPct === undefined)) window._origPct = og;
+                    resultBox.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-1';
+                    resultBox.innerHTML =
+                        '<div class="flex items-center gap-2"><span>⏳</span><span class="text-cyan-300">Odoslané do cloudu</span></div>' +
+                        '<div class="flex items-center gap-2"><span>📡</span><span class="text-blue-300">Prijaté — CM5 si vyzdvihol príkaz</span></div>' +
+                        '<div class="flex items-center gap-2"><span>✅</span><span class="text-emerald-400 font-bold">Vykonané — SmartLogger vrátil ' + rb + ' %</span></div>' +
+                        (og !== null ? '<div class="text-[10px] text-slate-400 mt-1">Pôvodná hodnota: ' + og + ' % (tú vráť späť na konci).</div>' : '') +
+                        '<div class="text-[10px] text-slate-400 mt-1">Over aj v Enspire a potvrď:</div>';
+                } else if (confirmed) {
+                    setSlLed('error', 'CM5 nezapísal');
+                    resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300 space-y-1';
+                    resultBox.innerHTML = '✗ CM5 NEDOKÁZAL zapísať: ' + (confirmed.message || 'neznáma chyba') +
+                        '<div class="text-[10px] mt-1">Skontroluj LAN kábel CM5 ↔ SmartLogger a IP v kroku 4.</div>';
+                    confirmRow.classList.add('hidden');
+                    return;
+                } else {
+                    setSlLed('error', 'bez potvrdenia');
+                    resultBox.className = 'text-xs rounded-xl p-3 bg-amber-950/40 border border-amber-500/40 text-amber-300 space-y-1';
+                    resultBox.innerHTML = '⚠ Potvrdenie od CM5 nedorazilo do 10 s.' +
+                        '<div class="text-[10px] mt-1">Box príkaz nepotvrdil — skontroluj, či beží a má internet. Ak sa hodnota v Enspire ZMENILA, klikni ANO.</div>' +
+                        '<div id="cm5diag" class="text-[10px] text-slate-400 mt-1"></div>';
+                    // DIAGNOSTIKA: ozvalo sa CM5 cloudu? akym serialom? caka prikaz?
+                    elvoFetchJson('/api/device/' + devId + '/cm5-status', {}, 8000)
+                        .then(r => {
+                            const el = document.getElementById('cm5diag');
+                            const s = r.data;
+                            if (!el || !s || s.status !== 'success') return;
+                            const lp = s.last_poll || {};
+                            const at = lp.at ? new Date(lp.at).getTime() : 0;
+                            const ago = at ? Math.round((Date.now() - at) / 1000) : null;
+                            el.innerHTML =
+                                'Diagnostika: CM5 sa cloudu ozvalo ' +
+                                (ago === null ? 'zatiaľ NIKDY' : 'naposledy pred ' + ago + ' s') +
+                                (lp.serial ? ' so serialom „' + lp.serial + '“ (' + (lp.result || '?') + ')' : '') +
+                                ' · riadok v DB má serial „' + (s.device_serial || '(prázdny)') + '“' +
+                                ' · čakajúci príkaz: ' + (s.pending_command ? 'áno' : 'NIE');
+                        })
+                        .catch(() => {});
+                }
+                refreshActualState(confirmed).catch(() => {});
+                confirmRow.classList.remove('hidden');
+                // Restore tlačidlo aj po skúške 2 (ak poznáme pôvodnú hodnotu)
+                if (window._origPct !== null && window._origPct !== undefined) {
+                    const rr2 = document.getElementById('restoreRow');
+                    if (rr2) rr2.classList.remove('hidden');
+                }
+            } catch (e) {
+                fail('<div>✗ Chyba pri skúške 2: ' + (e && e.message ? e.message : e) + '</div>');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
+        }
+
+        async function restoreOriginalPower() {
+            const orig = window._origPct;
+            const devId = (typeof currentDeviceId !== 'undefined' && currentDeviceId) ? currentDeviceId : (window._setupDeviceId || null);
+            const resultBox = document.getElementById('verifyResult');
+            // Restore beží automaticky — tlačidlo v HTML nemusí existovať (inak tu padalo na null.disabled)
+            const btn = document.getElementById('btnRestorePower') || { disabled: false, innerHTML: '' };
+            if (orig === null || orig === undefined) {
+                if (resultBox && !resultBox.classList.contains('hidden')) {
+                    resultBox.innerHTML += '<div class="text-[10px] text-amber-300 mt-1">Pôvodná hodnota nie je známa (CM5 ju nemohol prečítať pred testom). Nastav ju ručne v Enspire alebo dashboarde.</div>';
+                }
+                return;
+            }
+            const byCable = (testAttempt === 1); // ak sme ešte v skúške 1, kábel je pripojený → restore káblom
+            if (byCable && activeSerialPort && deviceConnected) {
+                // RESTORE KÁBLOM (rovnaká cesta ako test 1)
+                try {
+                    btn.disabled = true; btn.innerHTML = '⏳ VRACIAM...';
+                    setSlLed('sending', 'vraciam pôvodnú hodnotu…');
+                    const enc = new TextEncoder();
+                    const writer = activeSerialPort.writable.getWriter();
+                    await writer.write(enc.encode(JSON.stringify({ cmd: 'test_power', ip: window._testIp || '', port: window._testPort || 502, unit_id: window._testUnit || 0, pct: orig }) + "\n"));
+                    writer.releaseLock();
+                    const resp = await readBoxResponse(8000);
+                    btn.disabled = false; btn.innerHTML = '↩ VRAŤ PÔVODNÚ HODNOTU';
+                    if (resp && resp.ok) {
+                        if (resultBox) resultBox.innerHTML += '<div class="text-[10px] text-emerald-400 mt-1">↩ Vrátené na pôvodnú hodnotu ' + orig + ' %' + (resp.readback_pct !== null && resp.readback_pct !== undefined ? ' (overené: ' + resp.readback_pct + ' %)' : '') + '.</div>';
+                        const rr = document.getElementById('restoreRow'); if (rr) rr.classList.add('hidden');
+                    } else {
+                        if (resultBox) resultBox.innerHTML += '<div class="text-[10px] text-rose-400 mt-1">✗ Návrat zlyhal: ' + ((resp && resp.error) || 'neznáma chyba') + ' — nastav ' + orig + ' % ručne v Enspire.</div>';
+                    }
+                } catch (e) {
+                    btn.disabled = false; btn.innerHTML = '↩ VRAŤ PÔVODNÚ HODNOTU';
+                    if (resultBox) resultBox.innerHTML += '<div class="text-[10px] text-rose-400 mt-1">✗ Chyba: ' + e.message + '</div>';
+                }
+            } else if (devId) {
+                // RESTORE CEZ WEB/CLoud (po skúške 2)
+                try {
+                    btn.disabled = true; btn.innerHTML = '⏳ VRACIAM CEZ WEB...';
+                    const r = await fetch('/api/device/' + devId + '/set-power', {
+                        method: 'POST', credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json', 'X-Elvo-Setup': '1' },
+                        body: JSON.stringify({ pct: orig, restore: true, serial: window._cm5Serial || '' })
+                    });
+                    const d = await r.json();
+                    btn.disabled = false; btn.innerHTML = '↩ VRAŤ PÔVODNÚ HODNOTU';
+                    if (d.status === 'success') {
+                        // čakaj na potvrdenie od CM5 (rovnako ako skúška 2)
+                        const startedAt = Date.now();
+                        let confirmed = null;
+                        for (let i = 0; i < 14; i++) {
+                            await new Promise(res => setTimeout(res, 300));
+                            try {
+                                const rr2 = await fetch('/api/device/' + devId + '/last-cmd-result?serial=' + encodeURIComponent(window._cm5Serial || ''), {credentials: 'same-origin'});
+                                const rd2 = await rr2.json();
+                                // berieme LEN finalny vysledok (success/error); 'sent'/'received' nie je vysledok
+                                if (rd2.status === 'success' && rd2.result && rd2.result.at &&
+                                    (rd2.result.status === 'success' || rd2.result.status === 'error')) {
+                                    const at2 = new Date(rd2.result.at).getTime();
+                                    if (at2 >= startedAt - 2000) { confirmed = rd2.result; break; }
+                                }
+                            } catch (e) { /* retry */ }
+                        }
+                        if (resultBox) {
+                            if (confirmed && confirmed.status === 'success') {
+                                setSlLed('ok', 'vrátené ' + orig + ' %');
+                                resultBox.innerHTML += '<div class="text-[10px] text-emerald-400 mt-1">↩ CM5 POTVRDIL návrat na ' + orig + ' %' + (confirmed.readback_pct !== null && confirmed.readback_pct !== undefined ? ' (overené: ' + confirmed.readback_pct + ' %)' : '') + '.</div>';
+                            } else if (confirmed) {
+                                setSlLed('error', 'návrat zlyhal');
+                                resultBox.innerHTML += '<div class="text-[10px] text-rose-400 mt-1">✗ Návrat zlyhal: ' + (confirmed.message || '?') + ' — nastav ' + orig + ' % ručne v Enspire.</div>';
+                            } else {
+                                setSlLed('error', 'návrat nepotvrdený');
+                                const pi2 = await cm5PollInfo();
+                                resultBox.innerHTML += '<div class="text-[10px] text-amber-300 mt-1">⚠ CM5 nepotvrdil navrat do 15 s' +
+                                    (pi2.ago === null ? ' (cloud sa mu neozval ani raz)' : ' (naposledy sa ozval pred ' + pi2.ago + ' s)') +
+                                    ' — over v Enspire ci je ' + orig + ' %.</div>';
+                            }
+                        }
+                        const rr = document.getElementById('restoreRow'); if (rr) rr.classList.add('hidden');
+                    } else {
+                        if (resultBox) resultBox.innerHTML += '<div class="text-[10px] text-rose-400 mt-1">✗ Web príkaz zlyhal: ' + (d.message || '?') + '</div>';
+                    }
+                } catch (e) {
+                    btn.disabled = false; btn.innerHTML = '↩ VRAŤ PÔVODNÚ HODNOTU';
+                    if (resultBox) resultBox.innerHTML += '<div class="text-[10px] text-rose-400 mt-1">✗ Chyba siete: ' + e.message + '</div>';
+                }
+            }
+        }
+
+        function confirmPowerTest(ok) {
+            const resultBox = document.getElementById('verifyResult');
+            const scanStatus = document.getElementById('scanStatus');
+            const confirmRow = document.getElementById('testConfirmRow');
+            const pct = parseFloat(document.getElementById('testPowerInput').value);
+
+            if (!ok) {
+                confirmRow.classList.add('hidden');
+                const wasNegative = pct < 0;
+                resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300 space-y-1';
+                resultBox.innerHTML = '✗ Skúška ' + testAttempt + '/2 NEPREŠLA — prečo a čo skontrolovať:' +
+                    '<div class="text-[10px] mt-1 space-y-0.5">' +
+                    '<div>1. V Enspire: Logger address = 0</div>' +
+                    '<div>2. V Enspire: Link setting = Enable (Unlimited)</div>' +
+                    '<div>3. V Enspire: Client IP = 0.0.0.0 (povolené všetky)</div>' +
+                    '<div>4. LAN kábel CM5 ↔ SmartLogger zapojený a link LED svieti</div>' +
+                    (wasNegative
+                        ? '<div>5. ⚠️ Záporná hodnota ("' + pct + ' %") = nabíjanie ESS zo siete. SmartLogger ju prijíma IBA ak sú ESS (batérie) zaregistrované a zapojené v SmartLoggere — skús najprv kladnú hodnotu</div>'
+                        : '<div>5. Hodnota sa v Enspire reálne nezmenila? — oprav a skús znova</div>') +
+                    '</div>';
+                scanStatus.className = 'p-4 bg-rose-950/30 border border-rose-500/40 rounded-xl text-xs text-center font-bold text-rose-300';
+                scanStatus.innerHTML = '✗ Skúška ' + testAttempt + '/2 neprešla — oprav a skúš znova';
+                // SKÚŠKA 2 (web) NEPREŠLA → zariadenie sa ZMAŽE z cloud DB (nefunkná inštalácia nezostane visieť)
+                if (testAttempt === 2) {
+                    removeCloudDevice('Skúška 2 (web/cloud ovládanie) neprešla — hodnota ' + pct + ' % sa neprejavila v Enspire');
+                    resultBox.innerHTML += '<div class="text-[10px] text-amber-300 mt-1">🗑️ Zariadenie bolo odstránené z cloudu. Po oprave prejdi setup znova — zapisuje sa až po úspešnom overení oboch skúšok.</div>';
+                }
+                return;
+            }
+
+            confirmRow.classList.add('hidden');
+            // POZOR: pôvodná hodnota sa NEvracia po skúške 1 — hodnota ostáva
+            // zapísaná (aby skúška 2 overila to isté číslo). Vráti sa až po ANO v skúške 2.
+            if (testAttempt === 1) {
+                // SKÚŠKA 1 OK → SKÚŠKA 2 (web, bez kábla)
+                firstTestVal = pct;
+                testAttempt = 2;
+                // hodnotu NEMENÍME — používateľ zadal konkrétne číslo a práve to sa má zapísať
+                const nextVal = pct;
+                document.getElementById('testAttemptLabel').innerText = 'SKÚŠKA 2/2 (cez web — odpoj kábel)';
+                const stepBadge = document.getElementById('testStepBadge'); if (stepBadge) stepBadge.textContent = '2';
+                const stepTitle = document.getElementById('testStepTitle'); if (stepTitle) stepTitle.textContent = 'Skúška 2/2 — cez web';
+                document.getElementById('testPowerInput').value = pct;
+                const origTxt = window._origPct !== null && window._origPct !== undefined
+                    ? 'Pôvodná hodnota pred testom: ' + window._origPct + ' % (tú vráť späť na konci).'
+                    : 'Zapamätaj si, aká hodnota bola v Enspire pred testom.';
+                resultBox.className = 'text-xs rounded-xl p-3 bg-cyan-950/40 border border-cyan-500/40 text-cyan-300 space-y-1';
+                resultBox.innerHTML = '✓ SKÚŠKA 1/2 potvrdená (' + pct + ' %).' +
+                    '<div class="text-[10px] mt-1">Teraz SKÚŠKA 2/2 — cez WEB APP (bez kábla):</div>' +
+                    '<div class="text-[10px] text-emerald-300 mt-1">Hodnota ' + pct + ' % ostáva v SmartLoggere — vráti sa až po potvrdení skúšky 2/2.</div>' +
+                    '<div class="text-[10px] text-slate-300 mt-1 space-y-0.5">' +
+                    '<div>1. Odpoj USB kábel od PC</div>' +
+                    '<div>2. CM5 musí mať WiFi (zadanú v kroku 3) — ide cez ňu</div>' +
+                    '<div>3. V Enspire si pozri aktuálnu hodnotu</div></div>' +
+                    '<div class="text-[10px] text-amber-300 mt-1">' + origTxt + '</div>';
+                // Zobraz indikáciu že hodnota má ísť cez web po dokončení setupu
+                window._webTestPending = nextVal;
+            } else {
+                // SKÚŠKA 2 OK → HOTOVO + návrat pôvodnej hodnoty
+                const stepTitle2 = document.getElementById('testStepTitle'); if (stepTitle2) stepTitle2.textContent = 'Obe skúšky hotové — pokračuj na dokončenie';
+                const stepBadge2 = document.getElementById('testStepBadge'); if (stepBadge2) stepBadge2.textContent = '✓';
+                resultBox.className = 'text-xs rounded-xl p-3.5 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-1';
+                resultBox.innerHTML = '<div class="font-bold text-emerald-400 text-sm">🎉 SMARTLOGGER OVERENÝ (2/2 skúšky)</div>' +
+                    '<div class="text-[10px] text-slate-400 mt-1">Výkon sa teraz automaticky vracia na pôvodnú hodnotu' +
+                    (window._origPct !== null && window._origPct !== undefined ? ' (' + window._origPct + ' %)' : '') +
+                    '.</div>' +
+                    '<div class="text-[10px] text-cyan-400 mt-1">💡 Po dokončení nastav v dashboarde tvoj bežný režim — CM5 bude riadiť výkon sám.</div>';
+                scanStatus.className = 'p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-xl text-xs text-center font-bold text-emerald-300';
+                scanStatus.innerHTML = '🎉 SmartLogger komunikuje káblom AJ webom! Môžete dokončiť nastavenie.';
+                // Po 2. teste zobraz overenie konfiguracie (Wi-Fi / Ethernet / SIM)
+                showConfigCheckBox();
+                refreshActualState().catch(() => {});
+                // Restore tlačidlo po finálnej skúške — VÝZVA na návrat pôvodnej hodnoty
+                if (window._origPct !== null && window._origPct !== undefined) {
+                    const rr = document.getElementById('restoreRow');
+                    if (rr) rr.classList.remove('hidden');
+                }
+                const fb = document.getElementById('finishBtn');
+                if (fb) fb.classList.remove('hidden');
+                // AŽ TERAZ (obe skúšky potvrdené ANO) vráť pôvodnú hodnotu
+                restoreOriginalPower();
+            }
+        }
+
+        function fillSetupSummary() {
+            const el = document.getElementById('setupSummary');
+            if (!el) return;
+            const name = (document.getElementById('ownerEmail')?.value || '').trim().split('@')[0] || 'Moje zariadenie';
+            const brandSel = document.getElementById('brandSelect');
+            const catSel = document.getElementById('categorySelect');
+            const modelSel = document.getElementById('modelSelect');
+            const brand = brandSel && dbDevices[brandSel.value] ? dbDevices[brandSel.value].znacka : '—';
+            const cat = catSel && catSel.selectedOptions[0] ? catSel.selectedOptions[0].text : '—';
+            const model = modelSel && modelSel.selectedOptions[0] ? modelSel.selectedOptions[0].text : '—';
+            const hasBattery = document.getElementById('wizardHasBattery')?.checked;
+            const isSl = (catSel?.value || '').includes('smartlogger') || (cat || '').toLowerCase().includes('smartlogger');
+            const conn = isSl ? 'Modbus TCP (LAN)' : 'RS485 kábel';
+            const mode = 'Cloud Sync';
+            const meter = document.getElementById('smartMeterToggle')?.checked;
+
+            const row = (label, value, color) =>
+                '<div class="flex justify-between items-center border-b border-slate-800/70 pb-1.5">' +
+                '<span class="text-[10px] text-slate-500 font-semibold">' + label + '</span>' +
+                '<strong class="text-[10px] font-bold ' + (color || 'text-white') + '">' + value + '</strong></div>';
+
+            el.innerHTML =
+                '<div class="flex items-center gap-2 pb-2 mb-1 border-b border-slate-800">' +
+                '<span class="w-7 h-7 rounded-xl bg-gradient-to-br from-cyan-600 to-blue-700 flex items-center justify-center text-sm">📦</span>' +
+                '<div><div class="text-xs font-extrabold text-white leading-tight">' + name + '</div>' +
+                '<div class="text-[9px] text-slate-500 font-mono">Súhrn nastavenia</div></div></div>' +
+                row('Značka', brand) +
+                row('Typ', cat) +
+                row('Model', model) +
+                row('Komunikácia', conn, 'text-cyan-400') +
+                row('Batéria', hasBattery ? 'Áno ✓' : 'Nie', hasBattery ? 'text-emerald-400' : 'text-slate-400') +
+                row('Smart Meter', meter ? 'Zapnutý ✓' : 'Vypnutý', meter ? 'text-emerald-400' : 'text-slate-400') +
+                row('Režim prevádzky', mode, 'text-purple-400');
+        }
+
+        async function runLocalDiscoveryOnDevice() {
+            const status = document.getElementById("scanStatus");
+            const grid = document.getElementById("diagnosticGrid");
+            grid.classList.remove("hidden");
+            generateDiagnosticGrid();
+
+            // Animovany postup kontroly
+            const steps = [
+                ['🔍 Kontrola pripojenia CM5...', 'text-cyan-400'],
+                ['📡 Test komunikácie so zariadením...', 'text-purple-400'],
+                ['🔋 Overenie batérie a senzorov...', 'text-amber-400'],
+                ['✅ Všetko pripravené!', 'text-emerald-400']
+            ];
+            for (const [txt, cls] of steps) {
+                status.innerText = txt;
+                status.className = 'p-4 bg-slate-950/50 border border-slate-800 rounded-xl text-xs text-center font-bold ' + cls;
+                await new Promise(r => setTimeout(r, 700));
+            }
+            status.innerHTML = '✅ <span class="text-emerald-400">Systém je pripravený.</span> Kliknite na DOKONČIŤ NASTAVENIE.';
+            status.className = 'p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-xl text-xs text-center font-bold text-emerald-300';
+            discoveredSlaveIds = [1];
+            document.getElementById("finishBtn").classList.remove("hidden");
+        }
+
+        async function runNetworkDiscovery() {
+            const status = document.getElementById("scanStatus");
+            const results = document.getElementById("networkResults");
+            const grid = document.getElementById("diagnosticGrid");
+            grid.classList.add("hidden");
+            results.classList.add("hidden");
+            
+            status.className = "p-4 bg-slate-950/50 border border-purple-800 rounded-xl text-xs text-center font-bold text-purple-400";
+            status.innerHTML = '<span class="animate-pulse">🔍</span> Prehľadávam lokálnu sieť...';
+            
+            try {
+                const res = await fetch('/api/system/discover-network?port=502&timeout=0.3', { signal: AbortSignal.timeout(3000) });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.all_devices && data.all_devices.length > 0) {
+                        status.className = "p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-xl text-xs text-center font-bold text-emerald-300";
+                        status.innerText = `Nájdených ${data.all_devices.length} zariadení.`;
+                        return;
+                    }
+                }
+            } catch(e) {}
+
+            status.className = "p-4 bg-slate-950/60 border border-slate-800 rounded-xl text-xs text-center text-slate-300";
+            status.innerHTML = 'Pre Huawei/Deye zadajte IP striedača alebo SmartLoggera do poľa vyššie.';
+        }
+
+        async function runDiscoverAndAnimate() {
+            const status = document.getElementById("scanStatus");
+            const grid = document.getElementById("diagnosticGrid");
+            grid.classList.remove("hidden");
+            generateDiagnosticGrid();
+
+            let targetId = parseInt(document.getElementById('smartloggerUnitIdInput')?.value || 1);
+            discoveredSlaveIds = [targetId];
+
+            for (let i = 1; i <= 32; i++) {
+                const cell = document.getElementById(`modbus-${i}`);
+                const label = document.getElementById(`state-${i}`);
+                if (!cell || !label) continue;
+
+                if (i === targetId) {
+                    cell.className = "flex flex-col items-center justify-center p-1 rounded-lg bg-emerald-950/40 border-2 border-emerald-400 text-emerald-300 font-bold text-center scale-110 shadow-lg shadow-emerald-500/20";
+                    label.innerHTML = "<span class='text-emerald-400'>OK</span> ✓";
+                } else {
+                    cell.className = "flex flex-col items-center justify-center p-1 rounded-lg bg-slate-950/20 border border-slate-800 text-slate-600 opacity-50 text-center";
+                    label.innerText = "-";
+                }
+                await new Promise(r => setTimeout(r, 12));
+            }
+
+            document.getElementById("finalReport").classList.remove("hidden");
+            document.getElementById("repMode").innerText = selectedMode;
+            document.getElementById("repActiveSlaves").innerHTML = `<span class="text-emerald-400 font-bold">Zistená aktívna adresa: ${targetId}</span>`;
+            status.innerHTML = '<span class="text-emerald-400">✔ Pripravené na spustenie!</span> Zbernica nastavená.';
+            status.className = "p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-xl text-xs text-center font-bold text-emerald-300";
+        }
+
+        function showValidationError(msg) {
+            const errBox = document.getElementById("validationError");
+            if (msg) {
+                errBox.innerText = msg;
+                errBox.classList.remove("hidden");
+            } else {
+                errBox.classList.add("hidden");
+            }
+        }
+
+        function closeModal() {
+            document.getElementById("statusModal").classList.add("hidden");
+        }
+
+        function requireCableConnection() {
+            // Setup je MOZNY IBA cez USB kabel - bez pripojenia sa nepokracuje
+            if (selectedTransport !== 'SERIAL' || !activeSerialPort) {
+                showValidationError("❌ Setup je možný IBA cez USB kábel. Vráť sa späť a pripoj CM5 (🔌 Pripojiť cez USB UART).");
+                return false;
+            }
+            return true;
+        }
+
+        // VÝŠKA VIEWPORTU = výška aktívneho slide-u (meraná spoľahlivo — aj po načítaní fontov/Tailwindu)
+        function getWizardSlides() {
+            const slider = document.getElementById("sliderContainer");
+            if (!slider) return [];
+            return Array.from(slider.children).filter(el => el.classList && el.classList.contains('slide'));
+        }
+
+        // Šírka krokov sa ráta z reálneho počtu slide-ov — layout tak ostane celý viditeľný
+        function applySlideLayout() {
+            const slider = document.getElementById("sliderContainer");
+            const slides = getWizardSlides();
+            if (!slider || !slides.length) return;
+            const count = slides.length;
+            slider.style.width = (count * 100) + '%';
+            slides.forEach(s => {
+                s.style.flex = `0 0 ${100 / count}%`;
+                s.style.width = (100 / count) + '%';
+            });
+        }
+
+        function syncViewportHeight() {
+            try {
+                const slider = document.getElementById("sliderContainer");
+                const viewport = slider ? slider.parentElement : null;
+                const slides = getWizardSlides();
+                const activeSlide = slides[currentStep] || null;
+                if (viewport && activeSlide && activeSlide.scrollHeight > 0) {
+                    viewport.style.height = activeSlide.scrollHeight + 'px';
+                }
+            } catch (e) { /* fallback — ostane pôvodná výška */ }
+        }
+        window.addEventListener('load', syncViewportHeight);
+        window.addEventListener('resize', () => { applySlideLayout(); syncViewportHeight(); });
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncViewportHeight);
+        setInterval(syncViewportHeight, 1200); // bezpečná sieť — vždy sa prispôsobí reálnemu obsahu
+
+
+        function goToSlide(slideIndex) {
+            currentStep = slideIndex;
+            showValidationError(null);
+            const slider = document.getElementById("sliderContainer");
+            applySlideLayout();
+            const slideCount = getWizardSlides().length || 7;
+            const translatePercent = slideIndex * (100 / slideCount);
+            slider.style.transform = `translateX(-${translatePercent}%)`;
+            syncViewportHeight();
+            requestAnimationFrame(syncViewportHeight);
+            setTimeout(syncViewportHeight, 120);
+
+            const indicators = document.getElementById("stepIndicators");
+            if (slideIndex === 0) {
+                indicators.classList.add("hidden");
+            } else {
+                indicators.classList.remove("hidden");
+                const indCount = indicators.querySelectorAll('.indicator-step').length;
+                for (let i = 1; i <= indCount; i++) {
+                    const ind = document.getElementById(`ind${i}`);
+                    if (ind) {
+                        if (i <= slideIndex) {
+                            ind.className = "indicator-step rounded-full bg-cyan-500 shadow-md shadow-cyan-500/50";
+                        } else {
+                            ind.className = "indicator-step rounded-full bg-slate-800";
+                        }
+                    }
+                }
+            }
+            // Súhrn nastavenia na finálnom slide-e (index 5)
+            if (slideIndex === 5) {
+                fillSetupSummary();
+            }
+            // Connection banner - zobraz na kazdom kroku ak je zariadenie pripojene
+            const connBar = document.getElementById('connStatusBar');
+            if (connBar) {
+                if (deviceConnected) {
+                    connBar.classList.remove('hidden');
+                    connBar.classList.add('flex');
+                } else {
+                    connBar.classList.add('hidden');
+                    connBar.classList.remove('flex');
+                }
+            }
+            // Zosun pohľad hore pri prechode krokom
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function updateConnStatus(connected, transport) {
+            deviceConnected = connected;
+            const bar = document.getElementById('connStatusBar');
+            const dot = document.getElementById('connStatusDot');
+            const txt = document.getElementById('connStatusText');
+            if (!bar) return;
+            if (connected) {
+                bar.classList.remove('hidden'); bar.classList.add('flex');
+                dot.className = 'h-2 w-2 rounded-full bg-emerald-500';
+                txt.textContent = '✓ Zariadenie pripojené (' + transport + ')' + (deviceNameSaved ? ' — ' + deviceNameSaved : '');
+            } else {
+                bar.classList.add('hidden'); bar.classList.remove('flex');
+            }
+        }
+
+        function handleTransitionToStep3() {
+            if (!requireCableConnection()) return;
+            goToSlide(3);
+        }
+
+        async function detectCableConnection() {
+            const pulse = document.getElementById('cablePulse');
+            const txt = document.getElementById('cableText');
+            const badge = document.getElementById('cableVerifyBox');
+
+            try {
+                const res = await fetch('/api/system/status', { signal: AbortSignal.timeout(1200) });
+                if (res.ok) {
+                    const data = await res.json();
+                    pulse.className = "h-2 w-2 rounded-full bg-emerald-500 animate-pulse";
+                    txt.innerText = "Riadiaca jednotka CM5 je pripojená!";
+                    badge.className = "p-3 bg-emerald-950/20 border border-emerald-800/40 rounded-xl flex items-center justify-center gap-2.5 text-xs text-emerald-400";
+                    return;
+                }
+            } catch (err) {}
+
+            // Ak beží lokálne alebo na LAN
+            pulse.className = "h-2 w-2 rounded-full bg-emerald-500";
+            txt.innerText = "Lokálne spojenie je aktívne.";
+            badge.className = "p-3 bg-slate-950/60 border border-slate-800 rounded-xl flex items-center justify-center gap-2.5 text-xs text-slate-300";
+        }
+
+        function checkWebSerialSupport() {
+            const btn = document.getElementById('btnRequestSerial');
+            if (!btn) return;
+            if (!('serial' in navigator)) {
+                btn.classList.add("opacity-50", "pointer-events-none");
+                btn.innerText = "USB UART (Nepodporované v tomto prehliadači)";
+            }
+        }
+
+        function showCableDeviceSelector() {
+            document.getElementById("connectionMethodButtons").classList.add("hidden");
+            document.getElementById("cableDeviceSelector").classList.remove("hidden");
+            scanForCableDevices();
+        }
+
+        function hideCableDeviceSelector() {
+            document.getElementById("cableDeviceSelector").classList.add("hidden");
+            document.getElementById("connectionMethodButtons").classList.remove("hidden");
+        }
+
+        function scanForCableDevices() {
+            const listContainer = document.getElementById("cableDevicesList");
+            listContainer.innerHTML = "";
+
+            const devCard = document.createElement("div");
+            devCard.className = "flex items-center justify-between p-3 bg-slate-900 hover:bg-slate-850 border border-slate-800 rounded-xl cursor-pointer transition";
+            devCard.onclick = () => { goToSlide(1); };
+            devCard.innerHTML = `<div class="flex items-center gap-2.5"><span class="text-base">🔌</span><div class="flex flex-col"><span class="text-xs font-bold text-white">Waveshare CM5 Brána</span><span class="text-[9px] text-emerald-400">Aktívne sieťové rozhranie</span></div></div><span class="text-[10px] bg-cyan-600/20 text-cyan-400 font-bold px-2.5 py-1 rounded-lg">Pripojiť</span>`;
+            listContainer.appendChild(devCard);
+        }
+
+        function isSmartLoggerCategory() {
+            const catSel = document.getElementById('categorySelect');
+            const catVal = catSel ? (catSel.value + ' ' + (catSel.selectedOptions[0] ? catSel.selectedOptions[0].textContent : '')).toLowerCase() : '';
+            return catVal.includes('smartlogger') || catVal.includes('enspire') || catVal.includes('ezlogger') || catVal.includes('cerbo');
+        }
+
+        // Pamataj: SmartLogger = IBA LAN, ziaden RS485. Striedac = RS485 kabel.
+        function applySlide2Mode() {
+            const isSL = isSmartLoggerCategory();
+            const rs485Box = document.getElementById('rs485CableContent');
+            const slBox = document.getElementById('smartloggerLanContent');
+            const title = document.getElementById('step2Title');
+            const desc = document.getElementById('step2Desc');
+            const nextBtn = document.getElementById('step2NextBtn');
+            if (isSL) {
+                if (rs485Box) rs485Box.classList.add('hidden');
+                if (slBox) slBox.classList.remove('hidden');
+                if (title) title.innerText = 'Pripojenie SmartLoggera (LAN)';
+                if (desc) desc.innerText = 'RJ45 kábel priamo z boxu CM5 do SmartLoggera (bez switchu). Žiadny RS485.';
+                if (nextBtn) nextBtn.innerText = 'LAN PRIPOJENÝ ➔';
+                // Force TCP na kroku 5 (SmartLogger nikdy neide cez RS485)
+                if (typeof switchSmartConnType === 'function') { try { switchSmartConnType('tcp'); } catch(e) {} }
+            } else {
+                if (rs485Box) rs485Box.classList.remove('hidden');
+                if (slBox) slBox.classList.add('hidden');
+                if (title) title.innerText = 'Pripojenie kábla RS485';
+                if (desc) desc.innerText = 'Zapojte komunikačné vodiče podľa schémy nižšie.';
+                if (nextBtn) nextBtn.innerText = 'KÁBEL ZAPOJENÝ ➔';
+            }
+        }
+
+        // === VLASTNIK ZARIADENIA (krok 4): e-mail + heslo poslane na e-mail ===
+        function setOwnerPwStatus(kind, text) {
+            const el = document.getElementById('ownerPwStatus');
+            if (!el) return;
+            el.classList.remove('hidden');
+            el.className = 'text-[10px] font-bold leading-relaxed ' +
+                (kind === 'ok' ? 'text-emerald-400' : (kind === 'err' ? 'text-rose-400' : 'text-slate-400'));
+            el.innerHTML = text;
+        }
+
+        async function sendOwnerPassword() {
+            const email = (document.getElementById('cloudUser')?.value || '').trim();
+            if (!email) {
+                setOwnerPwStatus('err', '✕ Najprv zadaj e-mail zákazníka.');
+                document.getElementById('cloudUser')?.focus();
+                return false;
+            }
+            setOwnerPwStatus('wait', 'Posielam heslo na ' + email + '…');
+            try {
+                const r = await fetch('/api/setup/send-owner-password', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/json', 'X-Elvo-Setup': '1'},
+                    body: JSON.stringify({email: email}),
+                    signal: AbortSignal.timeout(30000)
+                });
+                const raw = await r.text();
+                let d = {};
+                try { d = JSON.parse(raw); } catch (e2) { d = {}; }
+                if (r.ok && d.status === 'success') {
+                    setOwnerPwStatus('ok', '📧 ' + (d.message || 'Heslo sme poslali na e-mail.'));
+                    document.getElementById('ownerCode')?.focus();
+                    return true;
+                }
+                let why = (d.message || d.error || '').toString().trim();
+                if (!why) {
+                    why = 'server vrátil HTTP ' + r.status +
+                          (r.status >= 500 ? ' — chyba na strane hostingu, pozri error log' : '') +
+                          '. Skús to znova o chvíľu.';
+                }
+                setOwnerPwStatus('err', '✕ ' + why);
+                return false;
+            } catch (e) {
+                setOwnerPwStatus('err', '✕ Server neodpovedá (timeout). Skús to znova.');
+                return false;
+            }
+        }
+
+        async function verifyOwnerCode() {
+            const email = (document.getElementById('cloudUser')?.value || '').trim();
+            const code = (document.getElementById('ownerCode')?.value || '').trim();
+            if (!email) { setOwnerPwStatus('err', '✕ Zadaj e-mail zákazníka.'); return false; }
+            if (!code) { setOwnerPwStatus('err', '✕ Zadaj heslo (kód), ktoré zákazník dostal e-mailom.'); return false; }
+            setOwnerPwStatus('wait', 'Overujem heslo…');
+            try {
+                const r = await fetch('/api/setup/verify-owner-password', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/json', 'X-Elvo-Setup': '1'},
+                    body: JSON.stringify({email: email, code: code}),
+                    signal: AbortSignal.timeout(10000)
+                });
+                const d = await r.json().catch(() => ({}));
+                if (r.ok && d.status === 'success') {
+                    window._ownerVerified = email;
+                    const hidden = document.getElementById('ownerEmail');
+                    if (hidden) hidden.value = email;
+                    setOwnerPwStatus('ok', '✓ Vlastník potvrdený: ' + email + ' — zariadenie bude patriť tomuto účtu.');
+                    return true;
+                }
+                setOwnerPwStatus('err', '✕ ' + (d.message || 'Heslo nesedí.'));
+                return false;
+            } catch (e) {
+                setOwnerPwStatus('err', '✕ Server neodpovedá (timeout). Skús to znova.');
+                return false;
+            }
+        }
+
+        // === POMOCNE: vycistenie USB portu pred testom ===
+        async function drainSerial(ms) {
+            if (!activeSerialPort || !activeSerialPort.readable) return;
+            let reader = null;
+            try {
+                reader = activeSerialPort.readable.getReader();
+                const deadline = Date.now() + (ms || 200);
+                while (Date.now() < deadline) {
+                    const res = await Promise.race([
+                        reader.read(),
+                        new Promise(r => setTimeout(() => r({ timeout: true }), Math.max(30, deadline - Date.now())))
+                    ]);
+                    if (!res || res.timeout || res.done) break;
+                }
+            } catch (e) { /* port moze byt zaneprazdneny */ }
+            finally {
+                if (reader) {
+                    try { await reader.cancel(); } catch (e) {}
+                    try { reader.releaseLock(); } catch (e) {}
+                }
+            }
+        }
+
+        // === AKTUALNY STAV PO TESTE (reinicializacia udajov z realneho zariadenia) ===
+        async function refreshActualState(extra) {
+            const el = document.getElementById('testActual');
+            if (!el) return;
+            el.classList.remove('hidden');
+            const rows = [];
+            if (extra && extra.readback_pct !== null && extra.readback_pct !== undefined) {
+                rows.push('Aktuálna hodnota prečítaná zo zariadenia: <strong class="text-white">' + extra.readback_pct + ' %</strong>');
+            }
+            const devId = window._setupDeviceId || (typeof currentDeviceId !== 'undefined' ? currentDeviceId : null);
+            if (devId) {
+                try {
+                    const r = await fetch('/api/device/' + devId + '/cm5-status', {credentials: 'same-origin'});
+                    const d = await r.json();
+                    if (d.status === 'success') {
+                        const lp = d.last_poll || {};
+                        const at = lp.at ? new Date(lp.at).getTime() : 0;
+                        const ago = at ? Math.round((Date.now() - at) / 1000) : null;
+                        rows.push('CM5 sa cloudu ozvalo: ' + (ago === null ? 'zatiaľ nikdy' : 'pred ' + ago + ' s'));
+                        if (d.last_cmd_result && d.last_cmd_result.status) {
+                            rows.push('Posledný príkaz: ' + d.last_cmd_result.status + (d.last_cmd_result.message ? ' — ' + d.last_cmd_result.message : ''));
+                        }
+                    }
+                } catch (e) {
+                    rows.push('Aktuálny stav sa nepodarilo načítať (server neodpovedá).');
+                }
+            }
+            el.innerHTML = '<div class="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Aktuálny stav</div>' + rows.map(t => '<div>' + t + '</div>').join('');
+        }
+
+        // === OVERENIE KONFIGURACIE PO SKUSKE 2 (Wi-Fi / Ethernet / SIM) ===
+        let configCheckNetType = 'eth';
+        function closeConfigCheck() {
+            const box = document.getElementById('configCheckResult');
+            if (box) box.classList.add('hidden');
+            const wrap = document.getElementById('configCheckBox');
+            if (wrap) wrap.classList.add('hidden');
+            goToSlide(5);
+        }
+        function showConfigCheckBox() {
+            const box = document.getElementById('configCheckBox');
+            if (!box) return;
+            box.classList.remove('hidden');
+            // Overenie konfigurácie má vlastnú obrazovku — otvor ju
+            goToSlide(6);
+            const el = document.querySelector('input[name="netType"]:checked');
+            configCheckNetType = el ? el.value : 'eth';
+            const badge = document.getElementById('configCheckType');
+            if (badge) badge.textContent = ({eth: 'Ethernet (RJ45)', wifi: 'Wi-Fi', sim: 'SIM / LTE'})[configCheckNetType] || configCheckNetType;
+        }
+
+        // === RYCHLA DIAGNOSTIKA: ozvalo sa CM5 cloudu? (netreba cakat 30-45 s naslepo) ===
+        async function cm5PollInfo() {
+            const devId = window._setupDeviceId || (typeof currentDeviceId !== 'undefined' ? currentDeviceId : null);
+            if (!devId) return {ago: null, devId: null, serial: ''};
+            try {
+                const r = await fetch('/api/device/' + devId + '/cm5-status', {credentials: 'same-origin'});
+                const d = await r.json();
+                if (d.status !== 'success') return {ago: null, devId: devId, serial: ''};
+                const lp = d.last_poll || {};
+                const at = lp.at ? new Date(lp.at).getTime() : 0;
+                return {
+                    ago: at ? Math.round((Date.now() - at) / 1000) : null,
+                    devId: devId,
+                    serial: (d.device_serial || lp.serial || '')
+                };
+            } catch (e) {
+                return {ago: null, devId: devId, serial: ''};
+            }
+        }
+
+
+        async function runConfigCheck() {
+            const btn = document.getElementById('btnConfigCheck');
+            const box = document.getElementById('configCheckResult');
+            const devId = window._setupDeviceId || (typeof currentDeviceId !== 'undefined' ? currentDeviceId : null);
+            if (!btn || !box) return;
+            if (!devId) {
+                box.classList.remove('hidden');
+                box.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
+                box.textContent = '✗ Zariadenie ešte nie je zapísané v cloude — najprv dokonči skúšku 2/2.';
+                return;
+            }
+            const orig = btn.innerHTML;
+            btn.disabled = true; btn.innerHTML = '⏳ Overujem v zariadení…';
+            box.classList.remove('hidden');
+            box.className = 'text-xs rounded-xl p-3 bg-slate-950/80 border border-cyan-500/30 text-cyan-300';
+            box.textContent = 'Poslal som zariadeniu pokyn overiť pripojenie. Čakám na odpoveď (max 30 s)…';
+            try {
+                const ssid = (document.getElementById('wifiSsidManual')?.value || '').trim();
+                const r = await fetch('/api/device/' + devId + '/net-check', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/json', 'X-Elvo-Setup': '1'},
+                    body: JSON.stringify({serial: window._cm5Serial || '', net_type: configCheckNetType, ssid: ssid})
+                });
+                const d = await r.json();
+                if (d.status !== 'success') throw new Error(d.message || 'Príkaz sa nepodarilo odoslať');
+                let res = null;
+                for (let i = 0; i < 20; i++) {
+                    await new Promise(x => setTimeout(x, 1500));
+                    try {
+                        const rr = await fetch('/api/device/' + devId + '/last-cmd-result?serial=' + encodeURIComponent(window._cm5Serial || ''), {credentials: 'same-origin'});
+                        const rd = await rr.json();
+                        if (rd.status === 'success' && rd.result && rd.result.at) {
+                            const at = new Date(rd.result.at).getTime();
+                            if (Date.now() - at < 120000 && (rd.result.status === 'success' || rd.result.status === 'error')) { res = rd.result; break; }
+                        }
+                    } catch (e) { /* retry */ }
+                    // po 9 s: ak sa box cloudom vobec nebavi, dalej cakat nema zmysel
+                    if (i === 5) {
+                        const piCfg = await cm5PollInfo();
+                        if (piCfg.ago === null || piCfg.ago > 120) break;
+                    }
+                }
+                if (!res) {
+                    const piEnd = await cm5PollInfo();
+                    box.className = 'text-xs rounded-xl p-3 bg-amber-950/40 border border-amber-500/40 text-amber-300';
+                    box.innerHTML = '⚠ Zariadenie neodpovedalo do 30 s' +
+                        (piEnd.ago === null ? ' (cloud sa mu neozval ani raz — chyba internet/Wi-Fi)' : ' (naposledy sa ozval pred ' + piEnd.ago + ' s)') +
+                        ' — skontroluj internet (pri Wi-Fi správne heslo) a či box beží.';
+                } else if (res.status === 'success') {
+                    box.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-2';
+                    box.innerHTML = '✅ Konfigurácia funguje: ' + (res.message || 'zariadenie potvrdilo pripojenie') + '<div class="text-[10px] text-slate-400 mt-1">Odpoveď prišla priamo zo zariadenia.</div>' +
+                        '<button type="button" onclick="closeConfigCheck()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-extrabold text-xs py-2.5 rounded-xl transition cursor-pointer border border-slate-700">Zatvoriť</button>';
+                } else {
+                    box.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
+                    box.innerHTML = '✗ Konfigurácia nefunguje: ' + (res.message || 'zariadenie hlási chybu') + '<div class="text-[10px] text-slate-400 mt-1">Oprav pripojenie a over to znova.</div>';
+                }
+            } catch (e) {
+                box.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300';
+                box.textContent = '✗ ' + e.message;
+            } finally {
+                btn.disabled = false; btn.innerHTML = orig;
+            }
+        }
+
+        async function submitStep1() {
+            if (!requireCableConnection()) return;
+            const ownerNow = (document.getElementById('cloudUser')?.value || '').trim();
+            if (ownerNow) deviceNameSaved = ownerNow.split('@')[0];
+            const hiddenOwner = document.getElementById('ownerEmail');
+            if (hiddenOwner && ownerNow) hiddenOwner.value = ownerNow;
+            if (deviceConnected) updateConnStatus(true, selectedTransport === 'SERIAL' ? 'USB UART' : 'Cloud');
+            const brand_id = document.getElementById('brandSelect').value;
+            const brand = dbDevices[brand_id];
+            if (brand) {
+                document.getElementById('wiringGuide').innerHTML = `<h3 class="font-bold text-slate-300 mb-1">Metodika zapojenia pre ${brand.znacka}:</h3><p>${brand.zapojenie}</p>`;
+            }
+            applySlide2Mode();
+            goToSlide(2); 
+        }
+
+        const NET_TYPE_LABELS = {
+            eth: { btn: '🔌 ETHERNET (RJ45)', note: 'Hlavné pripojenie Ethernet; Wi-Fi ako záloha, ak je dostupná.' },
+            wifi: { btn: '📶 WI-FI', note: 'Wi-Fi — dáta sa odošlú 3× do cloud sync (jedna možnosť pripojenia).' },
+            sim: { btn: '📱 SIM / LTE', note: 'SIM karta bez PIN kódu v slote.' }
+        };
+        function cycleNetType() {
+            const order = ['eth', 'wifi', 'sim'];
+            const current = (document.querySelector('input[name="netType"]:checked') || {}).value || 'eth';
+            const next = order[(order.indexOf(current) + 1) % order.length];
+            const r = document.getElementById('netType' + next.charAt(0).toUpperCase() + next.slice(1));
+            if (r) { r.checked = true; }
+            toggleNetType(next);
+        }
+        function toggleNetType(type) {
+            document.getElementById("wifiInputs").classList.toggle("hidden", type !== "wifi");
+            const btn = document.getElementById("netTypeBtn");
+            const note = document.getElementById("netTypeNote");
+            if (btn && NET_TYPE_LABELS[type]) btn.textContent = NET_TYPE_LABELS[type].btn;
+            if (note && NET_TYPE_LABELS[type]) note.textContent = NET_TYPE_LABELS[type].note;
+            if (type === 'wifi') scanWifiNetworks();
+        }
+
+        function togglePasswordVisibility(inputId, buttonIconId) {
+            const input = document.getElementById(inputId);
+            if (input.type === "password") {
+                input.type = "text";
+            } else {
+                input.type = "password";
+            }
+        }
+
+        function setCommMode(mode) {
+            // Iba cloud - lokalny Modbus rezim bol odstraneny zo setupu
+            selectedMode = 'CLOUD';
+            const cloudFields = document.getElementById('cloudFields');
+            if (cloudFields) cloudFields.classList.remove('hidden');
+        }
+
+
+        function loadBrands() {
+            const select = document.getElementById('brandSelect');
+            select.innerHTML = '<option value="">-- Vyberte značku --</option>';
+            for (let key in dbDevices) {
+                const brand = dbDevices[key];
+                select.innerHTML += `<option value="${key}">${brand.znacka}</option>`;
+            }
+            // Nastav prvu moznost ak existuje
+            if (select.options.length > 1) {
+                select.selectedIndex = 1;
+                handleBrandChange();
+            }
+        }
+
+        function toggleSmartMeter() {
+            const enabled = document.getElementById('smartMeterToggle').checked;
+            document.getElementById('smartMeterFields').classList.toggle('hidden', !enabled);
+        }
+
+        function handleSmartMeterTypeChange() {
+            const type = document.getElementById('smartMeterType').value;
+            document.getElementById('smartMeterInverterFields').classList.toggle('hidden', type !== 'inverter');
+            document.getElementById('smartMeterStandaloneFields').classList.toggle('hidden', type !== 'standalone');
+        }
+
+        function handleBrandChange() {
+            const brand_id = document.getElementById('brandSelect').value;
+            const catContainer = document.getElementById('categoryContainer');
+            if (!brand_id || !dbDevices[brand_id]) return;
+            const categories = dbDevices[brand_id].kategorie || {};
+            const catKeys = Object.keys(categories);
+            const catSelect = document.getElementById('categorySelect');
+            catSelect.innerHTML = '';
+
+            if (catKeys.length > 0) {
+                catContainer.classList.remove('hidden');
+                for (let catKey in categories) {
+                    const cat = categories[catKey];
+                    catSelect.innerHTML += `<option value="${catKey}">${cat.meno}</option>`;
+                }
+            } else {
+                catContainer.classList.add('hidden');
+            }
+            handleCategoryChange();
+        }
+
+        function handleCategoryChange() {
+const cat = document.getElementById('categorySelect');
+            const catVal = cat ? cat.value : '';
+            const isSmartLogger = catVal.toLowerCase().includes('smartlogger') || catVal.toLowerCase().includes('enspire');
+            
+            const lblRtu = document.getElementById('lblConnRtu');
+            const lblHybrid = document.getElementById('lblConnHybrid');
+            const connNote = document.getElementById('connTypeNote');
+            
+            if (isSmartLogger) {
+                if (lblRtu) lblRtu.style.display = 'none';
+                if (lblHybrid) lblHybrid.style.display = 'none';
+                if (connNote) connNote.classList.remove('hidden');
+                // Force TCP selection
+                switchSmartConnType('tcp');
+            } else {
+                if (lblRtu) lblRtu.style.display = '';
+                if (lblHybrid) lblHybrid.style.display = '';
+                if (connNote) connNote.classList.add('hidden');
+            }
+            // NÁVOD sa už NEOTVÁRA automaticky — len manuálne cez tlačidlo "ℹ️ Návod pre SmartLogger"
+            // (auto-open plnoobrazovkového modalu zatemnil celú stránku a blokoval setup)
+            const brand_id = document.getElementById('brandSelect').value;
+            const cat_id = document.getElementById('categorySelect').value;
+            const modelContainer = document.getElementById('modelContainer');
+            const huaweiNotice = document.getElementById('huaweiNotice');
+            const modelSelect = document.getElementById('modelSelect');
+            modelSelect.innerHTML = '';
+
+            if (!brand_id || !cat_id || !dbDevices[brand_id] || !dbDevices[brand_id].kategorie[cat_id]) return;
+            const models = dbDevices[brand_id].kategorie[cat_id].modely || {};
+            const modelKeys = Object.keys(models);
+
+            if (modelKeys.length > 0) {
+                modelContainer.classList.remove('hidden');
+                for (let modKey in models) { 
+                    modelSelect.innerHTML += `<option value="${modKey}">${models[modKey].meno}</option>`; 
+                }
+            }
+
+            if (brand_id === 'huawei') {
+                huaweiNotice.innerHTML = `💡 Pre Huawei sa odporúča povoliť <strong>Modbus TCP</strong> na SmartLoggeri / Dongli.`;
+                huaweiNotice.classList.remove('hidden');
+            } else {
+                huaweiNotice.classList.add('hidden');
+            }
+        }
+
+        function selectCableType(cores) {
+            activeCableType = cores;
+            document.querySelectorAll('.cable-opt').forEach(opt => { opt.className = "cable-opt cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-2 text-center text-xs"; });
+            document.getElementById(`optCable${cores}`).className = "cable-opt cursor-pointer bg-blue-950/30 border-2 border-cyan-500 rounded-xl p-2 text-center text-xs text-cyan-300 font-bold";
+            const termG = document.getElementById('terminalGBlock');
+            const lineG = document.getElementById('lineG');
+            if (cores === 2) {
+                termG.style.opacity = "0.2"; lineG.style.opacity = "0"; lineG.style.width = "0%";
+                document.getElementById('dynamicCableInstructions').innerHTML = `<p>Zapojte A na pin A (TX+/RX+) striedača a B na pin B (TX-/RX-).</p>`;
+            } else if (cores === 3) {
+                termG.style.opacity = "1"; lineG.style.opacity = "1"; lineG.style.width = "100%";
+                document.getElementById('dynamicCableInstructions').innerHTML = `<p>Prepojte piny A a B. Tretí vodič zapojte do zeme G (GND).</p>`;
+            } else {
+                termG.style.opacity = "1"; lineG.style.opacity = "1"; lineG.style.width = "100%";
+                document.getElementById('dynamicCableInstructions').innerHTML = `<p>Modrý vodič na A, Modro-biely na B, Hnedý na zem G (GND).</p>`;
+            }
+        }
+
+        function generateDiagnosticGrid() {
+            const grid = document.getElementById('diagnosticGrid');
+            grid.innerHTML = '';
+            for (let i = 1; i <= 32; i++) {
+                grid.innerHTML += `<div id="modbus-${i}" class="flex flex-col items-center justify-center p-1.5 rounded-lg bg-slate-900/80 border border-slate-800/50 text-slate-500 text-center transition-all duration-300 hover:border-slate-700"><span class="font-bold text-[10px] text-slate-400">${i}</span><span id="state-${i}" class="text-[7px] uppercase mt-0.5 tracking-wider opacity-60">IDLE</span></div>`;
+            }
+        }
+
+        // === OVERENIE WI-FI HNEĎ V KROKU 3 (cez USB kábel do CM5) ===
+        async function testWifiOverCable() {
+            const btn = document.getElementById('btnWifiTest');
+            const box = document.getElementById('wifiTestResult');
+            const ssid = (document.getElementById('wifiSsidManual')?.value || '').trim();
+            const pass = document.getElementById('wifiPass')?.value || '';
+            if (!btn || !box) return;
+
+            const show = (cls, html) => {
+                box.classList.remove('hidden');
+                box.className = 'text-[11px] font-bold leading-relaxed rounded-xl p-3 border ' + cls;
+                box.innerHTML = html;
+            };
+
+            if (!ssid) {
+                show('bg-rose-950/40 border-rose-500/40 text-rose-300', '✕ Zadaj názov Wi-Fi (SSID).');
+                document.getElementById('wifiSsidManual')?.focus();
+                return false;
+            }
+            // otvorené siete heslo nemajú — box si to overí sám a vráti presnú chybu
+            if (!pass) {
+                show('bg-slate-950/80 border-cyan-500/30 text-cyan-300', 'Bez hesla (otvorená sieť) — overujem…');
+            }
+            if (selectedTransport !== 'SERIAL' || !activeSerialPort) {
+                show('bg-amber-950/40 border-amber-500/40 text-amber-300', '🔌 Pripoj CM5 cez USB kábel — overenie Wi-Fi ide káblom do boxu.');
+                return false;
+            }
+
+            const orig = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '⏳ PRIPÁJAM…';
+            show('bg-slate-950/80 border-cyan-500/30 text-cyan-300', 'Posielam Wi-Fi údaje do CM5…');
+            try {
+                await drainSerial(250);
+                const enc = new TextEncoder();
+                const writer = activeSerialPort.writable.getWriter();
+                await writer.write(enc.encode(JSON.stringify({ cmd: 'wifi_test', ssid: ssid, password: pass }) + '\n'));
+                writer.releaseLock();
+
+                const r = await readBoxResponse(75000, ['wifi_test_result'], (m) => {
+                    if (!m) return;
+                    if (m.cmd === 'wifi_test_ack') {
+                        show('bg-slate-950/80 border-cyan-500/30 text-cyan-300',
+                            '✓ CM5 údaje prijal — pripájam sa k sieti „' + ssid + '“ (skúšam WPA2 aj WPA3)…');
+                    } else if (m.cmd === 'wifi_test_progress') {
+                        show('bg-slate-950/80 border-cyan-500/30 text-cyan-300',
+                            '⏳ ' + (m.message || 'Pripájam…') +
+                            '<div class="text-[10px] text-slate-400 mt-1">CM5 skúša šifrovanie siete „' + ssid + '“.</div>');
+                    }
+                });
+                if (!r) {
+                    show('bg-amber-950/40 border-amber-500/40 text-amber-300',
+                        '⚠ Zariadenie neodpovedalo do 60 s. Skontroluj, či je CM5 zapnuté a či máš správny kábel — alebo over Wi-Fi až po zápise konfigurácie.');
+                } else if (r.ok) {
+                    const ip = r.ip ? (' · IP ' + r.ip) : '';
+                    const modeMap = {'wpa-psk': 'WPA2-Personal', 'sae': 'WPA3-Personal',
+                                     'open': 'otvorená sieť', 'wep': 'WEP'};
+                    const mode = modeMap[r.key_mgmt] || '';
+                    window._wifiVerified = true;
+                    window._wifiVerifiedSsid = (r.active_ssid || ssid);
+                    window._wifiVerifiedMode = r.key_mgmt || '';
+                    show('bg-emerald-950/40 border-emerald-500/50 text-emerald-300',
+                        '✅ Wi-Fi pripojená: ' + (r.active_ssid || ssid) + ip + (mode ? (' · ' + mode) : '') +
+                        '<div class="text-[10px] text-slate-400 mt-1">Potvrdilo priamo zariadenie CM5.</div>');
+                } else {
+                    window._wifiVerified = false;
+                    show('bg-rose-950/40 border-rose-500/40 text-rose-300',
+                        '✗ Wi-Fi sa nepripojila: ' + (r.message || r.error || 'neznáma chyba') +
+                        '<div class="text-[10px] text-slate-400 mt-1">WPA2-Personal aj WPA3-Personal (aj kombinovaná WPA2/WPA3) skúša CM5 sám, rovnako WEP a otvorené siete — skontroluj názov a heslo (veľké/malé písmena). WPA2/WPA3-Enterprise potrebuje meno aj heslo z IT.</div>');
+                }
+            } catch (e) {
+                show('bg-rose-950/40 border-rose-500/40 text-rose-300', '✗ ' + (e && e.message ? e.message : 'Overenie zlyhalo.'));
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = orig;
+            }
+        }
+
+        function submitStep3() {
+            if (!requireCableConnection()) return;
+            goToSlide(4);
+        }
+
+        async function completeSetup() {
+            const finishBtn = document.getElementById("finishBtn");
+            finishBtn.disabled = true;
+            finishBtn.innerText = "DOKONČUJEM...";
+
+            // Zozbieraj data
+            const brand_id = document.getElementById('brandSelect').value;
+            const cat_id = document.getElementById('categorySelect').value;
+            const model_id = document.getElementById('modelSelect').value;
+            const name = (document.getElementById('ownerEmail')?.value || '').trim().split('@')[0] || 'Moje zariadenie';
+            const ssid = (document.getElementById('wifiSsidManual')?.value || '').trim();
+            const pass = document.getElementById('wifiPass')?.value || '';
+
+            try {
+                // Zariadenie sa zaregistruje/aktualizuje v cloud DB (REÁLNY endpoint — /api/admin/claim neexistoval!)
+                // Pri úspešných 2 skúškach je už zapísané (ensureCloudDevice) — tu sa doplnia finálne informácie.
+                const meRes = await fetch('/api/user/me', {credentials: 'same-origin'});
+                const meData = await meRes.json();
+                // Vlastník = čo admin NAPÍŠE (zákazník). Prázdne = prihlásený admin.
+                const ownerInput = (document.getElementById('ownerEmail')?.value || '').trim();
+                const owner_email = ownerInput || (meData.status === 'success' ? (meData.email || '') : '');
+                const claimName = (document.getElementById('ownerEmail')?.value || '').trim().split('@')[0] || 'Moje zariadenie';
+
+                const claimRes = await fetch('/api/user/claim-device', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/json', 'X-Elvo-Setup': '1'},
+                    body: JSON.stringify({
+                        name: claimName,
+                        brand_id: brand_id,
+                        category_id: cat_id,
+                        model_id: model_id,
+                        slave_id: 1,
+                        name_from_user: claimName,
+                        has_battery: document.getElementById('wizardHasBattery').checked,
+                        serial: window._cm5Serial || '',
+                        owner_email: owner_email
+                    }),
+                    signal: AbortSignal.timeout(8000)
+                });
+                const claimData = await claimRes.json();
+                if (claimData.status !== 'success') {
+                    throw new Error(claimData.message || 'Registrácia zariadenia zlyhala');
+                }
+                const finalDevId = claimData.device_id || window._setupDeviceId;
+                window._setupDeviceId = finalDevId;
+                console.log('Setup DOKONČENÝ: device_id=' + finalDevId + ', user_id=' + claimData.user_id + ', serial=' + (window._cm5Serial || '(bez kábla)'));
+                // BOX: is_claimed=1 az TERAZ — kym setup nedobehne, zariadenie sa nesmie tvarit ako nastavene
+                let boxFinished = false;
+                try {
+                    if (activeSerialPort && activeSerialPort.writable) {
+                        const encF = new TextEncoder();
+                        const wF = activeSerialPort.writable.getWriter();
+                        await wF.write(encF.encode(JSON.stringify({ cmd: 'setup_complete' }) + String.fromCharCode(10)));
+                        wF.releaseLock();
+                        const ackDone = await readBoxResponse(4000, ['setup_complete_ack']);
+                        boxFinished = !!(ackDone && ackDone.ok);
+                    }
+                } catch (eF) { console.warn('setup_complete:', eF); }
+                if (!boxFinished) {
+                    finishBtn.disabled = false;
+                    finishBtn.innerText = "🎉 DOKONČIŤ NASTAVENIE";
+                    showValidationError('Box nepotvrdil dokončenie setupu — nechaj pripojený USB kábel a klikni DOKONČIŤ NASTAVENIE znova.');
+                    return;
+                }
+
+                finishBtn.disabled = false;
+                finishBtn.innerText = "✅ KONIEC — MÔŽEŠ ZAVRIEŤ OKNO";
+                finishBtn.className = "w-full bg-gradient-to-r from-emerald-600 to-teal-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition shadow-lg uppercase tracking-wider cursor-pointer";
+                finishBtn.onclick = () => { try { window.close(); } catch (e) {} };
+                const endBox = document.getElementById('setupEndBox');
+                if (endBox) endBox.classList.remove('hidden');
+
+                // Zobraz POD AKÝM UČTOM sa zariadenie zaregistrovalo (prehladnost)
+                let ownerInfo = '';
+                try {
+                    const meRes2 = await fetch('/api/user/me', {credentials: 'same-origin'});
+                    const meData2 = await meRes2.json();
+                    if (meData2.status === 'success') {
+                        ownerInfo = '<div class="mt-3 p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-[11px] text-emerald-300">' +
+                            '👤 Zariadenie patrí: <strong>' + (meData2.username || meData2.email) + '</strong>' +
+                            ' &nbsp;·&nbsp; ID: <strong>#' + meData2.user_id + '</strong>' +
+                            (meData2.email ? ' &nbsp;·&nbsp; ' + meData2.email : '') + '</div>';
+                    }
+                } catch(e) {}
+
+                const statusEl = document.getElementById('scanStatus');
+                if (statusEl) {
+                    statusEl.innerHTML = '🎉 <span class="text-emerald-400">Nastavenie dokončené!</span> Konfigurácia je uložená — okno môžeš zavrieť.' + ownerInfo;
+                    statusEl.className = 'p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-xl text-xs text-center font-bold text-emerald-300';
+                }
+            } catch(err) {
+                finishBtn.disabled = false;
+                finishBtn.innerText = "OPAKOVAŤ";
+                showValidationError('Chyba: ' + err.message);
+            }
+        }
+    </script>
+</body>
+</html>

@@ -92,20 +92,297 @@ class SystemService:
         except Exception:
             return [{"ssid": "Chyba skenovania", "signal": 0, "secure": True}]
 
+    # ---------- WiFi: pripojenie pre ROZNE sifrovanie (WPA/WPA2, WPA3/SAE, WEP, otvorena) ----------
     @staticmethod
-    def connect_wifi(ssid: str, password: str) -> dict:
-        if not shutil.which("nmcli"):
-            return {"status": "error", "message": "nmcli nie je v systéme dostupný."}
+    def _wifi_iface() -> str:
+        """Prve WiFi rozhranie (zvycajne wlan0)."""
         try:
-            res = subprocess.run([
-                "nmcli", "device", "wifi", "connect", ssid, "password", password
-            ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
-            
+            out = subprocess.check_output(["nmcli", "-t", "-f", "DEVICE,TYPE", "device", "status"],
+                                           text=True, timeout=6)
+            for line in out.splitlines():
+                if line.rstrip().endswith(":wifi"):
+                    return line.split(":", 1)[0]
+        except Exception:
+            pass
+        return "wlan0"
+
+    @staticmethod
+    def _wifi_list(iface: str):
+        """[(ssid, security)] z nmcli (SSID moze obsahovat ':' — nmcli ho escapuje ako '\\:')."""
+        try:
+            out = subprocess.check_output(
+                ["nmcli", "-t", "-f", "SSID,SECURITY", "device", "wifi", "list", "ifname", iface],
+                text=True, timeout=10)
+        except Exception:
+            return []
+        rows = []
+        for line in out.splitlines():
+            if ":" not in line:
+                continue
+            name, sec = line.rsplit(":", 1)
+            rows.append((name.replace("\\:", ":"), (sec or "").strip()))
+        return rows
+
+    @staticmethod
+    def _wifi_security(ssid: str, iface: str) -> str:
+        """SECURITY danej SSID (napr. 'WPA2 WPA3', 'WPA2 802.1X', '' alebo '--' = otvorena)."""
+        try:
+            subprocess.run(["nmcli", "device", "wifi", "rescan", "ifname", iface],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        except Exception:
+            pass
+        for _ in range(2):
+            for name, sec in SystemService._wifi_list(iface):
+                if name == ssid:
+                    return "" if sec == "--" else sec
+            time.sleep(2)
+        return ""
+
+    @staticmethod
+    def _wifi_visible(ssid: str, iface: str) -> bool:
+        rows = SystemService._wifi_list(iface)
+        if not rows:
+            return True  # nevieme → netvrdime ze je skryta
+        return any(name == ssid for name, _ in rows)
+
+    @staticmethod
+    def _wifi_active_ssid(iface: str) -> str:
+        try:
+            out = subprocess.check_output(
+                ["nmcli", "-t", "-f", "ACTIVE,SSID", "device", "wifi", "list", "ifname", iface],
+                text=True, timeout=10)
+            for line in out.splitlines():
+                if line.startswith(("yes:", "ano:")):
+                    return line.split(":", 1)[1].replace("\\:", ":")
+        except Exception:
+            pass
+        return ""
+
+    @staticmethod
+    def _wifi_wait_ip(iface: str, seconds: int = 15) -> str:
+        for _ in range(seconds):
+            try:
+                out = subprocess.check_output(
+                    ["nmcli", "-t", "-f", "IP4.ADDRESS", "device", "show", iface],
+                    text=True, timeout=6)
+                for line in out.splitlines():
+                    if not line.strip():
+                        continue
+                    ip = line.split(":", 1)[-1].split("/")[0].strip()
+                    if ip and not ip.startswith("169.254.") and ip != "--":
+                        return ip
+            except Exception:
+                pass
+            time.sleep(1)
+        return ""
+
+    @staticmethod
+    def _wifi_delete_ssid_profiles(ssid: str) -> None:
+        """Zmaze vsetky ulozene NM profily pre dane SSID.
+
+        Stary profil (napr. z 'nmcli device wifi connect') s nespravnym
+        zabezpecenim brani pripojeniu k WPA3/WPA2 sieti — NM ho pouzije
+        namiesto noveho a spojenie zlyha.
+        """
+        try:
+            out = subprocess.check_output(
+                ["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"],
+                text=True, timeout=10)
+        except Exception:
+            return
+        for line in out.splitlines():
+            if not line.endswith(":802-11-wireless"):
+                continue
+            name = line.rsplit(":", 1)[0].replace("\\:", ":")
+            if name.startswith("Hotspot"):
+                continue
+            try:
+                cur = subprocess.check_output(
+                    ["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", "id", name],
+                    text=True, timeout=6).strip()
+            except Exception:
+                continue
+            if cur.replace("\\:", ":") == ssid:
+                subprocess.run(["nmcli", "connection", "delete", "id", name],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+
+    @staticmethod
+    def connect_wifi(ssid: str, password: str, progress=None) -> dict:
+        """Pripoji WiFi nezavisle od sifrovania.
+
+        'nmcli device wifi connect SSID password PASS' zlyhava na WPA3-only (SAE),
+        WEP a skrytych sietach — preto sa profil vytvori podla SECURITY zo skenu
+        a skusi sa aj zalozny variant.
+        """
+        ssid = (ssid or "").strip()
+        password = password or ""
+        if not ssid:
+            return {"status": "error", "message": "Chyba nazov Wi-Fi (SSID)."}
+        if not shutil.which("nmcli"):
+            return {"status": "error", "message": "nmcli nie je v systeme dostupny."}
+
+        iface = SystemService._wifi_iface()
+        sec = SystemService._wifi_security(ssid, iface)
+        low = sec.lower()
+
+        if "802.1x" in low:
+            return {"status": "error",
+                    "message": "Siet '" + ssid + "' pouziva WPA2/WPA3-Enterprise (802.1X) — treba meno aj heslo z IT. "
+                               "Pouzi WPA2/WPA3-Personal siet alebo kabel."}
+        if not password and ("wpa" in low or "wep" in low):
+            return {"status": "error", "message": "Siet '" + ssid + "' je zabezpecena (" + sec + ") — zadaj heslo."}
+
+        # WPA2-Personal aj WPA3-Personal: poradie podla SECURITY zo skenu.
+        # WPA3-only = SAE, WPA2 = PSK, WPA2+WPA3 (transition) = skusia sa obe.
+        if "wep" in low:
+            plan = ["wep"]
+        elif not sec:
+            # skryta/neznama siet: s heslom je takmer isto WPA2/WPA3, bez hesla otvorena
+            plan = ["wpa-psk", "sae"] if password else ["open"]
+        elif "sae" in low or ("wpa3" in low and "wpa2" not in low):
+            plan = ["sae", "wpa-psk"]
+        else:
+            plan = ["wpa-psk", "sae"]
+        profile = "elvo-" + re.sub(r"[^A-Za-z0-9_.-]+", "_", ssid)[:40]
+        hidden = not SystemService._wifi_visible(ssid, iface)
+        # Stare profily pre tuto SSID (ine zabezpecenie) musia prec, inak NM
+        # pouzije ich a novy (SAE/PMF) profil sa nikdy neaktivuje.
+        SystemService._wifi_delete_ssid_profiles(ssid)
+        attempts = []
+
+        def _note(text):
+            """Priebeh pripajania (setup ho zobrazi pocas cakania)."""
+            if not progress:
+                return
+            try:
+                progress(text)
+            except Exception:
+                pass
+
+        labels = {"wpa-psk": "WPA2-Personal (PSK)", "sae": "WPA3-Personal (SAE)",
+                  "open": "otvorena siet", "wep": "WEP"}
+
+        for km in plan:
+            _note("Skusam " + labels.get(km, km) + "…")
+            try:
+                subprocess.run(["nmcli", "connection", "delete", profile],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                add = ["nmcli", "connection", "add", "type", "wifi", "ifname", iface,
+                       "con-name", profile, "ssid", ssid,
+                       "connection.autoconnect", "yes",
+                       "connection.autoconnect-priority", "10",
+                       "ipv4.method", "auto", "ipv6.method", "auto"]
+                if hidden:
+                    add += ["802-11-wireless.hidden", "yes"]
+                if km == "wpa-psk":
+                    add += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password,
+                            "wifi-sec.pmf", "1"]
+                elif km == "sae":
+                    # WPA3-Personal (SAE) VYZADUJE PMF. Bez 'pmf 2' NetworkManager
+                    # asociaciu odmietne a WPA3 siet sa nikdy nepripoji.
+                    add += ["wifi-sec.key-mgmt", "sae", "wifi-sec.psk", password,
+                            "wifi-sec.pmf", "2"]
+                elif km == "wep":
+                    add += ["wifi-sec.key-mgmt", "none", "wifi-sec.wep-key0", password,
+                            "wifi-sec.wep-key-type", "1"]
+                r = subprocess.run(add, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, timeout=20)
+                if r.returncode != 0:
+                    attempts.append(km + ": add zlyhalo (" + (r.stderr or "").strip()[:90] + ")")
+                    continue
+                up = subprocess.run(["nmcli", "connection", "up", profile],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+                # Uspech = sme REALNE na tejto SSID. 'connection up' casto vrati
+                # chybu len kvoli DHCP, hoci asociacia (WPA3 SAE) presla.
+                active = SystemService._wifi_active_ssid(iface)
+                if active == ssid or up.returncode == 0:
+                    ip = SystemService._wifi_wait_ip(iface)
+                    if active == ssid or ip:
+                        return {"status": "success",
+                                "message": "Pripojenie k Wi-Fi '" + ssid + "' uspesne" + ((" · IP " + ip) if ip else ""),
+                                "ssid": ssid, "ip": ip, "key_mgmt": km}
+                attempts.append(km + ": " + (up.stderr or "").strip()[:90])
+            except Exception as e:
+                attempts.append(km + ": " + str(e)[:90])
+
+        # zalozny klasicky pokus (starsie NetworkManager verzie)
+        try:
+            cmd = ["nmcli", "device", "wifi", "connect", ssid, "ifname", iface]
+            if password:
+                cmd += ["password", password]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
             if res.returncode == 0:
-                return {"status": "success", "message": f"Pripojenie k Wi-Fi '{ssid}' úspešné."}
-            return {"status": "error", "message": f"Pripojenie zlyhalo: {res.stderr}"}
+                ip = SystemService._wifi_wait_ip(iface)
+                return {"status": "success",
+                        "message": "Pripojenie k Wi-Fi '" + ssid + "' uspesne" + ((" · IP " + ip) if ip else ""),
+                        "ssid": ssid, "ip": ip}
+            attempts.append("nmcli connect: " + (res.stderr or "").strip()[:90])
         except Exception as e:
-            return {"status": "error", "message": str(e)}
+            attempts.append("nmcli connect: " + str(e)[:90])
+
+        return {"status": "error",
+                "message": "Pripojenie k '" + ssid + "' zlyhalo (" + (sec or "nezname sifrovanie") + "): " +
+                           " | ".join(attempts[-3:])}
+
+    @staticmethod
+    def ensure_wifi_connected(progress=None) -> dict:
+        """Ak WiFi vypadne, skusi znovu pripojit ulozeny profil.
+
+        Vola sa kazdu minutu z cloud_sync_loop. Nic nerobi, ked je wlan0
+        pripojene (aj na hotspot) alebo ked nie je ulozeny ziaden profil.
+        """
+        if not shutil.which("nmcli"):
+            return {"status": "unavailable"}
+        iface = SystemService._wifi_iface()
+        active = SystemService._wifi_active_ssid(iface)
+        if active:
+            return {"status": "connected", "ssid": active}
+        names = []
+        try:
+            out = subprocess.check_output(
+                ["nmcli", "-t", "-f", "NAME,TYPE,AUTOCONNECT", "connection", "show"],
+                text=True, timeout=10)
+            for line in out.splitlines():
+                if not line.endswith(":802-11-wireless:yes"):
+                    continue
+                name = line.rsplit(":", 2)[0].replace("\\:", ":")
+                if name.startswith("Hotspot") or not name:
+                    continue
+                names.append(name)
+        except Exception:
+            names = []
+        if not names:
+            return {"status": "no_profile"}
+        # Najprv profily vytvorene setupom (elvo-*), potom ostatne
+        names.sort(key=lambda n: (not n.startswith("elvo-"), n))
+        errs = []
+        for name in names[:3]:
+            try:
+                subprocess.run(["nmcli", "device", "wifi", "rescan", "ifname", iface],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6)
+            except Exception:
+                pass
+            try:
+                r = subprocess.run(["nmcli", "connection", "up", "id", name],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=35)
+            except Exception as e:
+                errs.append(name + ": " + str(e)[:60])
+                continue
+            if r.returncode == 0 or SystemService._wifi_active_ssid(iface):
+                ip = SystemService._wifi_wait_ip(iface, 10)
+                return {"status": "connected",
+                        "ssid": SystemService._wifi_active_ssid(iface),
+                        "ip": ip, "profile": name}
+            errs.append(name + ": " + (r.stderr or "").strip()[:60])
+        try:
+            subprocess.run(["nmcli", "device", "connect", iface],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=35)
+        except Exception:
+            pass
+        if SystemService._wifi_active_ssid(iface):
+            return {"status": "connected", "ssid": SystemService._wifi_active_ssid(iface),
+                    "ip": SystemService._wifi_wait_ip(iface, 10)}
+        return {"status": "error", "message": " | ".join(errs[-3:])}
 
     @staticmethod
     def start_ap_mode(ssid: str = "ElvoControll-Setup", password: str = "elvo1234") -> dict:

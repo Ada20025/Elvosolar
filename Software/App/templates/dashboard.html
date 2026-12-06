@@ -1523,11 +1523,13 @@
                         <i data-lucide="settings" style="width:18px;height:18px;color:var(--text-primary);"></i>
                     </button>
                     <div id="userDropdownMenu" class="user-dropdown-card hidden">
+                        <?php if (isset($is_admin) && $is_admin): ?>
                         <button onclick="history.back()" class="user-dropdown-btn">
                             <i data-lucide="arrow-left" style="width:14px;height:14px;"></i>
                             <span>Späť</span>
                         </button>
                         <div style="height:1px;background:var(--border-card);margin:4px 0;"></div>
+                        <?php endif; ?>
                         <button onclick="toggleTheme()" class="user-dropdown-btn">
                             <i data-lucide="sun" style="width:14px;height:14px;"></i>
                             <span id="themeLabel">Svetlý režim</span>
@@ -2347,6 +2349,7 @@
     </footer>
 
     <script>
+        const isAdminDashboard = <?php echo (isset($is_admin) && $is_admin) ? 'true' : 'false'; ?>;
         // Build: v7 - Removed proxy override, added null checks
         // Helper: safe getElementById that returns null instead of crashing
         function safeEl(id) { return document.getElementById(id) || null; }
@@ -4848,11 +4851,24 @@
             loadPowerLimits();
             loadRelays();
             loadHolidayParams();
-            // OKTE ceny doplníme na pozadí, keď ich telemetria nepriniesla.
-            // Predtým sa na ne čakalo pred vykreslením grafu (až 10 s).
-            if (!okteUse) {
+            // OKTE ceny doplníme na pozadí. Dopytujeme VZDY, ked chyba
+            // zajtrajsi den — inak sa zajtrajsie ceny nikdy nestiahli
+            // (telemetria obsahovala len dnesok a graf koncil dnes).
+            const okteHasTomorrow = !!(okteUse && okteUse.prices && okteUse.prices.some(p => {
+                if (!p.day) return false;
+                const tD = new Date();
+                tD.setDate(tD.getDate() + 1);
+                const tStr = tD.getFullYear() + '-' +
+                    String(tD.getMonth() + 1).padStart(2, '0') + '-' +
+                    String(tD.getDate()).padStart(2, '0');
+                return p.day === tStr;
+            }));
+            if (!okteUse || !okteHasTomorrow) {
                 fetchOktePrices().then(o => {
-                    if (o) initCombinedChart(telemetry, o);
+                    if (o && o.prices && o.prices.length) {
+                        updateOkteWidget(o);
+                        initCombinedChart(telemetry, o);
+                    }
                 });
             }
         }
@@ -4970,6 +4986,20 @@
                     const url = typeof input === 'string' ? input : (input && input.url) || '';
                     if (url.indexOf('/api/') !== -1) {
                         init = Object.assign({}, init, { cache: 'no-store' });
+                    }
+                    // Admin mení cudzie zariadenie — vždy si to musí vedome potvrdiť.
+                    const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+                    if (isAdminDashboard && method !== 'GET' && url.indexOf('/api/device/') !== -1) {
+                        const confirmed = window.confirm(
+                            '⚠️ Ako admin meníš nastavenie zariadenia.\n\n' +
+                            'Si si vedomý, že chceš túto zmenu vykonať?'
+                        );
+                        if (!confirmed) {
+                            return Promise.resolve(new Response(
+                                JSON.stringify({status: 'cancelled', error: 'Zmena zrušená'}),
+                                {status: 200, headers: {'Content-Type': 'application/json'}}
+                            ));
+                        }
                     }
                     return origFetch(input, init);
                 };
