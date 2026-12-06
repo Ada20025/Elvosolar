@@ -3401,26 +3401,55 @@ elseif (preg_match('#^/api/device/(\d+)/remove$#', $path, $mRem) && $method === 
             $canDelete = $rR && in_array($rR['role'] ?? '', ['admin']);
         }
         if (!$canDelete) send_json(['status' => 'error', 'message' => 'Nemáte oprávnenie'], 403);
-        // Zmazanie musi prejst AZ do zariadenia — inak ostane v lokalnej DB CM5.
         $rmSerial = trim((string)($dev['serial_number'] ?? ''));
-        if ($rmSerial !== '') {
-            try {
-                $pdo->exec("CREATE TABLE IF NOT EXISTS device_wipes (serial_number VARCHAR(100) PRIMARY KEY, requested_at DATETIME DEFAULT CURRENT_TIMESTAMP, delivered_at DATETIME NULL, done_at DATETIME NULL)");
-                if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
-                    $pdo->prepare("INSERT OR REPLACE INTO device_wipes (serial_number, requested_at, delivered_at, done_at) VALUES (?, datetime('now'), NULL, NULL)")
-                        ->execute([$rmSerial]);
-                } else {
-                    $pdo->prepare("INSERT INTO device_wipes (serial_number, requested_at, delivered_at, done_at) VALUES (?, NOW(), NULL, NULL) ON DUPLICATE KEY UPDATE requested_at = NOW(), delivered_at = NULL, done_at = NULL")
-                        ->execute([$rmSerial]);
-                }
-            } catch (Exception $eW) { /* starsia schema */ }
+        $isSetup = (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') === '1');
+        // Setup kontext: okamžité zmazanie (aby setup mohol pokračovať), wipe sa doručí cez wipeRow.
+        if ($isSetup) {
+            if ($rmSerial !== '') {
+                try {
+                    $pdo->exec("CREATE TABLE IF NOT EXISTS device_wipes (serial_number VARCHAR(100) PRIMARY KEY, requested_at DATETIME DEFAULT CURRENT_TIMESTAMP, delivered_at DATETIME NULL, done_at DATETIME NULL)");
+                    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                        $pdo->prepare("INSERT OR REPLACE INTO device_wipes (serial_number, requested_at, delivered_at, done_at) VALUES (?, datetime('now'), NULL, NULL)")
+                            ->execute([$rmSerial]);
+                    } else {
+                        $pdo->prepare("INSERT INTO device_wipes (serial_number, requested_at, delivered_at, done_at) VALUES (?, NOW(), NULL, NULL) ON DUPLICATE KEY UPDATE requested_at = NOW(), delivered_at = NULL, done_at = NULL")
+                            ->execute([$rmSerial]);
+                    }
+                } catch (Exception $eW) { /* starsia schema */ }
+            }
+            try { $pdo->prepare("DELETE FROM telemetry WHERE device_id = ?")->execute([$dev_id]); } catch (Exception $eT) {}
+            try { $pdo->prepare("DELETE FROM device_alerts WHERE device_id = ?")->execute([$dev_id]); } catch (Exception $eA) {}
+            try { $pdo->prepare("DELETE FROM editor_requests WHERE device_id = ?")->execute([$dev_id]); } catch (Exception $eR) {}
+            try { $pdo->prepare("DELETE FROM system_settings WHERE `key` = ?")->execute(['sl_ok_' . $dev_id]); } catch (Exception $eS) {}
+            $pdo->prepare("DELETE FROM devices WHERE id = ?")->execute([$dev_id]);
+            send_json(['status' => 'success', 'removed' => $dev_id, 'reason' => $reason, 'name' => $dev['name'], 'immediate' => true]);
+            return;
         }
-        try { $pdo->prepare("DELETE FROM telemetry WHERE device_id = ?")->execute([$dev_id]); } catch (Exception $eT) {}
-        try { $pdo->prepare("DELETE FROM device_alerts WHERE device_id = ?")->execute([$dev_id]); } catch (Exception $eA) {}
-        try { $pdo->prepare("DELETE FROM editor_requests WHERE device_id = ?")->execute([$dev_id]); } catch (Exception $eR) {}
-        try { $pdo->prepare("DELETE FROM system_settings WHERE `key` = ?")->execute(['sl_ok_' . $dev_id]); } catch (Exception $eS) {}
-        $pdo->prepare("DELETE FROM devices WHERE id = ?")->execute([$dev_id]);
-        send_json(['status' => 'success', 'removed' => $dev_id, 'reason' => $reason, 'name' => $dev['name']]);
+
+        // Manuálne odstránenie: najprv pošli príkaz na zariadenie, DB zmaž až po potvrdení.
+        if ($rmSerial === '') {
+            send_json(['status' => 'error', 'message' => 'Zariadenie nemá serial number — nemožno overiť odstránenie.'], 400);
+            return;
+        }
+        try {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS device_wipes (serial_number VARCHAR(100) PRIMARY KEY, requested_at DATETIME DEFAULT CURRENT_TIMESTAMP, delivered_at DATETIME NULL, done_at DATETIME NULL)");
+            if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                $pdo->prepare("INSERT OR REPLACE INTO device_wipes (serial_number, requested_at, delivered_at, done_at) VALUES (?, datetime('now'), NULL, NULL)")
+                    ->execute([$rmSerial]);
+            } else {
+                $pdo->prepare("INSERT INTO device_wipes (serial_number, requested_at, delivered_at, done_at) VALUES (?, NOW(), NULL, NULL) ON DUPLICATE KEY UPDATE requested_at = NOW(), delivered_at = NULL, done_at = NULL")
+                    ->execute([$rmSerial]);
+            }
+        } catch (Exception $eW) { /* starsia schema */ }
+        $cmdKey = 'wipe_' . time() . '_' . $dev_id;
+        $cmd = json_encode(['action' => 'reset_db', 'cmd_key' => $cmdKey]);
+        try {
+            if (!in_array('admin_command', $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN))) {
+                $pdo->exec("ALTER TABLE devices ADD COLUMN admin_command TEXT NULL");
+            }
+            $pdo->prepare("UPDATE devices SET admin_command = ? WHERE id = ?")->execute([$cmd, $dev_id]);
+        } catch (Exception $eC) { /* ignore */ }
+        send_json(['status' => 'success', 'removed' => $dev_id, 'pending' => true, 'reason' => $reason, 'name' => $dev['name'], 'message' => 'Odoslaný pokyn na odstránenie. Zariadenie sa odstráni z DB až po potvrdení vymazania.']);
     } catch (Exception $e) {
         send_json(['status' => 'error', 'message' => $e->getMessage()]);
     }
@@ -4311,6 +4340,28 @@ elseif ($path === '/api/cm5/result' && $method === 'POST') {
         // upsert posledného výsledku
         $pdo->prepare("INSERT INTO system_settings (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)")
             ->execute(['last_cmd_result_dev_' . intval($dev['id']), $payload]);
+
+        // Manuálne odstránenie: až po potvrdení vymazania zariadením zmaž riadok z DB.
+        $resStatus = (string)($res['status'] ?? 'unknown');
+        $resCmdKey = (string)($res['cmd_key'] ?? '');
+        if ($resStatus === 'success' && strpos($resCmdKey, 'wipe_') === 0) {
+            try {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS device_wipes (serial_number VARCHAR(100) PRIMARY KEY, requested_at DATETIME DEFAULT CURRENT_TIMESTAMP, delivered_at DATETIME NULL, done_at DATETIME NULL)");
+                $wSt = $pdo->prepare("SELECT serial_number, done_at FROM device_wipes WHERE serial_number = ? LIMIT 1");
+                $wSt->execute([$serial]);
+                $wRow = $wSt->fetch();
+                if ($wRow && empty($wRow['done_at'])) {
+                    $devId = intval($dev['id']);
+                    try { $pdo->prepare("DELETE FROM telemetry WHERE device_id = ?")->execute([$devId]); } catch (Exception $eT) {}
+                    try { $pdo->prepare("DELETE FROM device_alerts WHERE device_id = ?")->execute([$devId]); } catch (Exception $eA) {}
+                    try { $pdo->prepare("DELETE FROM editor_requests WHERE device_id = ?")->execute([$devId]); } catch (Exception $eR) {}
+                    try { $pdo->prepare("DELETE FROM system_settings WHERE `key` = ?")->execute(['sl_ok_' . $devId]); } catch (Exception $eS) {}
+                    $pdo->prepare("DELETE FROM devices WHERE id = ?")->execute([$devId]);
+                    $pdo->prepare("UPDATE device_wipes SET done_at = NOW() WHERE serial_number = ? AND done_at IS NULL")->execute([$serial]);
+                }
+            } catch (Exception $eWipe) { /* ignore */ }
+        }
+
         send_json(['status' => 'success']);
     } catch (Exception $e) {
         try {
