@@ -1436,13 +1436,19 @@ if (!function_exists('get_user_devices')) {
                 $soc = floatval($d['battery_soc'] ?? 0);
                 $temp = floatval($d['temp'] ?? 0);
                 $fresh = ($commSec !== null && $commSec < 900);
+                // Nazov alertu podla typu: SmartLogger nie je striedač.
+                $slDevName = 'Chyba striedača';
+                $slDevHay = strtolower((string)($d['sub_type'] ?? '') . ' ' . (string)($d['category_id'] ?? '') . ' ' . (string)($d['name'] ?? ''));
+                if (strpos($slDevHay, 'smartlogger') !== false || strpos($slDevHay, 'logger') !== false) {
+                    $slDevName = 'Chyba SmartLoggera';
+                }
                 try {
                     $t = $pdo->prepare("SELECT status_msg FROM telemetry WHERE device_id = ? ORDER BY id DESC LIMIT 1");
                     $t->execute([$did]);
                     $sm = (string)$t->fetchColumn();
                     foreach (['chyba','neodpoved','fault','error','interrupt','nedostup','offline','fail'] as $kw) {
                         if ($kw !== '' && function_exists('mb_stripos') ? (mb_stripos($sm, $kw) !== false) : (stripos($sm, $kw) !== false)) {
-                            $devAlerts['inv_error'] = ['Chyba striedača', ($d['name'] ?: 'Zariadenie') . ': ' . mb_substr($sm, 0, 180), 'crit'];
+                            $devAlerts['inv_error'] = [$slDevName, ($d['name'] ?: 'Zariadenie') . ': ' . mb_substr($sm, 0, 180), 'crit'];
                             break;
                         }
                     }
@@ -3990,6 +3996,16 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
             $a = json_decode($raw, true);
             if (!is_array($a)) return [];
             $own = (string)($device['serial_number'] ?? '');
+            // Box (CM5) nesmie byt na dashboarde ako dalsie zariadenie a od
+            // SmartLoggera ma byt iba jedna karta. Preto sa hned na zaciatku
+            // zahodia karty so SN samotneho CM5.
+            // (len ked box poslal viac zaznamov — jeden zaznam sa nikdy nezahodi)
+            if ($own !== '' && count($a) > 1) {
+                $a = array_values(array_filter($a, function ($cd) use ($own) {
+                    if (!is_array($cd)) return false;
+                    return strcasecmp(trim((string)($cd['serial_number'] ?? '')), $own) !== 0;
+                }));
+            }
             if ($elvoSlSnDb !== '' && $own !== '' && $elvoSlSnDb !== $own) {
                 foreach ($a as &$cd) {
                     if (is_array($cd) && (string)($cd['serial_number'] ?? '') === $own) {
@@ -4025,6 +4041,18 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
                 }
             }
             unset($cd);
+            // Iba jedna karta SmartLoggera (duplicitne zaznamy z boxu prec).
+            $slSeen = false;
+            $a = array_values(array_filter($a, function ($cd) use (&$slSeen) {
+                if (!is_array($cd)) return false;
+                $isL = (($cd['is_smartlogger'] ?? false) === true)
+                    || stripos((string)($cd['type'] ?? ''), 'logger') !== false
+                    || stripos((string)($cd['sub_type'] ?? ''), 'logger') !== false;
+                if (!$isL) return true;
+                if ($slSeen) return false;
+                $slSeen = true;
+                return true;
+            }));
             return $a;
         })(),
     ]);
