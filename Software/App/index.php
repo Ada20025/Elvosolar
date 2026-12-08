@@ -2274,6 +2274,82 @@ if (!function_exists('elvo_okte_cache_dir')) {
     }
 }
 
+if (!function_exists('elvo_okte_prices_from_internet')) {
+    /**
+     * Zalozny zdroj cien: verejne API energy-charts.info pre zonu SK.
+     * Pouzije sa, ked isot.okte.sk z hostingu neodpovie (chyba spojenia).
+     * Vstup je zoznam unix casov a cien v EUR/MWh po 15 minutach.
+     */
+    function elvo_okte_prices_from_internet($date_from, $date_to, $userAgent = '') {
+        $url = 'https://api.energy-charts.info/price?bzn=SK&start=' . $date_from . '&end=' . $date_to;
+        $body = null;
+        if (function_exists('curl_init')) {
+            $ch = curl_init();
+            curl_setopt($ch, CURLOPT_URL, $url);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 8);
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
+            curl_setopt($ch, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+            curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+            if ($userAgent !== '') curl_setopt($ch, CURLOPT_USERAGENT, $userAgent);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, ['Accept: application/json']);
+            $body = curl_exec($ch);
+            $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($code !== 200) $body = null;
+        }
+        if (!$body && ini_get('allow_url_fopen')) {
+            $hdr = "Accept: application/json\r\n" . ($userAgent !== '' ? 'User-Agent: ' . $userAgent . "\r\n" : '');
+            $ctx = stream_context_create([
+                'http' => ['method' => 'GET', 'header' => $hdr, 'timeout' => 8],
+                'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
+            ]);
+            $body = @file_get_contents($url, false, $ctx);
+        }
+        if (!$body) return null;
+        $d = json_decode($body, true);
+        if (!is_array($d) || empty($d['unix_seconds']) || empty($d['price'])) return null;
+        $prices = [];
+        $ts_list = (array)$d['unix_seconds'];
+        $pr_list = (array)$d['price'];
+        foreach ($ts_list as $i => $ts) {
+            $p = $pr_list[$i] ?? null;
+            if ($p === null || $p === '') continue;
+            $ts = (int)$ts;
+            $day = date('Y-m-d', $ts);
+            if ($day < $date_from || $day > $date_to) continue;
+            $hour = (int)date('G', $ts);
+            $min = (int)date('i', $ts);
+            $period = $hour * 4 + intdiv($min, 15) + 1;
+            $prices[$day . '|' . $period] = [
+                'hour' => sprintf('%02d:%02d', $hour, $min),
+                'price' => round((float)$p, 2),
+                'period' => $period,
+                'day' => $day,
+            ];
+        }
+        if (empty($prices)) return null;
+        $prices = array_values($prices);
+        usort($prices, function ($a, $b) {
+            return $a['day'] === $b['day'] ? ((int)$a['period'] - (int)$b['period']) : strcmp($a['day'], $b['day']);
+        });
+        $total = 0; $min = PHP_INT_MAX; $max = PHP_INT_MIN;
+        foreach ($prices as $pr) {
+            $total += $pr['price'];
+            if ($pr['price'] < $min) $min = $pr['price'];
+            if ($pr['price'] > $max) $max = $pr['price'];
+        }
+        return [
+            'date_from' => $date_from, 'date_to' => $date_to, 'prices' => $prices,
+            'avg' => round($total / count($prices), 2), 'min' => $min, 'max' => $max,
+            'range_type' => (count($prices) > 96 ? '48h' : '24h'),
+            'source' => 'energy-charts.info',
+        ];
+    }
+}
+
 function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '', $allow_network = true) {
     if (!$date_from) $date_from = date('Y-m-d');
     if (!$date_to) $date_to = date('Y-m-d');
@@ -2384,6 +2460,15 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '',
         }
     }
     
+    // Ak OKTE neodpovie, skusi ceny zistit z internetu (energy-charts.info).
+    if ((!is_array($raw) || count($raw) === 0) && $allow_network) {
+        $elvoAlt = elvo_okte_prices_from_internet($date_from, $date_to, $userAgent);
+        if (is_array($elvoAlt) && !empty($elvoAlt['prices'])) {
+            @file_put_contents($cache_file, json_encode($elvoAlt));
+            return $elvoAlt;
+        }
+    }
+
     // Ak API neodpoveda - vrat prazdny result (ziadne fake data!)
     if (!is_array($raw) || count($raw) === 0) {
         return ['date_from' => $date_from, 'date_to' => $date_to, 'prices' => [], 'avg' => 0, 'min' => 0, 'max' => 0, 'range_type' => 'none'];

@@ -56,6 +56,51 @@ if (file_exists($cacheFile)) {
 }
 
 // 2. Keď cache nie je (alebo je neúplná), stiahneme reálne dáta z OKTE
+// Zalozny zdroj cien, ked isot.okte.sk neodpovie: energy-charts.info (zona SK).
+function fetchOkteDayFromInternet($day, $userAgent = '') {
+    $url = 'https://api.energy-charts.info/price?bzn=SK&start=' . $day . '&end=' . $day;
+    $body = null;
+    if (function_exists('curl_init')) {
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 8);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
+        curl_setopt($ch, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+        if ($userAgent !== '') curl_setopt($ch, CURLOPT_USERAGENT, $userAgent);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Accept: application/json']);
+        $body = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($code !== 200) $body = null;
+    }
+    if (!$body && ini_get('allow_url_fopen')) {
+        $ctx = stream_context_create([
+            'http' => ['method' => 'GET', 'header' => 'Accept: application/json\r\n', 'timeout' => 8],
+            'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
+        ]);
+        $body = @file_get_contents($url, false, $ctx);
+    }
+    if (!$body) return null;
+    $d = json_decode($body, true);
+    if (!is_array($d) || empty($d['unix_seconds']) || empty($d['price'])) return null;
+    $rows = [];
+    $tsList = (array)$d['unix_seconds'];
+    $prList = (array)$d['price'];
+    foreach ($tsList as $i => $ts) {
+        $p = $prList[$i] ?? null;
+        if ($p === null || $p === '') continue;
+        $ts = (int)$ts;
+        if (date('Y-m-d', $ts) !== $day) continue;
+        $period = (int)date('G', $ts) * 4 + intdiv((int)date('i', $ts), 15) + 1;
+        $rows[$period] = ['deliveryDay' => $day, 'period' => $period, 'price' => round((float)$p, 2)];
+    }
+    return empty($rows) ? null : array_values($rows);
+}
+
 function fetchOkteDay($day) {
     $url = "https://isot.okte.sk/api/v1/dam/results?deliveryDayFrom=" . $day . "&deliveryDayTo=" . $day;
     $userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -115,6 +160,10 @@ function fetchOkteDay($day) {
             }
         }
     }
+
+    // OKTE neodpovedá → skús ceny zistiť na internete
+    $altRows = fetchOkteDayFromInternet($day, $userAgent);
+    if (is_array($altRows) && !empty($altRows)) return $altRows;
 
     return null;
 }

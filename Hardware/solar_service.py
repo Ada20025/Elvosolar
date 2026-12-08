@@ -1101,7 +1101,17 @@ class SolarBackgroundService:
                             })
                         except Exception:
                             continue
-                    payload['connected_devices'] = conn_devs
+                    # Iba jeden SmartLogger v zozname. Dva riadky v DB (stary a
+                    # novy) robili na dashboarde dve karty SmartLoggera.
+                    _sl_kept = False
+                    _clean = []
+                    for _cd in conn_devs:
+                        if _cd.get('is_smartlogger'):
+                            if _sl_kept:
+                                continue
+                            _sl_kept = True
+                        _clean.append(_cd)
+                    payload['connected_devices'] = _clean
                     # Ceny OKTE pre graf (hosting ich niekedy nevie stiahnuť)
                     _okte_p = self._okte_prices_payload()
                     if _okte_p:
