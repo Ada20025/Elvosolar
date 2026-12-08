@@ -4,8 +4,8 @@ ElvoControll — zistenie SN (ESN) SmartLogera cez Modbus TCP.
 
 Použitie na CM5:
     ~/Hardware/venv/bin/python3 ~/Hardware/sn.py
-    ~/Hardware/venv/bin/python3 ~/Hardware/sn.py --ip 192.168.0.10
-    ~/Hardware/venv/bin/python3 ~/Hardware/sn.py --ip 192.168.0.10 --save
+    ~/Hardware/venv/bin/python3 ~/Hardware/sn.py --ip 192.168.8.10
+    ~/Hardware/venv/bin/python3 ~/Hardware/sn.py --ip 192.168.8.10 --save
 
 Skúša registre 40713 (primárny) a 30000 (staršie firmvéry), 10 registrov
 ASCII = sériové číslo SmartLogera (ESN). Nič nezapisuje, iba číta;
@@ -116,7 +116,7 @@ def main():
     db_unit = db_first("SELECT modbus_slave_id FROM devices WHERE modbus_slave_id IS NOT NULL LIMIT 1")
 
     if not ip:
-        print('CHYBA: IP SmartLogera nie je v DB. Skús: sn.py --ip 192.168.0.10')
+        print('CHYBA: IP SmartLogera nie je v DB. Skús: sn.py --ip 192.168.8.10')
         return 2
 
     units = []
