@@ -274,9 +274,9 @@ class SystemService:
         elif not sec:
             # skryta/neznama siet: s heslom je takmer isto WPA2/WPA3, bez hesla otvorena
             plan = ["wpa-psk", "sae"] if password else ["open"]
-        elif "sae" in low or ("wpa3" in low and "wpa2" not in low):
-            plan = ["sae", "wpa-psk"]
         else:
+            # WPA2-Personal (PSK) je prve - na tejto sieti sa box pripaja.
+            # WPA3 (SAE) ostava ako druhy pokus pre WPA3-only siete.
             plan = ["wpa-psk", "sae"]
         profile = "elvo-" + re.sub(r"[^A-Za-z0-9_.-]+", "_", ssid)[:40]
         hidden = not SystemService._wifi_visible(ssid, iface)

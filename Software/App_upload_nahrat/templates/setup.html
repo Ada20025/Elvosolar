@@ -658,7 +658,6 @@
 
                         <div id="scanStatus" class="p-4 bg-slate-950/50 border border-slate-850 rounded-xl text-xs text-center font-bold text-amber-400 font-sans">Kliknite na tlačidlo pre otestovanie spojenia so SmartLoggerom</div>
 
-                        <div id="diagnosticGrid" class="hidden grid grid-cols-8 gap-1.5 p-3 bg-slate-950/60 rounded-2xl border border-slate-800/80 text-[10px] font-mono"></div>
 
                         <div id="networkResults" class="hidden p-4 bg-slate-950/60 rounded-2xl border border-purple-900/50 space-y-2"></div>
 
@@ -1767,8 +1766,7 @@
         async function runLocalDiscoveryOnDevice() {
             const status = document.getElementById("scanStatus");
             const grid = document.getElementById("diagnosticGrid");
-            grid.classList.remove("hidden");
-            generateDiagnosticGrid();
+            if (grid) { grid.classList.remove("hidden"); generateDiagnosticGrid(); }
 
             // Animovany postup kontroly
             const steps = [
@@ -1792,7 +1790,7 @@
             const status = document.getElementById("scanStatus");
             const results = document.getElementById("networkResults");
             const grid = document.getElementById("diagnosticGrid");
-            grid.classList.add("hidden");
+            if (grid) grid.classList.add("hidden");
             results.classList.add("hidden");
             
             status.className = "p-4 bg-slate-950/50 border border-purple-800 rounded-xl text-xs text-center font-bold text-purple-400";
@@ -1817,8 +1815,7 @@
         async function runDiscoverAndAnimate() {
             const status = document.getElementById("scanStatus");
             const grid = document.getElementById("diagnosticGrid");
-            grid.classList.remove("hidden");
-            generateDiagnosticGrid();
+            if (grid) { grid.classList.remove("hidden"); generateDiagnosticGrid(); }
 
             let targetId = parseInt(document.getElementById('smartloggerUnitIdInput')?.value || 1);
             discoveredSlaveIds = [targetId];
@@ -2459,6 +2456,7 @@ const cat = document.getElementById('categorySelect');
 
         function generateDiagnosticGrid() {
             const grid = document.getElementById('diagnosticGrid');
+            if (!grid) return;
             grid.innerHTML = '';
             for (let i = 1; i <= 32; i++) {
                 grid.innerHTML += `<div id="modbus-${i}" class="flex flex-col items-center justify-center p-1.5 rounded-lg bg-slate-900/80 border border-slate-800/50 text-slate-500 text-center transition-all duration-300 hover:border-slate-700"><span class="font-bold text-[10px] text-slate-400">${i}</span><span id="state-${i}" class="text-[7px] uppercase mt-0.5 tracking-wider opacity-60">IDLE</span></div>`;
