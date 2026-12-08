@@ -671,7 +671,8 @@ def handle_box_command(obj, ser):
                 else:
                     msg = str(res.get('message') or 'Pripojenie k Wi-Fi zlyhalo.')
                 resp.update({'ok': bool(ok), 'ssid': ssid, 'active_ssid': active, 'ip': ip,
-                             'key_mgmt': res.get('key_mgmt', ''), 'message': msg})
+                             'key_mgmt': res.get('key_mgmt', ''), 'message': msg,
+                             'detail': res.get('detail', '')})
                 log(f"📶 WiFi test výsledok: {'OK' if ok else 'CHYBA'} - {msg}")
             except Exception as e:
                 resp.update({'ok': False, 'error': str(e)[:180]})

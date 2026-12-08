@@ -498,18 +498,23 @@ if (!function_exists('elvo_is_demo_user')) {
 if (!function_exists('elvo_skip_login_2fa')) {
     /**
      * Kedy sa pri prihlásení nežiada kód z e-mailu:
-     *  - overený e-mail (users.email_verified = 1),
-     *  - admin účet (role = admin),
-     *  - demo účet (demo@elvosolar.sk),
-     *  - účet admin@elvosolar.sk.
-     * Ostatné účty majú 2FA pri každom prihlásení.
+     *  - bežný používateľ (nie je admin ani demo) → kód z mailu už nedostáva,
+     *  - admin / demo s overeným e-mailom (users.email_verified = 1) → bez kódu.
+     * Kód z mailu teda ostáva len pre adminov a demo účet a dá sa im
+     * zapnúť/vypnúť cez users.email_verified (1 = prihlásenie bez kódu).
      */
     function elvo_skip_login_2fa($user) {
         if (!is_array($user)) return false;
-        if ((int)($user['email_verified'] ?? 0) === 1) return true;
-        if (strtolower(trim((string)($user['role'] ?? ''))) === 'admin') return true;
+        $role = strtolower(trim((string)($user['role'] ?? '')));
         $email = strtolower(trim((string)($user['email'] ?? '')));
-        return $email === 'demo@elvosolar.sk' || $email === 'admin@elvosolar.sk';
+        $is_admin_or_demo = ($role === 'admin')
+            || in_array($email, elvo_admin_emails(), true)
+            || $email === 'demo@elvosolar.sk'
+            || $email === 'admin@elvosolar.sk';
+        // Bežní používatelia: žiadne overovanie kódom z mailu.
+        if (!$is_admin_or_demo) return true;
+        // Admin / demo: kód len kým nie je e-mail overený.
+        return (int)($user['email_verified'] ?? 0) === 1;
     }
 }
 if (!function_exists('elvo_redirect_web')) {
@@ -2251,6 +2256,14 @@ if (!function_exists('elvo_okte_cache_dir')) {
             $target = $dir . '/' . basename($old);
             if (!file_exists($target)) @rename($old, $target); else @unlink($old);
         }
+        // Stare cache subory (oba dni uz uplynuli) su zbytocne — zmaz ich.
+        // Inak v priecinku OKTE zostavaju mesiace stare JSONy, lebo mazanie
+        // prebehlo iba vtedy, ked boli dostupne oba dni.
+        $elvoTodayKey = date('Y-m-d');
+        foreach ((array)@glob($dir . '/cache_okte_*.json') as $elvoStaleFile) {
+            if (!preg_match('/cache_okte_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.json$/', $elvoStaleFile, $elvoStaleM)) continue;
+            if ($elvoStaleM[2] < $elvoTodayKey) @unlink($elvoStaleFile);
+        }
         return $dir;
     }
 }
@@ -2420,6 +2433,19 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '',
         'range_type' => (count($prices) > 96 ? '48h' : '24h')
     ];
     @file_put_contents($cache_file, json_encode($result));
+
+    // Jeden súbor = dnešok + zajtra. Keď v ňom sú OBA dni, staršie jednodňové
+    // cache sú zbytočné — zmažú sa, aby nezaberali miesto.
+    $elvoPerDay = [];
+    foreach ($prices as $prDay) {
+        $elvoDayKey = substr((string)($prDay['day'] ?? ''), 0, 10);
+        if ($elvoDayKey !== '') $elvoPerDay[$elvoDayKey] = ($elvoPerDay[$elvoDayKey] ?? 0) + 1;
+    }
+    if ((($elvoPerDay[$date_from] ?? 0) >= 24) && (($elvoPerDay[$date_to] ?? 0) >= 24)) {
+        foreach ((array)@glob(($okte_dir !== '' ? $okte_dir : __DIR__) . '/cache_okte_*.json') as $elvoOldFile) {
+            if ($elvoOldFile !== $cache_file) @unlink($elvoOldFile);
+        }
+    }
     return $result;
 }
 
@@ -2454,6 +2480,76 @@ if (!function_exists('elvo_okte_merge_result')) {
             'avg' => round($total / count($prices), 2), 'min' => $min, 'max' => $max,
             'range_type' => (count($prices) > 96 ? '48h' : '24h'),
         ];
+    }
+}
+
+if (!function_exists('elvo_okte_refresh')) {
+    /**
+     * Stiahne OKTE ceny pre DNES + ZAJTRA a uloží ich do JEDNÉHO JSON súboru
+     * (cache_okte_DNES_ZAJTRA.json). Nemusí sa naň klikať — volá ho cron
+     * každých 5 minút a aj /api/okte/prices.
+     * Keď sú dostupné oba dni, všetky ostatné cache súbory sa zmažú, aby
+     * nezostávali duplikáty a šetrilo sa miesto.
+     */
+    function elvo_okte_refresh($pdo = null) {
+        $from = date('Y-m-d');
+        $to = date('Y-m-d', strtotime('+1 day'));
+        $dir = elvo_okte_cache_dir();
+        if ($dir === '') return ['saved' => false, 'reason' => 'OKTE priečinok nie je zapisovateľný'];
+
+        $data = fetch_okte_prices($from, $to, '', true);
+
+        // Ceny, ktoré stiahol box (CM5) — hosting často nemá odchádzajúce spojenie
+        // na isot.okte.sk, takže bez tohto by zajtrajšie ceny chýbali.
+        if ($pdo !== null && function_exists('elvo_get_setting')) {
+            try {
+                $boxRaw = elvo_get_setting($pdo, 'okte_box_prices');
+                $box = $boxRaw ? json_decode((string)$boxRaw, true) : null;
+                if (is_array($box) && !empty($box['prices'])) {
+                    $data = elvo_okte_merge_result($data, $box, $from, $to);
+                }
+            } catch (Throwable $e) { /* ignore */ }
+        }
+
+        $prices = (is_array($data) && !empty($data['prices'])) ? $data['prices'] : [];
+        if (empty($prices)) return ['saved' => false, 'reason' => 'OKTE nevrátilo ceny'];
+
+        // Koľko periód máme pre každý deň (deň = max 96 periód po 15 min)
+        $perDay = [];
+        $total = 0; $min = PHP_INT_MAX; $max = PHP_INT_MIN;
+        foreach ($prices as $p) {
+            $d = substr((string)($p['day'] ?? ''), 0, 10);
+            if ($d !== '') $perDay[$d] = ($perDay[$d] ?? 0) + 1;
+            $total += (float)$p['price'];
+            if ($p['price'] < $min) $min = $p['price'];
+            if ($p['price'] > $max) $max = $p['price'];
+        }
+
+        $cacheFile = $dir . '/cache_okte_' . $from . '_' . $to . '.json';
+        $payload = [
+            'date_from' => $from,
+            'date_to' => $to,
+            'prices' => $prices,
+            'avg' => round($total / count($prices), 2),
+            'min' => $min,
+            'max' => $max,
+            'range_type' => (count($prices) > 96 ? '48h' : '24h'),
+            'days' => $perDay,
+            'updated' => date('c'),
+        ];
+        if (@file_put_contents($cacheFile, json_encode($payload), LOCK_EX) === false) {
+            return ['saved' => false, 'reason' => 'zápis do cache zlyhal'];
+        }
+
+        // Oba dni sú v jednom súbore → jednodňové a staršie cache sú zbytočné.
+        $bothDays = (($perDay[$from] ?? 0) >= 24) && (($perDay[$to] ?? 0) >= 24);
+        $removed = 0;
+        if ($bothDays) {
+            foreach ((array)@glob($dir . '/cache_okte_*.json') as $oldFile) {
+                if ($oldFile !== $cacheFile && @unlink($oldFile)) $removed++;
+            }
+        }
+        return ['saved' => true, 'days' => $perDay, 'both_days' => $bothDays, 'removed' => $removed];
     }
 }
 
@@ -2891,7 +2987,7 @@ elseif ($path === '/login') {
                     header("Location: " . $base_path . "/");
                     exit;
                 }
-                // 2FA pri každom prihlásení (len pre neoverený e-mail, ktorý nie je admin ani demo)
+                // 2FA kódom z mailu (len pre admina alebo demo účet, ktorý nemá overený e-mail)
                 {
                     $code = strval(random_int(100000, 999999));
                     $_SESSION['pending_login'] = [
@@ -5079,7 +5175,7 @@ elseif ($path === '/api/setup/send-owner-password' && $method === 'POST') {
     // fatal error a prehliadac dostal prazdnu odpoved ("Heslo sa nepodarilo odoslat.").
     require_once __DIR__ . '/mail_helper.php';
     try {
-        $elvoSpSent = send_elvo_email($rowSp['email'], 'Heslo pre nastavenie zariadenia | ElvoControll', 'Potvrdenie vlastnika zariadenia', $elvoSpBody, '#0891b2');
+        $elvoSpSent = send_elvo_email($rowSp['email'], 'Heslo pre nastavenie zariadenia: ' . $elvoSpCode . ' | ElvoControll', 'Potvrdenie vlastnika zariadenia', $elvoSpBody, '#0891b2');
     } catch (Throwable $eSpMail) {
         $GLOBALS['elvo_mail_last_error'] = $eSpMail->getMessage();
         $elvoSpSent = false;
@@ -5940,6 +6036,11 @@ elseif ($path === '/api/cron/notifications' && ($method === 'POST' || $method ==
     $out = ['alerts_devices' => 0, 'daily_report' => 0, 'negative_price' => 0,
             'monthly_report' => 0, 'devices_offline' => 0, 'devices_online' => 0,
             'telemetry_pruned' => 0, 'errors' => []];
+
+    // 0) OKTE ceny — automaticky (bez klikania) stiahne dnes + zajtra do jedného JSONu
+    try {
+        $out['okte_refresh'] = elvo_okte_refresh($pdo);
+    } catch (Throwable $eOkte) { $out['errors'][] = 'okte: ' . $eOkte->getMessage(); }
 
     // 1) alerty zariadení
     try {

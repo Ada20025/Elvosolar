@@ -262,34 +262,42 @@ class SystemService:
         labels = {"wpa-psk": "WPA2-Personal (PSK)", "sae": "WPA3-Personal (SAE)",
                   "open": "otvorena siet", "wep": "WEP"}
 
-        for km in plan:
-            _note("Skusam " + labels.get(km, km) + "…")
+        # POZOR: NetworkManager ma pmf 0=default, 1=disable, 2=optional, 3=required.
+        # Stary kod posielal 'pmf 1' (vypnute PMF) a 'pmf 2' (optional). Niektore
+        # verzie NM to pri 'connection add' odmietnu chybou
+        # "802-11-wireless-security.pmf: ..." a WPA3 profil sa nikdy nevytvori.
+        # Preto sa pmf do 'add' nedava; SAE si PMF zapne sam (standard ho pyta).
+        def _build_add(km, is_hidden):
+            cmd = ["nmcli", "connection", "add", "type", "wifi", "ifname", iface,
+                   "con-name", profile, "ssid", ssid,
+                   "connection.autoconnect", "yes",
+                   "connection.autoconnect-priority", "10",
+                   "ipv4.method", "auto", "ipv6.method", "auto"]
+            if is_hidden:
+                cmd += ["802-11-wireless.hidden", "yes"]
+            if km == "wpa-psk":
+                cmd += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
+            elif km == "sae":
+                cmd += ["wifi-sec.key-mgmt", "sae", "wifi-sec.psk", password]
+            elif km == "wep":
+                cmd += ["wifi-sec.key-mgmt", "none", "wifi-sec.wep-key0", password,
+                        "wifi-sec.wep-key-type", "1"]
+            return cmd
+
+        def _attempt(km, is_hidden):
+            """Vrati (True, IP) alebo (False, kratka chyba)."""
             try:
                 subprocess.run(["nmcli", "connection", "delete", profile],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-                add = ["nmcli", "connection", "add", "type", "wifi", "ifname", iface,
-                       "con-name", profile, "ssid", ssid,
-                       "connection.autoconnect", "yes",
-                       "connection.autoconnect-priority", "10",
-                       "ipv4.method", "auto", "ipv6.method", "auto"]
-                if hidden:
-                    add += ["802-11-wireless.hidden", "yes"]
-                if km == "wpa-psk":
-                    add += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password,
-                            "wifi-sec.pmf", "1"]
-                elif km == "sae":
-                    # WPA3-Personal (SAE) VYZADUJE PMF. Bez 'pmf 2' NetworkManager
-                    # asociaciu odmietne a WPA3 siet sa nikdy nepripoji.
-                    add += ["wifi-sec.key-mgmt", "sae", "wifi-sec.psk", password,
-                            "wifi-sec.pmf", "2"]
-                elif km == "wep":
-                    add += ["wifi-sec.key-mgmt", "none", "wifi-sec.wep-key0", password,
-                            "wifi-sec.wep-key-type", "1"]
-                r = subprocess.run(add, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   text=True, timeout=20)
+                r = subprocess.run(_build_add(km, is_hidden), stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, timeout=20)
                 if r.returncode != 0:
-                    attempts.append(km + ": add zlyhalo (" + (r.stderr or "").strip()[:90] + ")")
-                    continue
+                    return False, "profil sa nevytvoril: " + (r.stderr or "").strip()[:80]
+                if km == "sae":
+                    # najlepsie usilie: PMF optional; ked to NM nepozna, ignoruj
+                    subprocess.run(["nmcli", "connection", "modify", profile,
+                                    "wifi-sec.pmf", "2"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
                 up = subprocess.run(["nmcli", "connection", "up", profile],
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
                 # Uspech = sme REALNE na tejto SSID. 'connection up' casto vrati
@@ -298,15 +306,33 @@ class SystemService:
                 if active == ssid or up.returncode == 0:
                     ip = SystemService._wifi_wait_ip(iface)
                     if active == ssid or ip:
-                        return {"status": "success",
-                                "message": "Pripojenie k Wi-Fi '" + ssid + "' uspesne" + ((" · IP " + ip) if ip else ""),
-                                "ssid": ssid, "ip": ip, "key_mgmt": km}
-                attempts.append(km + ": " + (up.stderr or "").strip()[:90])
+                        return True, ip
+                return False, (up.stderr or "").strip()[:80] or "pripojenie zlyhalo"
             except Exception as e:
-                attempts.append(km + ": " + str(e)[:90])
+                return False, str(e)[:80]
+
+        for km in plan:
+            _note("Skusam " + labels.get(km, km) + "…")
+            ok_try, info = _attempt(km, hidden)
+            if ok_try:
+                return {"status": "success",
+                        "message": "Pripojenie k Wi-Fi '" + ssid + "' uspesne" + ((" · IP " + info) if info else ""),
+                        "ssid": ssid, "ip": info, "key_mgmt": km}
+            attempts.append(labels.get(km, km) + ": " + info)
+            # "network could not be found" = siet je skryta alebo mimo dosahu.
+            if "not found" in info.lower() or "could not be found" in info.lower():
+                _note("Skusam " + labels.get(km, km) + " ako skrytu siet…")
+                ok_try, info = _attempt(km, True)
+                if ok_try:
+                    return {"status": "success",
+                            "message": "Pripojenie k Wi-Fi '" + ssid + "' uspesne" + ((" · IP " + info) if info else ""),
+                            "ssid": ssid, "ip": info, "key_mgmt": km, "hidden": True}
+                attempts.append(labels.get(km, km) + " (skryta): " + info)
 
         # zalozny klasicky pokus (starsie NetworkManager verzie)
         try:
+            subprocess.run(["nmcli", "device", "wifi", "rescan", "ifname", iface],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6)
             cmd = ["nmcli", "device", "wifi", "connect", ssid, "ifname", iface]
             if password:
                 cmd += ["password", password]
@@ -316,13 +342,15 @@ class SystemService:
                 return {"status": "success",
                         "message": "Pripojenie k Wi-Fi '" + ssid + "' uspesne" + ((" · IP " + ip) if ip else ""),
                         "ssid": ssid, "ip": ip}
-            attempts.append("nmcli connect: " + (res.stderr or "").strip()[:90])
+            attempts.append("nmcli connect: " + (res.stderr or "").strip()[:80])
         except Exception as e:
-            attempts.append("nmcli connect: " + str(e)[:90])
+            attempts.append("nmcli connect: " + str(e)[:80])
 
+        # Kratka citatelna hlaska + detail pre setup (ten ho ukaze malym pismom).
         return {"status": "error",
-                "message": "Pripojenie k '" + ssid + "' zlyhalo (" + (sec or "nezname sifrovanie") + "): " +
-                           " | ".join(attempts[-3:])}
+                "message": "Pripojenie k '" + ssid + "' zlyhalo (" + (sec or "nezname sifrovanie") + "). "
+                           "CM5 skusil " + " aj ".join(labels.get(k, k) for k in plan) + ".",
+                "detail": " | ".join(attempts[-3:])}
 
     @staticmethod
     def ensure_wifi_connected(progress=None) -> dict:

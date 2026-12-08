@@ -288,15 +288,24 @@
                             <h2 class="text-lg font-extrabold text-white">Pripojenie k lokálnej sieti</h2>
                             <p class="text-xs text-slate-400">Zvoľte typ pripojenia pre jednotku CM5.</p>
                         </div>
-                        <div class="space-y-2">
-                            <button type="button" id="netTypeBtn" onclick="cycleNetType()" class="w-full bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition shadow-lg hover:opacity-95 cursor-pointer">🔌 ETHERNET (RJ45)</button>
-                            <div id="netTypeNote" class="text-[9px] text-slate-400 leading-relaxed text-center">Hlavné pripojenie Ethernet; Wi-Fi ako záloha, ak je dostupná.</div>
-                            <div class="hidden">
-                                <input type="radio" name="netType" id="netTypeEth" value="eth" checked onchange="toggleNetType('eth')">
-                                <input type="radio" name="netType" id="netTypeWifi" value="wifi" onchange="toggleNetType('wifi')">
-                                <input type="radio" name="netType" id="netTypeSim" value="sim" onchange="toggleNetType('sim')">
-                            </div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <label class="cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-3 text-center block" id="lblEth">
+                                <input type="radio" name="netType" id="netTypeEth" value="eth" checked class="sr-only" onchange="toggleNetType('eth')">
+                                <span class="block text-xs font-bold text-white">Ethernet</span>
+                                <span class="text-[9px] text-slate-400 block mt-0.5">Kábel RJ45</span>
+                            </label>
+                            <label class="cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-3 text-center block" id="lblWifi">
+                                <input type="radio" name="netType" id="netTypeWifi" value="wifi" class="sr-only" onchange="toggleNetType('wifi')">
+                                <span class="block text-xs font-bold text-white">Wi-Fi</span>
+                                <span class="text-[9px] text-slate-400 block mt-0.5">Bezdrôtovo</span>
+                            </label>
+                            <label class="cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-3 text-center block" id="lblSim">
+                                <input type="radio" name="netType" id="netTypeSim" value="sim" class="sr-only" onchange="toggleNetType('sim')">
+                                <span class="block text-xs font-bold text-white">SIM karta</span>
+                                <span class="text-[9px] text-slate-400 block mt-0.5">LTE modem</span>
+                            </label>
                         </div>
+                        <div id="netTypeNote" class="text-[9px] text-slate-400 leading-relaxed text-center">Hlavné pripojenie Ethernet; Wi-Fi ako záloha, ak je dostupná.</div>
                         
                         <div id="wifiInputs" class="hidden space-y-3">
                             <div class="bg-slate-950/20 p-3 rounded-xl border border-slate-850 space-y-3">
@@ -834,6 +843,41 @@
             }
         }
 
+        // Web Serial zavrie port pri reader.cancel(). Potom su 'readable' aj
+        // 'writable' null a setup spadne na "Cannot read properties of null".
+        // Preto port pred kazdym citanim/zapisom overime a v pripade potreby otvorime.
+        async function ensureSerialOpen() {
+            if (!activeSerialPort) return false;
+            for (let i = 0; i < 3; i++) {
+                if (activeSerialPort.readable && activeSerialPort.writable) return true;
+                try {
+                    await activeSerialPort.open({ baudRate: 115200 });
+                } catch (e) {
+                    if (String(e && e.message || '').toLowerCase().indexOf('already open') !== -1) return true;
+                }
+                if (activeSerialPort.readable && activeSerialPort.writable) return true;
+                await new Promise(r => setTimeout(r, 150));
+            }
+            return !!(activeSerialPort && activeSerialPort.readable && activeSerialPort.writable);
+        }
+
+        // Zapis textu do CM5. Port sa predtym overi/otvori, inak writer neexistuje.
+        async function writeToBoxRaw(text) {
+            if (!(await ensureSerialOpen())) {
+                throw new Error('USB kábel nie je pripojený — pripoj CM5 a klikni na 🔌 Pripojiť cez USB UART.');
+            }
+            const writer = activeSerialPort.writable.getWriter();
+            try {
+                await writer.write(new TextEncoder().encode(text));
+            } finally {
+                try { writer.releaseLock(); } catch (e) {}
+            }
+        }
+
+        function writeToBox(obj) {
+            return writeToBoxRaw(JSON.stringify(obj) + '\n');
+        }
+
         async function startBluetoothScan(bypassFilters = true) {
             const modal = document.getElementById("statusModal");
             modal.classList.remove("hidden");
@@ -941,10 +985,7 @@
                     }
                 } 
                 else if (selectedTransport === 'SERIAL' && activeSerialPort) {
-                    const encoder = new TextEncoder();
-                    const writer = activeSerialPort.writable.getWriter();
-                    await writer.write(encoder.encode(payloadString + "\n"));
-                    writer.releaseLock();
+                    await writeToBoxRaw(payloadString + "\n");
 
                     // Config ide IBA cez kabel do CM5.
                     // CM5 sa SAM zaregistruje do cloudu, ked dostane internet.
@@ -1052,8 +1093,10 @@
 
         async function readBoxResponse(timeoutMs, expectedCmds, onOther) {
             if (!activeSerialPort) return null;
+            if (!(await ensureSerialOpen())) return null;
             const wanted = Array.isArray(expectedCmds) && expectedCmds.length ? expectedCmds : ['test_power_result'];
-            const reader = activeSerialPort.readable.getReader();
+            let reader = null;
+            try { reader = activeSerialPort.readable.getReader(); } catch (e0) { return null; }
             const decoder = new TextDecoder();
             let buf = '';
             const deadline = Date.now() + (timeoutMs || 8000);
@@ -1177,10 +1220,7 @@
             }, 1000);
             try {
                 await drainSerial(250);
-                const encoder = new TextEncoder();
-                const writer = activeSerialPort.writable.getWriter();
-                await writer.write(encoder.encode(JSON.stringify({ cmd: 'test_power', ip: ip, port: port, unit_id: unitId, pct: pct }) + "\n"));
-                writer.releaseLock();
+                await writeToBox({ cmd: 'test_power', ip: ip, port: port, unit_id: unitId, pct: pct });
                 // Hned ako box potvrdi prijatie, ukaz to - necaka sa naslepo
                 resp = await readBoxResponse(30000, ['test_power_result'], (m) => {
                     if (m && m.cmd === 'test_power_ack') {
@@ -1220,10 +1260,7 @@
                 window._testUnit = 0;
                 // Uloz serial CM5 pre WEB skusku 2 (posle sa cez cloud)
                 try {
-                    const enc2 = new TextEncoder();
-                    const wr2 = activeSerialPort.writable.getWriter();
-                    await wr2.write(enc2.encode(JSON.stringify({ cmd: 'get_info' }) + "\n"));
-                    wr2.releaseLock();
+                    await writeToBox({ cmd: 'get_info' });
                     const info = await readBoxResponse(4000);
                     if (info && info.serial) window._cm5Serial = info.serial;
                 } catch (e) {}
@@ -1541,9 +1578,7 @@
                     btn.disabled = true; btn.innerHTML = '⏳ VRACIAM...';
                     setSlLed('sending', 'vraciam pôvodnú hodnotu…');
                     const enc = new TextEncoder();
-                    const writer = activeSerialPort.writable.getWriter();
-                    await writer.write(enc.encode(JSON.stringify({ cmd: 'test_power', ip: window._testIp || '', port: window._testPort || 502, unit_id: window._testUnit || 0, pct: orig }) + "\n"));
-                    writer.releaseLock();
+                    await writeToBox({ cmd: 'test_power', ip: window._testIp || '', port: window._testPort || 502, unit_id: window._testUnit || 0, pct: orig });
                     const resp = await readBoxResponse(8000);
                     btn.disabled = false; btn.innerHTML = '↩ VRAŤ PÔVODNÚ HODNOTU';
                     if (resp && resp.ok) {
@@ -2100,7 +2135,8 @@
 
         // === POMOCNE: vycistenie USB portu pred testom ===
         async function drainSerial(ms) {
-            if (!activeSerialPort || !activeSerialPort.readable) return;
+            if (!activeSerialPort) return;
+            if (!(await ensureSerialOpen())) return;
             let reader = null;
             try {
                 reader = activeSerialPort.readable.getReader();
@@ -2274,24 +2310,21 @@
         }
 
         const NET_TYPE_LABELS = {
-            eth: { btn: '🔌 ETHERNET (RJ45)', note: 'Hlavné pripojenie Ethernet; Wi-Fi ako záloha, ak je dostupná.' },
-            wifi: { btn: '📶 WI-FI', note: 'Wi-Fi — dáta sa odošlú 3× do cloud sync (jedna možnosť pripojenia).' },
-            sim: { btn: '📱 SIM / LTE', note: 'SIM karta bez PIN kódu v slote.' }
+            eth: { note: 'Hlavné pripojenie Ethernet; Wi-Fi ako záloha, ak je dostupná.' },
+            wifi: { note: 'Wi-Fi — dáta sa odošlú 3× do cloud sync (jedna možnosť pripojenia).' },
+            sim: { note: 'SIM karta bez PIN kódu v slote.' }
         };
-        function cycleNetType() {
-            const order = ['eth', 'wifi', 'sim'];
-            const current = (document.querySelector('input[name="netType"]:checked') || {}).value || 'eth';
-            const next = order[(order.indexOf(current) + 1) % order.length];
-            const r = document.getElementById('netType' + next.charAt(0).toUpperCase() + next.slice(1));
-            if (r) { r.checked = true; }
-            toggleNetType(next);
-        }
         function toggleNetType(type) {
             document.getElementById("wifiInputs").classList.toggle("hidden", type !== "wifi");
-            const btn = document.getElementById("netTypeBtn");
             const note = document.getElementById("netTypeNote");
-            if (btn && NET_TYPE_LABELS[type]) btn.textContent = NET_TYPE_LABELS[type].btn;
             if (note && NET_TYPE_LABELS[type]) note.textContent = NET_TYPE_LABELS[type].note;
+            const active = 'cursor-pointer bg-blue-950/30 border-2 border-cyan-500 rounded-xl p-3 text-center block';
+            const idle = 'cursor-pointer bg-slate-950/40 border-2 border-slate-800 rounded-xl p-3 text-center block';
+            const cards = { eth: 'lblEth', wifi: 'lblWifi', sim: 'lblSim' };
+            Object.keys(cards).forEach(function (key) {
+                const card = document.getElementById(cards[key]);
+                if (card) card.className = (key === type) ? active : idle;
+            });
             if (type === 'wifi') scanWifiNetworks();
         }
 
@@ -2466,10 +2499,7 @@ const cat = document.getElementById('categorySelect');
             show('bg-slate-950/80 border-cyan-500/30 text-cyan-300', 'Posielam Wi-Fi údaje do CM5…');
             try {
                 await drainSerial(250);
-                const enc = new TextEncoder();
-                const writer = activeSerialPort.writable.getWriter();
-                await writer.write(enc.encode(JSON.stringify({ cmd: 'wifi_test', ssid: ssid, password: pass }) + '\n'));
-                writer.releaseLock();
+                await writeToBox({ cmd: 'wifi_test', ssid: ssid, password: pass });
 
                 const r = await readBoxResponse(75000, ['wifi_test_result'], (m) => {
                     if (!m) return;
@@ -2498,8 +2528,11 @@ const cat = document.getElementById('categorySelect');
                         '<div class="text-[10px] text-slate-400 mt-1">Potvrdilo priamo zariadenie CM5.</div>');
                 } else {
                     window._wifiVerified = false;
+                    const det = r.detail
+                        ? ('<div class="text-[10px] font-normal text-rose-200/70 mt-1 break-all">' + r.detail + '</div>')
+                        : '';
                     show('bg-rose-950/40 border-rose-500/40 text-rose-300',
-                        '✗ Wi-Fi sa nepripojila: ' + (r.message || r.error || 'neznáma chyba') +
+                        '✗ Wi-Fi sa nepripojila: ' + (r.message || r.error || 'neznáma chyba') + det +
                         '<div class="text-[10px] text-slate-400 mt-1">WPA2-Personal aj WPA3-Personal (aj kombinovaná WPA2/WPA3) skúša CM5 sám, rovnako WEP a otvorené siete — skontroluj názov a heslo (veľké/malé písmena). WPA2/WPA3-Enterprise potrebuje meno aj heslo z IT.</div>');
                 }
             } catch (e) {
@@ -2564,11 +2597,8 @@ const cat = document.getElementById('categorySelect');
                 // BOX: is_claimed=1 az TERAZ — kym setup nedobehne, zariadenie sa nesmie tvarit ako nastavene
                 let boxFinished = false;
                 try {
-                    if (activeSerialPort && activeSerialPort.writable) {
-                        const encF = new TextEncoder();
-                        const wF = activeSerialPort.writable.getWriter();
-                        await wF.write(encF.encode(JSON.stringify({ cmd: 'setup_complete' }) + String.fromCharCode(10)));
-                        wF.releaseLock();
+                    if (activeSerialPort) {
+                        await writeToBox({ cmd: 'setup_complete' });
                         const ackDone = await readBoxResponse(4000, ['setup_complete_ack']);
                         boxFinished = !!(ackDone && ackDone.ok);
                     }
