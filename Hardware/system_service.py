@@ -207,6 +207,33 @@ class SystemService:
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
 
     @staticmethod
+    def _stop_own_ap() -> bool:
+        """Vypne vlastny setup AP (ElvoControll-Setup), ak prave bezi.
+
+        Kym je karta v AP rezime, okolie nenaskenuje — cielova siet sa potom
+        'nenajde' ('The Wi-Fi network could not be found', 'key-mgmt property
+        is missing'), hoci telefon hotspot vysiela.
+        """
+        stopped = False
+        try:
+            out = subprocess.check_output(
+                ["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"],
+                text=True, timeout=8)
+        except Exception:
+            return False
+        for line in out.splitlines():
+            if not line.rstrip().endswith(":802-11-wireless"):
+                continue
+            name = line.rsplit(":", 1)[0].replace("\\:", ":")
+            if name.startswith("Hotspot") or name.lower().startswith("elvocontroll"):
+                subprocess.run(["nmcli", "connection", "down", "id", name],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
+                stopped = True
+        if stopped:
+            time.sleep(2)  # karta potrebuje chvilu, kym prepne z AP do klienta
+        return stopped
+
+    @staticmethod
     def connect_wifi(ssid: str, password: str, progress=None) -> dict:
         """Pripoji WiFi nezavisle od sifrovania.
 
@@ -222,6 +249,14 @@ class SystemService:
             return {"status": "error", "message": "nmcli nie je v systeme dostupny."}
 
         iface = SystemService._wifi_iface()
+        # V AP rezime karta okolie nenaskenuje - setup AP preto pred skenovanim
+        # vypneme a po neuspesnom pripojeni ho znovu zapneme.
+        ap_was_on = SystemService._stop_own_ap()
+        try:
+            subprocess.run(["nmcli", "radio", "wifi", "on"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+        except Exception:
+            pass
         sec = SystemService._wifi_security(ssid, iface)
         low = sec.lower()
 
@@ -346,11 +381,43 @@ class SystemService:
         except Exception as e:
             attempts.append("nmcli connect: " + str(e)[:80])
 
+        if ap_was_on:
+            # AP vratime, nech sa box da najst aj bez kabla (Wi-Fi stale nie je).
+            try:
+                SystemService.start_ap_mode()
+            except Exception:
+                pass
+
+        # Diagnostika: co karta realne vidi. Bez toho sa neda zistit, ci je
+        # problem v hesle, v pasme (2,4/5 GHz) alebo v ovladaci.
+        diag = []
+        try:
+            diag.append(subprocess.check_output(["nmcli", "--version"], text=True, timeout=6).strip())
+        except Exception:
+            pass
+        try:
+            wv = subprocess.check_output(["wpa_supplicant", "-v"], stderr=subprocess.STDOUT,
+                                         text=True, timeout=6)
+            diag.append((wv.splitlines() or [""])[0].strip())
+        except Exception:
+            pass
+        try:
+            rows = SystemService._wifi_list(iface)
+            diag.append("karta " + iface + " vidi " + str(len(rows)) + " sieti")
+            if rows:
+                diag.append("napr. " + ", ".join(n for n, _ in rows[:3]))
+        except Exception:
+            pass
+
+        hint = ""
+        if sec == "":
+            hint = " CM5 tuto siet nevidi - skontroluj, ci je hotspot zapnuty a v pasme 2,4 GHz."
+
         # Kratka citatelna hlaska + detail pre setup (ten ho ukaze malym pismom).
         return {"status": "error",
                 "message": "Pripojenie k '" + ssid + "' zlyhalo (" + (sec or "nezname sifrovanie") + "). "
-                           "CM5 skusil " + " aj ".join(labels.get(k, k) for k in plan) + ".",
-                "detail": " | ".join(attempts[-3:])}
+                           "CM5 skusil " + " aj ".join(labels.get(k, k) for k in plan) + "." + hint,
+                "detail": " | ".join(attempts[-3:]) + " || " + " | ".join(diag)}
 
     @staticmethod
     def ensure_wifi_connected(progress=None) -> dict:
