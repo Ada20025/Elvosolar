@@ -290,7 +290,15 @@ class SolarBackgroundService:
                 # Pri detekcii vypadku je rozhodujuci cerstvy cloud sync (max 90 s),
                 # nie stara hodnota spred 15 min. Inak by sa vypadok WiFi nikdy nezachytil.
                 cloud_fresh = (time.time() - float(getattr(self, 'last_cloud_ok', 0) or 0)) < 90
-                internet_ok = socket_ok or cloud_fresh
+                # Priamy TCP test (8.8.8.8/1.1.1.1) byva v niektorych sieach blokovany.
+                # Preto sa ako dokaz internetu berie aj pripojena WiFi s IP a funkcnym DNS.
+                link_ok = False
+                if not socket_ok and not cloud_fresh:
+                    try:
+                        link_ok = SystemService.wifi_link_ok()
+                    except Exception:
+                        link_ok = False
+                internet_ok = socket_ok or cloud_fresh or link_ok
                 if not internet_ok:
                     _cs = str(getattr(self, 'last_cloud_status', '') or '')
                     self.active_errors["INTERNET"] = "Výpadok lokálneho internetu." + (f" (cloud: {_cs})" if _cs else "")
@@ -301,7 +309,14 @@ class SolarBackgroundService:
                         )
                     elif now_ts - self.internet_fail_since >= self.internet_fail_seconds:
                         self._schedule_internet_reboot()
-                    SystemService.auto_fallback_cellular()
+                    # Zalozne LTE len raz za 30 min a mimo hlavnej slucky.
+                    # Predtym sa fallback spustal pri kazdej kontrole a blokoval
+                    # cely cyklus riadenia (10-30 s), takze box 'ako keby vypol'.
+                    if now_ts - float(getattr(self, '_cell_try_ts', 0) or 0) > 1800:
+                        self._cell_try_ts = now_ts
+                        threading.Thread(
+                            target=SystemService.auto_fallback_cellular, daemon=True
+                        ).start()
                 else:
                     self.active_errors.pop("INTERNET", None)
                     if self.internet_fail_since > 0:
@@ -1534,6 +1549,14 @@ class SolarBackgroundService:
                         zapis a spatne overenie registra (ziadny slepy RS485 zapis)."""
                         _mid = str(self.active_model_id or '').strip().upper()
                         if _mid not in ("1", "2", "3", "4", "5"):
+                            return None
+                        # Bez realnych OKTE cien je cena 0 — model by podla nej
+                        # zbytocne vypol striedac. Vtedy nech rozhodne AI engine.
+                        _avg = float((ai_decision.get("okte_stats") or {}).get("avg", 0) or 0)
+                        if _avg <= 0:
+                            self.log_to_terminal(
+                                "[MODEL] OKTE ceny chybaju — model sa nepouzije (ziadne slepe Vyp)"
+                            )
                             return None
                         try:
                             _stav, _msg = spusti_regulacnu_logiku(

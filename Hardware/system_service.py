@@ -159,6 +159,30 @@ class SystemService:
         return ""
 
     @staticmethod
+    def wifi_link_ok() -> bool:
+        """WiFi je realne pripojena: ma nazov siete, IP adresu a DNS funguje.
+
+        Sluzi na to, aby sa 'cloud/smartlogger neodpoveda' nemylil s vypadkom
+        internetu. Pri dobrom WiFi signali tak LED nesvieti oranzovo a CM5
+        sa zbytocne nerestartuje.
+        """
+        try:
+            iface = SystemService._wifi_iface()
+            if not SystemService._wifi_active_ssid(iface):
+                return False
+            if not SystemService._wifi_wait_ip(iface, seconds=2):
+                return False
+            for name in ("github.com", "www.google.com"):
+                try:
+                    socket.getaddrinfo(name, 443)
+                    return True
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return False
+
+    @staticmethod
     def _wifi_wait_ip(iface: str, seconds: int = 15) -> str:
         for _ in range(seconds):
             try:
