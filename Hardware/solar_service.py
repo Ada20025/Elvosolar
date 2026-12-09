@@ -797,31 +797,49 @@ class SolarBackgroundService:
             if now_ts - getattr(self, '_fw_read_ts', 0) > 300:
                 self._fw_read_ts = now_ts
                 info = []
+                # Modbus unit, ktory REALNE odpoveda (pri SmartLoggere to byva 0).
+                # Predtym sa SN aj model citany len na slave_id z DB (napr. 205)
+                # a SmartLogger na nom SN nevratil -> do DB sa nikdy nezapisal.
+                _sn_units = []
+                for _u in (data_unit, slave_id, 0):
+                    try:
+                        _u = int(_u)
+                    except Exception:
+                        continue
+                    if _u not in _sn_units:
+                        _sn_units.append(_u)
                 try:
-                    mid = self.tcp_read_holding_registers(device_id, slave_id, 30070, 2)
-                    if mid and len(mid) >= 2:
-                        model_id = (mid[0] << 16) | mid[1]
-                        if 10000 <= model_id <= 9999999:
-                            info.append("Model %d" % model_id)
+                    for _mu in _sn_units:
+                        mid = self.tcp_read_holding_registers(device_id, _mu, 30070, 2)
+                        if mid and len(mid) >= 2:
+                            model_id = (mid[0] << 16) | mid[1]
+                            if 10000 <= model_id <= 9999999:
+                                info.append("Model %d" % model_id)
+                                break
                 except Exception:
                     pass
                 # ESN SmartLoggera: 40713 (10 registrov, STR) — podľa bodového listu.
                 # Fallback 30000 (10 registrov) pre staršie firmvéry.
                 sl_sn = ''
-                for _sn_reg in (40713, 30000):
-                    try:
-                        sn = self.tcp_read_holding_registers(device_id, slave_id, _sn_reg, 10)
-                    except Exception:
-                        sn = None
-                    if not sn:
-                        continue
-                    chars = []
-                    for r in sn:
-                        chars.append(chr((r >> 8) & 0xFF))
-                        chars.append(chr(r & 0xFF))
-                    text = ''.join(chars).replace('\x00', '').strip()
-                    if text and all(32 <= ord(ch) < 127 for ch in text):
-                        sl_sn = text[:20]
+                for _sn_unit in _sn_units:
+                    for _sn_reg in (40713, 30000):
+                        try:
+                            sn = self.tcp_read_holding_registers(device_id, _sn_unit, _sn_reg, 10)
+                        except Exception:
+                            sn = None
+                        if not sn:
+                            continue
+                        chars = []
+                        for r in sn:
+                            chars.append(chr((r >> 8) & 0xFF))
+                            chars.append(chr(r & 0xFF))
+                        text = ''.join(chars).replace('\x00', '').strip()
+                        # SN musi byt citatelny retazec aspon 6 znakov (napr. SL2101030879)
+                        if text and all(32 <= ord(ch) < 127 for ch in text) and len(text) >= 6 \
+                                and sum(ch.isalnum() for ch in text) >= 6:
+                            sl_sn = text[:20]
+                            break
+                    if sl_sn:
                         break
                 if sl_sn:
                     self._sn_cache = sl_sn

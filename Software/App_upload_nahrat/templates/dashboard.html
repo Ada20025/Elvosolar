@@ -2633,7 +2633,8 @@
                     const cStatusText = cStatus || (cOk ? 'Zariadenie odpovedá' : 'Zariadenie neodpovedá');
                     const cStatusColor = cLvl === 'error' ? COLOR_ERR : (cLvl === 'warn' ? COLOR_WARN : COLOR_OK);
                     const cStateLabel = cLvl === 'error' ? 'OFFLINE' : (cLvl === 'warn' ? 'POZOR' : 'ONLINE');
-                    const cSn = cd.serial_number || (cIsLogger ? (data.smartlogger_sn || '') : '');
+                    // SN pri SmartLoggere = ESN SmartLogera z DB (zapíše ho CM5), nikdy SN CM5
+                    const cSn = cIsLogger ? (data.smartlogger_sn || '') : (cd.serial_number || '');
                     const cPower = Math.round(cd.power_ac || 0);
                     const cSoc = Math.round(cd.battery_soc || 0);
                     rowsHtml += `
@@ -2673,8 +2674,9 @@
                     statusBadge.style.color = anyOk ? 'var(--accent-battery)' : '#ef4444';
                 }
             } else {
-                // SN SmartLoggera (ESN), nie SN CM5
-                const snShown = isLogger ? (data.smartlogger_sn || '') : (data.serial_number || '');
+                // SN SmartLoggera (ESN) z DB — zapisuje ho CM5. Nikdy SN CM5.
+                // Keď SN nie je, ostane pomlčka ("–"), pole SN sa nezmaze.
+                const snShown = data.smartlogger_sn || '';
                 // Adresa SmartLogera (IP z DB) — používateľ ju zadal pri inštalácii
                 const ipShown = data.smartlogger_ip || '';
                 rowsHtml = `
