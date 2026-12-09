@@ -2262,14 +2262,8 @@ if (!function_exists('elvo_okte_cache_dir')) {
             $target = $dir . '/' . basename($old);
             if (!file_exists($target)) @rename($old, $target); else @unlink($old);
         }
-        // Stare cache subory (oba dni uz uplynuli) su zbytocne — zmaz ich.
-        // Inak v priecinku OKTE zostavaju mesiace stare JSONy, lebo mazanie
-        // prebehlo iba vtedy, ked boli dostupne oba dni.
-        $elvoTodayKey = date('Y-m-d');
-        foreach ((array)@glob($dir . '/cache_okte_*.json') as $elvoStaleFile) {
-            if (!preg_match('/cache_okte_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.json$/', $elvoStaleFile, $elvoStaleM)) continue;
-            if ($elvoStaleM[2] < $elvoTodayKey) @unlink($elvoStaleFile);
-        }
+        // Skoncene dni NEMAZEM tu — najprv sa musi spocitat uspora
+        // (elvo_okte_rotate_cache), az potom sa subor zmaze.
         return $dir;
     }
 }
@@ -2296,6 +2290,170 @@ if (!function_exists('elvo_okte_normalize_price')) {
             $hour = sprintf('%02d:%02d', intdiv($period - 1, 4), (($period - 1) % 4) * 15);
         }
         return ['day' => $day, 'hour' => $hour, 'period' => $period, 'price' => (float)$p['price']];
+    }
+}
+
+if (!function_exists('elvo_okte_day_file')) {
+    function elvo_okte_day_file($dir, $day) {
+        return rtrim($dir, '/\\') . '/cache_okte_' . substr((string)$day, 0, 10) . '.json';
+    }
+}
+
+if (!function_exists('elvo_okte_read_cache_days')) {
+    /** Precita vsetky cache subory (denne aj stare parove) pre dni v rozsahu. */
+    function elvo_okte_read_cache_days($dir, $date_from, $date_to) {
+        $merged = [];
+        foreach ((array)@glob(rtrim($dir, '/\\') . '/cache_okte_*.json') as $file) {
+            $cached = json_decode((string)@file_get_contents($file), true);
+            if (!is_array($cached) || empty($cached['prices'])) continue;
+            foreach ($cached['prices'] as $p) {
+                $p = elvo_okte_normalize_price($p);
+                if ($p === null) continue;
+                if ($p['day'] < $date_from || $p['day'] > $date_to) continue;
+                $merged[$p['day'] . '|' . $p['period']] = $p;
+            }
+        }
+        if (empty($merged)) return [];
+        $prices = array_values($merged);
+        usort($prices, function ($a, $b) {
+            if ($a['day'] === $b['day']) return (int)$a['period'] - (int)$b['period'];
+            return strcmp($a['day'], $b['day']);
+        });
+        return $prices;
+    }
+}
+
+if (!function_exists('elvo_okte_result_from_prices')) {
+    function elvo_okte_result_from_prices($prices, $date_from, $date_to) {
+        $total = 0; $min = PHP_INT_MAX; $max = PHP_INT_MIN;
+        foreach ($prices as $p) {
+            $total += (float)$p['price'];
+            if ($p['price'] < $min) $min = $p['price'];
+            if ($p['price'] > $max) $max = $p['price'];
+        }
+        return [
+            'date_from' => $date_from, 'date_to' => $date_to, 'prices' => $prices,
+            'avg' => $prices ? round($total / count($prices), 2) : 0,
+            'min' => $prices ? $min : 0, 'max' => $prices ? $max : 0,
+            'range_type' => (count($prices) > 96 ? '48h' : '24h'),
+        ];
+    }
+}
+
+if (!function_exists('elvo_okte_write_day_files')) {
+    /** Zapise jeden JSON na den (dnes + zajtra = dva subory). */
+    function elvo_okte_write_day_files($dir, $prices, $date_from, $date_to) {
+        $byDay = [];
+        foreach ($prices as $p) {
+            $p = elvo_okte_normalize_price($p);
+            if ($p === null) continue;
+            if ($p['day'] < $date_from || $p['day'] > $date_to) continue;
+            $byDay[$p['day']][$p['period']] = $p;
+        }
+        $written = 0;
+        foreach ($byDay as $day => $rows) {
+            ksort($rows);
+            $list = array_values($rows);
+            $payload = elvo_okte_result_from_prices($list, $day, $day);
+            $payload['days'] = [$day => count($list)];
+            $payload['updated'] = date('c');
+            if (@file_put_contents(elvo_okte_day_file($dir, $day), json_encode($payload), LOCK_EX) !== false) $written++;
+        }
+        return $written;
+    }
+}
+
+if (!function_exists('elvo_okte_savings_table')) {
+    function elvo_okte_savings_table($pdo) {
+        static $done = false;
+        if ($done) return;
+        try {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS okte_daily_savings (
+                device_id INT NOT NULL,
+                day DATE NOT NULL,
+                kwh FLOAT DEFAULT 0,
+                avg_price FLOAT DEFAULT 0,
+                saving_eur FLOAT DEFAULT 0,
+                computed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (device_id, day)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            $done = true;
+        } catch (Throwable $e) { /* tabulka sa vytvori neskor */ }
+    }
+}
+
+if (!function_exists('elvo_okte_save_day_saving')) {
+    /**
+     * Uspora za jeden den = kWh vyroby × priemerna cena OKTE dna (EUR/MWh / 1000).
+     * kWh berie z telemetry_daily; ked tam den nie je, dopocita ju z telemetrie.
+     */
+    function elvo_okte_save_day_saving($pdo, $day, $avgPrice) {
+        elvo_okte_savings_table($pdo);
+        $rows = [];
+        try {
+            $st = $pdo->prepare("SELECT device_id, kwh FROM telemetry_daily WHERE day = ?");
+            $st->execute([$day]);
+            foreach ($st->fetchAll() as $r) $rows[(int)$r['device_id']] = (float)$r['kwh'];
+        } catch (Throwable $e) { /* ignore */ }
+        if (empty($rows)) {
+            try {
+                $st = $pdo->prepare("SELECT device_id, AVG(power_ac) avgp,
+                                            UNIX_TIMESTAMP(MIN(timestamp)) t0, UNIX_TIMESTAMP(MAX(timestamp)) t1
+                                     FROM telemetry WHERE timestamp BETWEEN ? AND ?
+                                     GROUP BY device_id");
+                $st->execute([$day . ' 00:00:00', $day . ' 23:59:59']);
+                foreach ($st->fetchAll() as $r) {
+                    $hours = max(0.0, ((float)$r['t1'] - (float)$r['t0']) / 3600);
+                    $rows[(int)$r['device_id']] = (float)$r['avgp'] / 1000 * $hours;
+                }
+            } catch (Throwable $e) { /* ignore */ }
+        }
+        if (empty($rows)) return 0;
+        $n = 0;
+        foreach ($rows as $did => $kwh) {
+            try {
+                $pdo->prepare("INSERT INTO okte_daily_savings (device_id, day, kwh, avg_price, saving_eur)
+                               VALUES (?, ?, ?, ?, ?)
+                               ON DUPLICATE KEY UPDATE kwh = VALUES(kwh), avg_price = VALUES(avg_price),
+                                   saving_eur = VALUES(saving_eur)")
+                    ->execute([$did, $day, round($kwh, 3), round($avgPrice, 2), round($kwh * $avgPrice / 1000, 4)]);
+                $n++;
+            } catch (Throwable $e) { /* ignore */ }
+        }
+        return $n;
+    }
+}
+
+if (!function_exists('elvo_okte_rotate_cache')) {
+    /**
+     * Den skoncil: najprv uspora do DB, potom zmazanie jeho cache suboru.
+     * V priečinku OKTE tak zostavaju iba dnesok a zajtrajok.
+     */
+    function elvo_okte_rotate_cache($pdo, $dir) {
+        if ($pdo === null || $dir === '') return;
+        $today = date('Y-m-d');
+        $done = [];
+        foreach ((array)@glob(rtrim($dir, '/\\') . '/cache_okte_*.json') as $file) {
+            $cached = json_decode((string)@file_get_contents($file), true);
+            if (!is_array($cached) || empty($cached['prices'])) continue;
+            $byDay = [];
+            foreach ($cached['prices'] as $p) {
+                $p = elvo_okte_normalize_price($p);
+                if ($p === null) continue;
+                $byDay[$p['day']][] = $p;
+            }
+            $allOld = true;
+            foreach ($byDay as $day => $list) {
+                if ($day >= $today) { $allOld = false; continue; }
+                if (isset($done[$day])) continue;
+                $done[$day] = true;
+                $avg = 0;
+                foreach ($list as $p) $avg += (float)$p['price'];
+                $avg = $avg / max(1, count($list));
+                elvo_okte_save_day_saving($pdo, $day, $avg);
+            }
+            if ($allOld) @unlink($file);
+        }
     }
 }
 
@@ -2375,70 +2533,37 @@ if (!function_exists('elvo_okte_prices_from_internet')) {
     }
 }
 
-function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '', $allow_network = true) {
+function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '', $allow_network = true, $pdo = null) {
     if (!$date_from) $date_from = date('Y-m-d');
     if (!$date_to) $date_to = date('Y-m-d');
 
     $okte_dir = elvo_okte_cache_dir();
-    $cache_file = ($okte_dir !== '' ? $okte_dir : __DIR__) . '/cache_okte_' . $date_from . '_' . $date_to . '.json';
+    $dir = ($okte_dir !== '' ? $okte_dir : __DIR__);
+
+    // CACHE: jeden JSON na den. Stare parove subory citame tiez.
     // Cache plati 15 min, alebo ked obsahuje VSETKY pozadovane dni.
-    // POZOR: stary kod bral cache vytvorenu po 13:00 ako "navzdy cerstvu" —
-    // ak vtedy OKTE zajtrajsie ceny este nemalo, chybali cely den.
-    if (file_exists($cache_file)) {
-        $cached = json_decode((string)@file_get_contents($cache_file), true);
-        if (is_array($cached) && !empty($cached['prices'])) {
-            $cachedPerDay = [];
-            foreach ($cached['prices'] as $cp) {
-                $cd = substr((string)($cp['day'] ?? ''), 0, 10);
-                if ($cd !== '') $cachedPerDay[$cd] = ($cachedPerDay[$cd] ?? 0) + 1;
-            }
-            $needDays = [$date_from];
-            if ($date_to !== $date_from) $needDays[] = $date_to;
-            $cacheComplete = true;
-            foreach ($needDays as $nd) {
-                if (($cachedPerDay[$nd] ?? 0) < 24) { $cacheComplete = false; break; }
-            }
-            if ((time() - filemtime($cache_file)) < 900 || $cacheComplete) return $cached;
+    $cachedPrices = elvo_okte_read_cache_days($dir, $date_from, $date_to);
+    if (!empty($cachedPrices)) {
+        $cachedPerDay = [];
+        foreach ($cachedPrices as $cp) {
+            $cachedPerDay[$cp['day']] = ($cachedPerDay[$cp['day']] ?? 0) + 1;
         }
-    }
-    
-    // RYCHLY REZIM (dashboard): nikdy necaka na internet.
-    // Pouzije akukolvek existujuci OKTE cache subor (aj starsi) a vrati ho
-    // okamzite. Sitove stahovanie robi iba /api/okte/prices mimo vykreslenia.
-    if (!$allow_network) {
-        // Zluc VŠETKY cache subory. Predtym sa vzal len "najnovsi" — ked to bol
-        // dnesny 24h subor, dashboard nikdy neukazal zajtrajsie ceny.
-        $elvoMerged = [];
-        foreach ((array)@glob(($okte_dir !== '' ? $okte_dir : __DIR__) . '/cache_okte_*.json') as $elvoCacheFile) {
-            $elvoCached = json_decode((string)@file_get_contents($elvoCacheFile), true);
-            if (!is_array($elvoCached) || empty($elvoCached['prices'])) continue;
-            foreach ($elvoCached['prices'] as $elvoP) {
-                $elvoP = elvo_okte_normalize_price($elvoP);
-                if ($elvoP === null) continue;
-                $elvoDay = $elvoP['day'];
-                if ($elvoDay < $date_from || $elvoDay > $date_to) continue;
-                $elvoKey = $elvoDay . '|' . $elvoP['period'];
-                $elvoMerged[$elvoKey] = $elvoP;
-            }
+        $needDays = [$date_from];
+        if ($date_to !== $date_from) $needDays[] = $date_to;
+        $cacheComplete = true;
+        foreach ($needDays as $nd) {
+            if (($cachedPerDay[$nd] ?? 0) < 24) { $cacheComplete = false; break; }
         }
-        if (!empty($elvoMerged)) {
-            $elvoPrices = array_values($elvoMerged);
-            usort($elvoPrices, function ($a, $b) {
-                if ($a['day'] === $b['day']) return (int)$a['period'] - (int)$b['period'];
-                return strcmp($a['day'], $b['day']);
-            });
-            $elvoTotal = 0; $elvoMin = PHP_INT_MAX; $elvoMax = PHP_INT_MIN;
-            foreach ($elvoPrices as $elvoPr) {
-                $elvoTotal += $elvoPr['price'];
-                if ($elvoPr['price'] < $elvoMin) $elvoMin = $elvoPr['price'];
-                if ($elvoPr['price'] > $elvoMax) $elvoMax = $elvoPr['price'];
-            }
-            return [
-                'date_from' => $date_from, 'date_to' => $date_to, 'prices' => $elvoPrices,
-                'avg' => round($elvoTotal / count($elvoPrices), 2), 'min' => $elvoMin, 'max' => $elvoMax,
-                'range_type' => (count($elvoPrices) > 96 ? '48h' : '24h'),
-            ];
+        $newest = 0;
+        foreach ($needDays as $nd) {
+            $nf = elvo_okte_day_file($dir, $nd);
+            if (file_exists($nf)) $newest = max($newest, (int)@filemtime($nf));
         }
+        if ($cacheComplete || !$allow_network || (time() - $newest) < 900) {
+            return elvo_okte_result_from_prices($cachedPrices, $date_from, $date_to);
+        }
+    } elseif (!$allow_network) {
+        // RYCHLY REZIM (dashboard): nikdy necaka na internet.
         return ['date_from' => $date_from, 'date_to' => $date_to, 'prices' => [], 'avg' => 0, 'min' => 0, 'max' => 0, 'range_type' => 'none'];
     }
 
@@ -2491,7 +2616,8 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '',
     if ((!is_array($raw) || count($raw) === 0) && $allow_network) {
         $elvoAlt = elvo_okte_prices_from_internet($date_from, $date_to, $userAgent);
         if (is_array($elvoAlt) && !empty($elvoAlt['prices'])) {
-            @file_put_contents($cache_file, json_encode($elvoAlt));
+            elvo_okte_write_day_files($dir, $elvoAlt['prices'], $date_from, $date_to);
+            if ($pdo !== null) elvo_okte_rotate_cache($pdo, $dir);
             return $elvoAlt;
         }
     }
@@ -2550,20 +2676,10 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '',
         'avg' => round($total / count($prices), 2), 'min' => $min, 'max' => $max,
         'range_type' => (count($prices) > 96 ? '48h' : '24h')
     ];
-    @file_put_contents($cache_file, json_encode($result));
-
-    // Jeden súbor = dnešok + zajtra. Keď v ňom sú OBA dni, staršie jednodňové
-    // cache sú zbytočné — zmažú sa, aby nezaberali miesto.
-    $elvoPerDay = [];
-    foreach ($prices as $prDay) {
-        $elvoDayKey = substr((string)($prDay['day'] ?? ''), 0, 10);
-        if ($elvoDayKey !== '') $elvoPerDay[$elvoDayKey] = ($elvoPerDay[$elvoDayKey] ?? 0) + 1;
-    }
-    if ((($elvoPerDay[$date_from] ?? 0) >= 24) && (($elvoPerDay[$date_to] ?? 0) >= 24)) {
-        foreach ((array)@glob(($okte_dir !== '' ? $okte_dir : __DIR__) . '/cache_okte_*.json') as $elvoOldFile) {
-            if ($elvoOldFile !== $cache_file) @unlink($elvoOldFile);
-        }
-    }
+    // Jeden JSON na den: dnes a zajtra = dva subory.
+    elvo_okte_write_day_files($dir, $prices, $date_from, $date_to);
+    // Skoncene dni: najprv uspora do DB, potom zmazanie ich suborov.
+    if ($pdo !== null) elvo_okte_rotate_cache($pdo, $dir);
     return $result;
 }
 
@@ -2644,31 +2760,16 @@ if (!function_exists('elvo_okte_refresh')) {
             if ($p['price'] > $max) $max = $p['price'];
         }
 
-        $cacheFile = $dir . '/cache_okte_' . $from . '_' . $to . '.json';
-        $payload = [
-            'date_from' => $from,
-            'date_to' => $to,
-            'prices' => $prices,
-            'avg' => round($total / count($prices), 2),
-            'min' => $min,
-            'max' => $max,
-            'range_type' => (count($prices) > 96 ? '48h' : '24h'),
-            'days' => $perDay,
-            'updated' => date('c'),
-        ];
-        if (@file_put_contents($cacheFile, json_encode($payload), LOCK_EX) === false) {
+        // Jeden JSON na den (dnes + zajtra).
+        $written = elvo_okte_write_day_files($dir, $prices, $from, $to);
+        if (!$written) {
             return ['saved' => false, 'reason' => 'zápis do cache zlyhal'];
         }
 
-        // Oba dni sú v jednom súbore → jednodňové a staršie cache sú zbytočné.
+        // Skoncene dni: uspora do DB + zmazanie ich suborov.
+        elvo_okte_rotate_cache($pdo, $dir);
         $bothDays = (($perDay[$from] ?? 0) >= 24) && (($perDay[$to] ?? 0) >= 24);
-        $removed = 0;
-        if ($bothDays) {
-            foreach ((array)@glob($dir . '/cache_okte_*.json') as $oldFile) {
-                if ($oldFile !== $cacheFile && @unlink($oldFile)) $removed++;
-            }
-        }
-        return ['saved' => true, 'days' => $perDay, 'both_days' => $bothDays, 'removed' => $removed];
+        return ['saved' => true, 'days' => $perDay, 'both_days' => $bothDays, 'written' => $written];
     }
 }
 
@@ -4087,7 +4188,9 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
                 // aj os boli posunute.
                 $oFrom = ($oHours === 324) ? date('Y-m-d', strtotime('-13 days')) : date('Y-m-d');
                 $oTo = date('Y-m-d', strtotime('+1 day'));
-                $o = fetch_okte_prices($oFrom, $oTo, '', false); // cache-only: nikdy necaka na internet
+                // Skoncene dni: uspora do DB, potom zmazanie ich suborov.
+                elvo_okte_rotate_cache($pdo, elvo_okte_cache_dir());
+                $o = fetch_okte_prices($oFrom, $oTo, '', false, $pdo); // cache-only: nikdy necaka na internet
                 if (empty($o['prices'])) {
                     // OKTE nič nevrátilo pre rozsah — skús aspoň dnešok (bez prázdneho grafu)
                     $o = fetch_okte_prices(date('Y-m-d'), date('Y-m-d'), '', false);
@@ -4259,15 +4362,15 @@ elseif ($path === '/api/okte/prices' && $method === 'GET') {
     $to = date('Y-m-d', strtotime('+1 day'));
     $cache_bust = date('Y-m-d');
     $range = '24h';
-    $okte_dir_check = elvo_okte_cache_dir();
-    $cache_file_check = ($okte_dir_check !== '' ? $okte_dir_check : __DIR__) . '/cache_okte_' . $from . '_' . $to . '.json';
+    // Skoncene dni: najprv uspora do DB, potom zmazanie ich cache suborov.
+    elvo_okte_rotate_cache($pdo, elvo_okte_cache_dir());
     // Stary cache sa NEmaže: ak internet zlyhá, dashboard má z čoho kresliť.
-    $data = fetch_okte_prices($from, $to, $cache_bust);
+    $data = fetch_okte_prices($from, $to, $cache_bust, true, $pdo);
     if (!$data || !isset($data['prices']) || count($data['prices']) === 0) {
         // Fallback: vcera + dnes
         $from = date('Y-m-d', strtotime('-1 day'));
         $to = date('Y-m-d');
-        $data = fetch_okte_prices($from, $to);
+        $data = fetch_okte_prices($from, $to, '', true, $pdo);
         $range = '24h';
     }
     // Ceny, ktore stiahol box (dnes + zajtra), doplnime VZDY — hosting casto

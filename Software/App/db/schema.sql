@@ -83,6 +83,17 @@ CREATE TABLE IF NOT EXISTS telemetry_daily (
     PRIMARY KEY (device_id, day)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- ── OKTE: denná úspora (vypočíta sa pri končení dňa, pred zmazaním cache) ───
+CREATE TABLE IF NOT EXISTS okte_daily_savings (
+    device_id INT NOT NULL,
+    day DATE NOT NULL,
+    kwh FLOAT DEFAULT 0,
+    avg_price FLOAT DEFAULT 0,
+    saving_eur FLOAT DEFAULT 0,
+    computed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (device_id, day)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- ── Alerty zariadení (offline, nízke SOC, teplota, chyba striedača) ─────────
 CREATE TABLE IF NOT EXISTS device_alerts (
     id INT AUTO_INCREMENT PRIMARY KEY,

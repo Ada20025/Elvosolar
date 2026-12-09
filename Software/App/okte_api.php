@@ -24,13 +24,8 @@ if (!is_dir($cacheDir)) @mkdir($cacheDir, 0755, true);
 if (!is_dir($cacheDir) || !is_writable($cacheDir)) $cacheDir = __DIR__;
 $cacheFile = $cacheDir . '/cache_okte_' . $today . '_' . $tomorrow . '.json';
 
-// Stare cache subory (oba dni uz uplynuli) su zbytocne — zmaz ich, nech
-// v priecinku OKTE nezostavaju mesiace stare JSONy a duplikaty.
-$todayKey = date('Y-m-d');
-foreach ((array)glob($cacheDir . '/cache_okte_*.json') as $staleFile) {
-    if (!preg_match('/cache_okte_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.json$/', $staleFile, $staleM)) continue;
-    if ($staleM[2] < $todayKey) @unlink($staleFile);
-}
+// Skoncene dni sa NEMAZU tu. Najprv sa musi spocitat uspora dna a ulozit ju
+// do DB (index.php -> elvo_okte_rotate_cache), az potom sa subor zmaze.
 
 // Presun stareho cache suboru (koren webu alebo povodne cache/okte) do OKTE
 foreach ([__DIR__ . '/cache_okte_' . $today . '.json',
