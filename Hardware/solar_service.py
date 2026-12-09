@@ -1528,6 +1528,29 @@ class SolarBackgroundService:
                         battery_soc=avg_soc
                     )
                     
+                    def _model_target():
+                        """True/False podla modelu 1-5, alebo None ak model nie je vybrany.
+                        Model ide tou istou cestou ako Zap/Vyp: min/max % z appky,
+                        zapis a spatne overenie registra (ziadny slepy RS485 zapis)."""
+                        _mid = str(self.active_model_id or '').strip().upper()
+                        if _mid not in ("1", "2", "3", "4", "5"):
+                            return None
+                        try:
+                            _stav, _msg = spusti_regulacnu_logiku(
+                                model_id=_mid,
+                                cena_aktualna=self.last_live_okte_price,
+                                stats=ai_decision.get("okte_stats"),
+                                soc=avg_soc,
+                                core=self,
+                                slave_id=devices_list[0]["slave_id"]
+                            )
+                            self.log_to_terminal(_msg)
+                            if _stav in ("ON", "OFF"):
+                                return _stav == "ON"
+                        except Exception as _e_m:
+                            self.log_to_terminal(f"[MODEL] vyhodnotenie zlyhalo: {_e_m}")
+                        return None
+
                     if self.smart_meter.control_mode == 'PLUS':
                         # PLUS = "Vyp" z dashboardu: striedač musí byť zastavený.
                         # Predtým tu rozhodoval Smart Meter a mohol ho zapnúť.
@@ -1537,25 +1560,45 @@ class SolarBackgroundService:
                         target_on = meter_decision['target_on']
                         self.log_to_terminal(f"⚡ Smart Meter [{meter_decision['mode']}]: {meter_decision['reason']}")
                     elif self.smart_meter.control_mode == 'SMART':
-                        # SmartAI režim: AI engine rozhoduje (cenová optimalizácia OKTE + predpoveď)
-                        target_on = (ai_decision["inverter_target"] == "ON")
-                        self.log_to_terminal(f"🤖 SmartAI [{ai_decision['mode_label']}]: {ai_decision['reason']}")
+                        # SmartAI režim: vybraný model 1-5 má prednosť (v tomto režime
+                        # sa modely v appke aj vyberajú), inak rozhoduje AI engine.
+                        _mt = _model_target()
+                        if _mt is not None:
+                            target_on = _mt
+                        else:
+                            target_on = (ai_decision["inverter_target"] == "ON")
+                            self.log_to_terminal(f"🤖 SmartAI [{ai_decision['mode_label']}]: {ai_decision['reason']}")
                     # Ak je zapnutá AUTO AI automatika, vyhodnocujeme action z ai_service
                     elif self.active_model_id in ["AI", ""]:
                         target_on = (ai_decision["inverter_target"] == "ON")
                         self.log_to_terminal(f"🤖 AI [{ai_decision['mode_label']}]: {ai_decision['reason']}")
                     else:
-                        # Ak je zapnutý jeden zo štyroch zjednodušených modelov, spustíme models_engine
-                        log_msg = spusti_regulacnu_logiku(
-                            model_id=self.active_model_id,
-                            cena_aktualna=self.last_live_okte_price,
-                            stats=ai_decision.get("okte_stats"),
-                            soc=avg_soc,
-                            core=self,
-                            slave_id=devices_list[0]["slave_id"]
+                        # Zjednodusene modely 1-5: rovnaka cesta ako Zap/Vyp —
+                        # min/max % z appky, zapis cez TCP a spatne overenie registra.
+                        # Predtym model zapisal len RS485 prikazom a spatne sa neoveril.
+                        _mt = _model_target()
+                        if _mt is not None:
+                            target_on = _mt
+                        else:
+                            target_on = (ai_decision["inverter_target"] == "ON")
+
+                # === ZMENA MODELU ALEBO VYNUTENIA: zapis do DB len pri zmene ===
+                # Box tak drzi v DB to, co naozaj pouziva (model, vynutenie, stav).
+                try:
+                    _sig = (str(self.manual_override or '').strip().upper(),
+                            str(self.active_model_id or 'AI').strip().upper(),
+                            'ON' if target_on else 'OFF')
+                    if _sig != getattr(self, '_applied_sig', None):
+                        self._applied_sig = _sig
+                        db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('last_applied_override', ?)", (_sig[0],))
+                        db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('last_applied_model', ?)", (_sig[1],))
+                        db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('last_applied_state', ?)", (_sig[2],))
+                        db_execute("UPDATE devices SET active_model_id = ?, manual_override = ?", (_sig[1], _sig[0]))
+                        self.log_to_terminal(
+                            f"[ZMENA] Model {_sig[1]} / vynutenie {_sig[0]} -> {_sig[2]} (zapisujem do DB)"
                         )
-                        self.log_to_terminal(log_msg)
-                        return
+                except Exception as _e_sig:
+                    self.log_to_terminal(f"[ZMENA] zapis zmeny zlyhal: {_e_sig}")
 
                 for dev in devices_list:
                     try:
@@ -1656,12 +1699,24 @@ class SolarBackgroundService:
                                 if self.tcp_write_register(_did, tcp_unit, tcp_addr, reg_val):
                                     # Spatne citanie: potvrdi, ze SmartLogger hodnotu naozaj prebral
                                     _rb_txt = ''
+                                    _rb_ok = None
                                     _rb = self.tcp_read_holding_registers(_did, tcp_unit, tcp_addr, 1)
                                     if _rb:
                                         _v = _rb[0] - 65536 if _rb[0] > 32767 else _rb[0]
-                                        _rb_txt = f" (register: {_v / 10.0:+.1f}%)"
+                                        _rb_pct = _v / 10.0
+                                        _rb_txt = f" (register: {_rb_pct:+.1f}%)"
+                                        _rb_ok = abs(_rb_pct - power_pct) <= 1.0
+                                        self.log_to_terminal(
+                                            f"[OVERENIE] {'✅' if _rb_ok else '⚠️'} register {tcp_addr}: "
+                                            f"pozadovane {power_pct:.1f}%, precitane {_rb_pct:.1f}%"
+                                        )
+                                    else:
+                                        self.log_to_terminal(
+                                            f"[OVERENIE] ⚠️ register {tcp_addr} sa po zapise neda precitat"
+                                        )
                                     self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: vykon nastaveny na {power_pct}%{_rb_txt} (rezim {self.manual_override})")
                                     self.last_power_write = {'ok': True, 'pct': power_pct,
+                                                             'verified': _rb_ok,
                                                              'msg': f"{tcp_ip}: {power_pct}%{_rb_txt}"}
                                 else:
                                     self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: zapis ZLYHAL (reg {tcp_addr}, unit {tcp_unit}, hodnota {reg_val})")

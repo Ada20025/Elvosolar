@@ -32,11 +32,13 @@ MODELY_CONFIG = {
     }
 }
 
-def spusti_regulacnu_logiku(model_id: str, cena_aktualna: float, stats: dict, soc: float, core, slave_id: int) -> str:
-    """Spustí vybraný regulačný model nad striedačom priamo cez Modbus zbernicu."""
+def spusti_regulacnu_logiku(model_id: str, cena_aktualna: float, stats: dict, soc: float, core=None, slave_id: int = None):
+    """Vypocita stav pre vybrany model 1-5. Vracia ("ON"/"OFF"/"", sprava).
+    Zapis do menica uz nerobi — robi ho spolocna cesta Zap/Vyp v solar_service
+    (min/max % z appky, TCP zapis a spatne overenie registra)."""
     cfg = MODELY_CONFIG.get(str(model_id))
     if not cfg:
-        return f"Varovanie: Regulačný model {model_id} nie je konfigurovaný."
+        return "", f"Varovanie: Regulačný model {model_id} nie je konfigurovaný."
 
     avg = stats.get('avg', 80.0) if stats else 80.0
     vynut_on = False
@@ -78,6 +80,4 @@ def spusti_regulacnu_logiku(model_id: str, cena_aktualna: float, stats: dict, so
             vynut_on = False 
 
     stav = "ON" if vynut_on else "OFF"
-    core.write_command(slave_id, stav)
-    
-    return f"[{cfg['label']}] Menič prepnutý na {stav} (Cena: {cena_aktualna:.2f} EUR, SoC: {soc:.0f}%)"
+    return stav, f"[{cfg['label']}] Model -> {stav} (Cena: {cena_aktualna:.2f} EUR, SoC: {soc:.0f}%)"
