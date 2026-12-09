@@ -2512,6 +2512,8 @@
             // Vtedy sa zariadenie NESMIE tváriť offline, aj keď práve neposlalo telemetriu —
             // presne to robilo rozdiel "admin Online / používateľ Offline".
             const boxOnline = data.box_online === true;
+            // DB stlpec status = 'online' -> zelena, aj ked chyba cerstva telemetria
+            const dbStatusOnline = data.db_status_online === true;
             let commOk = data.comm_ok === true || boxOnline;
             // SmartLogger musí aj reálne odpovedať (SN/Modbus). Keď box beží, ale
             // SmartLogger mlčí, zariadenie je OFFLINE — box sám o sebe nestačí.
@@ -2529,6 +2531,7 @@
                 if (!commOk && lastSec !== null) { commOk = Math.abs(lastSec) < COMM_WINDOW_SEC; }
             }
             if (!slOk) commOk = false;   // SmartLogger neodpovedá → offline
+            if (dbStatusOnline) commOk = true;   // DB hovorí online → zelená
             let commText, commColor;
             if (commOk) {
                 if (boxOnline && (lastSec === null || lastSec >= COMM_WINDOW_SEC)) {
@@ -4340,12 +4343,15 @@
                 const nowD = new Date();
                 const pad2n = n => n.toString().padStart(2,'0');
                 const todayStr = nowD.getFullYear() + '-' + pad2n(nowD.getMonth()+1) + '-' + pad2n(nowD.getDate());
-                const curHour = nowD.getHours();
+                // Ceny su po 15 minutach -> ber slot, ktory prave bezi (hodiny aj minuty).
+                const curMin = nowD.getHours() * 60 + nowD.getMinutes();
                 let found = null;
                 for (const p of okte.prices) {
                     const pd = p.day || todayStr;
-                    const ph = parseInt(p.hour) || 0;
-                    if (pd === todayStr && ph <= curHour) found = p; // posledna dostupna hodina dnes
+                    const hm = String(p.hour || '').match(/^(\d{1,2}):(\d{2})/);
+                    if (pd !== todayStr || !hm) continue;
+                    const pMin = parseInt(hm[1], 10) * 60 + parseInt(hm[2], 10);
+                    if (pMin <= curMin) found = p; // posledny slot, ktory uz zacal
                 }
                 if (!found) found = okte.prices.find(p => (p.day || todayStr) === todayStr) || okte.prices[0];
                 if (found && found.price !== undefined && found.price !== null) {
@@ -4442,21 +4448,47 @@
             const dayNamesSk = ['Ne','Po','Ut','St','Št','Pi','So'];
 
             if (hasOkte) {
-                const multiDay = okteData.prices.length > 96 || okteData.range_type === '48h';
+                // PEVNA 48 h OS: 00:00 dnes → 00:00 po zajtrajsku (192 slotov po 15 min).
+                // Os sa uz nestavia len z toho, co vratil server. Ked chybal
+                // zajtrajok, graf mal 24 h; ked cena nemala periodu, vsetky ceny
+                // spadli do jedneho riadku a graf ukazal par bodov.
+                const priceByKey = new Map();
                 okteData.prices.forEach(p => {
-                    let lbl = p.hour;
-                    if (multiDay && p.day) {
-                        if (p.day === todayStr) lbl = p.hour;                       // dnes bez prefixu
-                        else if (p.day === tomorrowStr) lbl = 'Zaj ' + p.hour;      // zajtra
-                        else {
-                            try { const dd = new Date(p.day + 'T00:00:00'); lbl = (dayNamesSk[dd.getDay()] || '') + ' ' + p.hour; } catch(e) {}
-                        }
-                    }
-                    labels.push(lbl);
-                    // REALNE OKTE ceny - 15-min schody (96 period/den)
-                    oktePrices.push(p.price);
-                    predictionLine.push(null);
+                    const day = (p.day || todayStr).substring(0, 10);
+                    const hm = String(p.hour || '');
+                    const m2 = hm.match(/^(\d{1,2}):(\d{2})/);
+                    if (!m2) return;
+                    const hh = parseInt(m2[1], 10), mi = parseInt(m2[2], 10);
+                    if (isNaN(hh) || isNaN(mi)) return;
+                    const per = parseInt(p.period, 10) || (hh * 4 + Math.floor(mi / 15) + 1);
+                    priceByKey.set(day + '|' + per, p.price);
+                    priceByKey.set(day + '|' + pad2n(hh) + ':' + pad2n(mi), p.price);
                 });
+                const gridStart = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate());
+                const okteGrid = [];
+                for (let i = 0; i < 192; i++) {
+                    const gd = new Date(gridStart.getTime() + i * 900000);
+                    const gDay = gd.getFullYear() + '-' + pad2n(gd.getMonth() + 1) + '-' + pad2n(gd.getDate());
+                    const gHour = pad2n(gd.getHours()) + ':' + pad2n(gd.getMinutes());
+                    const gPer = gd.getHours() * 4 + Math.floor(gd.getMinutes() / 15) + 1;
+                    let gVal = priceByKey.has(gDay + '|' + gPer) ? priceByKey.get(gDay + '|' + gPer)
+                            : (priceByKey.has(gDay + '|' + gHour) ? priceByKey.get(gDay + '|' + gHour) : null);
+                    if (gVal === undefined) gVal = null;
+                    okteGrid.push({ day: gDay, hour: gHour, period: gPer, price: gVal });
+                    labels.push((gDay === todayStr ? '' : 'Zaj ') + gHour);
+                    oktePrices.push(gVal);
+                    predictionLine.push(null);
+                }
+                okteData.prices = okteGrid;
+                // Suhrny (priemer, min, max) IBA z tychto 48 h (ziadny vcerajsok)
+                const okteVals = oktePrices.filter(v => v !== null);
+                if (okteVals.length) {
+                    okteData.avg = okteVals.reduce((a, b) => a + b, 0) / okteVals.length;
+                    okteData.min = Math.min.apply(null, okteVals);
+                    okteData.max = Math.max.apply(null, okteVals);
+                } else {
+                    okteData.avg = 0; okteData.min = 0; okteData.max = 0;
+                }
             }
 
             // Map device data onto OKTE timeline (podla dnia + hodiny)

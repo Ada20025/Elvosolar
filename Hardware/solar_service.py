@@ -1033,6 +1033,9 @@ class SolarBackgroundService:
                     prices.append({
                         "day": str(it.get("deliveryDay") or d0)[:10],
                         "hour": "%02d:%02d" % (hh, q * 15),
+                        # Perioda (1-96) musi ist s cenou. Bez nej sa na serveri
+                        # vsetky ceny zlucili na jeden riadok za den.
+                        "period": p,
                         "price": round(float(pr), 2),
                     })
                 except Exception:

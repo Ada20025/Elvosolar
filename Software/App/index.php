@@ -2274,6 +2274,31 @@ if (!function_exists('elvo_okte_cache_dir')) {
     }
 }
 
+if (!function_exists('elvo_okte_normalize_price')) {
+    /**
+     * Cena OKTE z lubovolneho zdroja -> jednotny tvar (day, hour, period, price).
+     * Box (CM5) posiela len day+hour+price BEZ periody. Stary kod potom vsetky
+     * ceny ulozil pod period 0, takze z 96 slotov ostal 1 riadok na den a graf
+     * ukazal len par bodov. Tu sa perioda dopocita z hodiny.
+     */
+    function elvo_okte_normalize_price($p) {
+        if (!is_array($p)) return null;
+        $day = substr((string)($p['day'] ?? ($p['deliveryDay'] ?? '')), 0, 10);
+        if (!preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/', $day)) return null;
+        if (!isset($p['price']) || $p['price'] === null || $p['price'] === '') return null;
+        $period = (int)($p['period'] ?? 0);
+        $hour = (string)($p['hour'] ?? '');
+        if ($period < 1 && preg_match('/^(\d{1,2}):(\d{2})/', $hour, $hm)) {
+            $period = ((int)$hm[1]) * 4 + intdiv((int)$hm[2], 15) + 1;
+        }
+        if ($period < 1 || $period > 96) return null;
+        if (!preg_match('/^\d{1,2}:\d{2}/', $hour)) {
+            $hour = sprintf('%02d:%02d', intdiv($period - 1, 4), (($period - 1) % 4) * 15);
+        }
+        return ['day' => $day, 'hour' => $hour, 'period' => $period, 'price' => (float)$p['price']];
+    }
+}
+
 if (!function_exists('elvo_okte_prices_from_internet')) {
     /**
      * Zalozny zdroj cien: verejne API energy-charts.info pre zonu SK.
@@ -2388,9 +2413,11 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '',
             $elvoCached = json_decode((string)@file_get_contents($elvoCacheFile), true);
             if (!is_array($elvoCached) || empty($elvoCached['prices'])) continue;
             foreach ($elvoCached['prices'] as $elvoP) {
-                $elvoDay = substr((string)($elvoP['day'] ?? ''), 0, 10);
-                if ($elvoDay === '' || $elvoDay < $date_from || $elvoDay > $date_to) continue;
-                $elvoKey = $elvoDay . '|' . (int)($elvoP['period'] ?? 0);
+                $elvoP = elvo_okte_normalize_price($elvoP);
+                if ($elvoP === null) continue;
+                $elvoDay = $elvoP['day'];
+                if ($elvoDay < $date_from || $elvoDay > $date_to) continue;
+                $elvoKey = $elvoDay . '|' . $elvoP['period'];
                 $elvoMerged[$elvoKey] = $elvoP;
             }
         }
@@ -2547,11 +2574,12 @@ if (!function_exists('elvo_okte_merge_result')) {
         $merged = [];
         foreach ([$base, $extra] as $src) {
             if (!is_array($src) || empty($src['prices']) || !is_array($src['prices'])) continue;
-            foreach ($src['prices'] as $p) {
-                $day = substr((string)($p['day'] ?? ''), 0, 10);
-                if ($day === '' || $day < $date_from || $day > $date_to) continue;
-                if (!isset($p['price']) || $p['price'] === null) continue;
-                $merged[$day . '|' . (int)($p['period'] ?? 0)] = $p;
+            foreach ($src['prices'] as $srcPrice) {
+                $p = elvo_okte_normalize_price($srcPrice);
+                if ($p === null) continue;
+                $day = $p['day'];
+                if ($day < $date_from || $day > $date_to) continue;
+                $merged[$day . '|' . $p['period']] = $p;
             }
         }
         if (empty($merged)) return is_array($base) ? $base : $extra;
@@ -3975,6 +4003,9 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         }
     }
 
+    // DB stlpec status je nastaveny pravda: ked je 'online', karta musi byt zelena.
+    $elvoDbOnline = (strtolower(trim((string)($device['status'] ?? ''))) === 'online');
+
     send_json([
         // REALNE DATA IBA - ziadne fake fallbacky (3840/84 boli fake)
         'total_live_power' => $latest ? (float)$latest['power_ac'] : 0,
@@ -4024,14 +4055,16 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         'smartlogger_ip' => $device['smartlogger_ip'] ?? '',
         // Online = box sa ozýva AJ SmartLogger odpovedá. Stlpec status sa uz
         // NEPOUZIVA ako fallback — prave to robilo "v DB offline, na webe online".
-        'is_online' => ($elvoCommOk && $elvoSlOk),
+        'is_online' => (($elvoCommOk && $elvoSlOk) || $elvoDbOnline),
+        // DB status = 'online' -> dashboard ukaze zelenu (zdroj pravdy z DB)
+        'db_status_online' => $elvoDbOnline,
         'has_smart_meter' => (bool)($device['has_smart_meter'] ?? false),
         // stav svetla z DB
         'led_on' => is_array($ledState) ? (bool)($ledState['on'] ?? false) : null,
         'led_brightness' => is_array($ledState) && isset($ledState['brightness']) ? intval($ledState['brightness']) : null,
         // odpovedalo za posledných 15 min?
         'last_telemetry_at' => $latest ? $latest['timestamp'] : null,
-        'comm_ok' => ($elvoCommOk && $elvoSlOk),
+        'comm_ok' => (($elvoCommOk && $elvoSlOk) || $elvoDbOnline),
         'box_online' => $elvoBoxOnline,
         'box_last_seen_sec' => $elvoBoxAgeSec,
         'last_comm_sec' => $elvoComm['age'],
@@ -4049,7 +4082,10 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
                 // Rozsah grafu: 48 h alebo 324 h (13,5 dňa) — podľa prepínača v dashboarde
                 $oHours = (int)($_GET['okte_hours'] ?? 48);
                 if ($oHours !== 324) $oHours = 48;
-                $oFrom = ($oHours === 324) ? date('Y-m-d', strtotime('-13 days')) : date('Y-m-d', strtotime('-1 day'));
+                // 48 h = 00:00 dnes → 00:00 po zajtrajsku (dnes + zajtra).
+                // Predtym sa bral aj vcerajsok, takze okno malo 72 h a priemer
+                // aj os boli posunute.
+                $oFrom = ($oHours === 324) ? date('Y-m-d', strtotime('-13 days')) : date('Y-m-d');
                 $oTo = date('Y-m-d', strtotime('+1 day'));
                 $o = fetch_okte_prices($oFrom, $oTo, '', false); // cache-only: nikdy necaka na internet
                 if (empty($o['prices'])) {
