@@ -1709,13 +1709,9 @@
                         <div id="invertersList">
                             <div style="text-align:center;padding:16px;color:var(--text-muted);font-size:11px;">Načítavam...</div>
                         </div>
-                        <div id="busFooterStats" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;border-top:1px solid rgba(255,255,255,0.05);padding-top:10px;font-size:10px;color:var(--text-secondary);">
-                            <div style="display:flex;flex-direction:column;gap:2px;">
-                                <span>Latencia:</span>
-                                <strong class="font-mono" style="color:var(--text-primary);" id="busLatency">-- ms</strong>
-                            </div>
+                        <div id="busFooterStats" style="display:flex;justify-content:flex-end;gap:10px;border-top:1px solid rgba(255,255,255,0.05);padding-top:10px;font-size:10px;color:var(--text-secondary);">
                             <div style="display:flex;flex-direction:column;gap:2px;text-align:right;">
-                                <span>Výroba:</span>
+                                <span>Celková výroba:</span>
                                 <strong class="font-mono" style="color:var(--accent-battery);" id="dailyProduction">0.0 kWh</strong>
                             </div>
                         </div>
@@ -2710,8 +2706,6 @@
                 busStatus.textContent = commOk ? (connTcp ? 'MODBUS TCP OK' : 'RS485 OK') : 'NO COMM';
                 busStatus.style.color = commOk ? 'var(--accent-battery)' : '#ef4444';
             }
-            const realLatency = (commOk && data.latency_ms !== undefined && data.latency_ms !== null) ? (data.latency_ms + ' ms') : '0 ms';
-            if (busLatency) busLatency.textContent = realLatency;
             // Jednotny zdroj: rovnaky prah (hasReal = CM5 poslal telemetriu) ako v detailoch karty,
             // inak by horné KPI ukazovali čísla a tento riadok inú hodnotu (alebo naopak)
             if (dailyProd) dailyProd.textContent = totalKwh !== null ? totalKwh.toFixed(1) + ' kWh' : '– kWh';
