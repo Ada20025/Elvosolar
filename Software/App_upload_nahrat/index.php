@@ -5443,6 +5443,41 @@ elseif ($path === '/device-logout' && $method === 'GET') {
 }
 
 // =============================================================================
+// Najdenie uctu zakaznika podla e-mailu.
+// Preco: hladanie typu "WHERE email = ?" alebo "LOWER(email) = ?" zlyhalo,
+// ked mal ucet v DB medzery alebo iny zapis (napr. Gmail bodky a +popisok).
+// Potom setup pisal "ucet neexistuje", hoci zakaznik sa normalne prihlasil.
+if (!function_exists('elvo_find_user_by_email')) {
+    function elvo_find_user_by_email($pdo, $email) {
+        $email = strtolower(trim((string)$email));
+        if ($email === '') return false;
+        // 1) presna zhoda bez ohladu na velkost pismen a medzery
+        $st = $pdo->prepare("SELECT id, username, email FROM users WHERE LOWER(TRIM(email)) = ? LIMIT 1");
+        $st->execute([$email]);
+        $row = $st->fetch();
+        if ($row) return $row;
+        // 2) niektore ucty maju e-mail ulozeny v mene
+        $st = $pdo->prepare("SELECT id, username, email FROM users WHERE LOWER(TRIM(username)) = ? LIMIT 1");
+        $st->execute([$email]);
+        $row = $st->fetch();
+        if ($row) return $row;
+        // 3) Gmail ignoruje bodky a +popisok -> porovnaj aj takto
+        $norm = function ($s) {
+            $s = strtolower(trim((string)$s));
+            if (!preg_match('/^([^@]+)@(gmail|googlemail)\.com$/', $s, $m)) return $s;
+            $local = str_replace('.', '', $m[1]);
+            $plus = strpos($local, '+');
+            if ($plus !== false) $local = substr($local, 0, $plus);
+            return $local . '@gmail.com';
+        };
+        $want = $norm($email);
+        foreach ($pdo->query("SELECT id, username, email FROM users")->fetchAll() as $r) {
+            if ($norm($r['email'] ?? '') === $want) return $r;
+        }
+        return false;
+    }
+}
+
 // HESLO Z E-MAILU PRE VLASTNIKA ZARIADENIA (krok 4 wizardu)
 // Instalater zada e-mail zakaznika -> server posle jednorazove heslo (kod).
 // Zakaznik ho nadiktuje instalaterovi a ten ho potvrdi -> zariadenie patri jemu.
@@ -5458,13 +5493,18 @@ elseif ($path === '/api/setup/send-owner-password' && $method === 'POST') {
         send_json(['status' => 'error', 'message' => 'Zadaj platny e-mail zakaznika.'], 400);
     }
     try {
-        $stSp = $pdo->prepare("SELECT id, username, email FROM users WHERE LOWER(email) = ? LIMIT 1");
-        $stSp->execute([$elvoSpEmail]);
-        $rowSp = $stSp->fetch();
+        $rowSp = elvo_find_user_by_email($pdo, $elvoSpEmail);
     } catch (Throwable $eSp) {
-        $rowSp = false;
+        // Chyba DB sa nesmie tvarit ako "ucet neexistuje".
+        error_log('[SETUP] hladanie uctu zlyhalo (' . $elvoSpEmail . '): ' . $eSp->getMessage());
+        send_json([
+            'status' => 'error',
+            'exists' => null,
+            'message' => 'Databaza uctov neodpovedala (' . $eSp->getMessage() . '). Skus to znova.',
+        ], 500);
     }
     if (!$rowSp) {
+        error_log('[SETUP] ucet sa nenasiel: ' . $elvoSpEmail);
         send_json([
             'status' => 'error',
             'exists' => false,
@@ -5480,9 +5520,32 @@ elseif ($path === '/api/setup/send-owner-password' && $method === 'POST') {
         . '<p>instalater prave nastavuje vase zariadenie ElvoControll a potrebuje potvrdenie, ze zariadenie patri vasmu uctu.</p>'
         . '<p>Vase jednorazove heslo (kod): <strong style="font-size:22px;letter-spacing:4px;">' . $elvoSpCode . '</strong></p>'
         . '<p>Kod plati 15 minut. Nadiktujte ho instalaterovi - on ho zada do setupu.</p>';
-    // mail_helper sa v tejto vetve nikdy nenacital -> send_elvo_email() padol na
-    // fatal error a prehliadac dostal prazdnu odpoved ("Heslo sa nepodarilo odoslat.").
-    require_once __DIR__ . '/mail_helper.php';
+    // Ked mail_helper chyba alebo sa neda nacitat, request skonci prazdnou
+    // odpovedou (HTTP 200 bez JSON) a prehliadac ukaze "server vratil HTTP 200".
+    // Preto to overime a vratime jasnu chybu.
+    if (!is_file(__DIR__ . '/mail_helper.php')) {
+        send_json([
+            'status' => 'error',
+            'mail_sent' => false,
+            'message' => 'Na hostingu chyba subor mail_helper.php. Nahraj ho do appky.',
+        ], 500);
+    }
+    try {
+        require_once __DIR__ . '/mail_helper.php';
+    } catch (Throwable $eL) {
+        send_json([
+            'status' => 'error',
+            'mail_sent' => false,
+            'message' => 'Subor mail_helper.php sa nedá načítať: ' . $eL->getMessage(),
+        ], 500);
+    }
+    if (!function_exists('send_elvo_email')) {
+        send_json([
+            'status' => 'error',
+            'mail_sent' => false,
+            'message' => 'Na hostingu chyba funkcia send_elvo_email (mail_helper.php).',
+        ], 500);
+    }
     try {
         $elvoSpSent = send_elvo_email($rowSp['email'], 'Heslo pre nastavenie zariadenia: ' . $elvoSpCode . ' | ElvoControll', 'Potvrdenie vlastnika zariadenia', $elvoSpBody, '#0891b2');
     } catch (Throwable $eSpMail) {
@@ -5546,11 +5609,14 @@ elseif ($path === '/api/setup/check-owner' && $method === 'POST') {
         send_json(['status' => 'error', 'exists' => false, 'message' => 'Zadaj platný e-mail (napr. zakaznik@firma.sk).'], 400);
     }
     try {
-        $stChk = $pdo->prepare("SELECT id, username, email FROM users WHERE LOWER(email) = ? LIMIT 1");
-        $stChk->execute([$elvoChkEmail]);
-        $rowChk = $stChk->fetch();
+        $rowChk = elvo_find_user_by_email($pdo, $elvoChkEmail);
     } catch (Throwable $eChk) {
-        $rowChk = false;
+        error_log('[SETUP] kontrola uctu zlyhala (' . $elvoChkEmail . '): ' . $eChk->getMessage());
+        send_json([
+            'status' => 'error',
+            'exists' => null,
+            'message' => 'Databaza uctov neodpovedala (' . $eChk->getMessage() . '). Skus to znova.',
+        ], 500);
     }
     if (!$rowChk) {
         send_json([
@@ -5577,9 +5643,7 @@ elseif ($path === '/api/user/claim-device' && $method === 'POST') {
     // owner_email z CM5 (platí pre presne tento účet)
     if (!empty($data['owner_email']) && ($elvoIsSetupCall || !$user_id)) {
         try {
-            $stO = $pdo->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
-            $stO->execute([trim($data['owner_email'])]);
-            $rowO = $stO->fetch();
+            $rowO = elvo_find_user_by_email($pdo, $data['owner_email']);
             if ($rowO) { $user_id = intval($rowO['id']); }
             else {
                 // vlastník bez účtu → chybová hláška

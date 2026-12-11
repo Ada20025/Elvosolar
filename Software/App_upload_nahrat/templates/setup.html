@@ -2089,9 +2089,11 @@
                 }
                 let why = (d.message || d.error || '').toString().trim();
                 if (!why) {
-                    why = 'server vrátil HTTP ' + r.status +
-                          (r.status >= 500 ? ' — chyba na strane hostingu, pozri error log' : '') +
-                          '. Skús to znova o chvíľu.';
+                    // Ukaz presne, co server vratil. Inak sa chyba hada naslepo.
+                    const short = (raw || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+                    why = 'server vrátil HTTP ' + r.status + ' a odpoveď nie je JSON.' +
+                          (short ? ' Odpoveď: ' + short
+                                 : ' Odpoveď je prázdna — chyba v PHP na hostingu (pozri error log).');
                 }
                 setOwnerPwStatus('err', '✕ ' + why);
                 return false;
