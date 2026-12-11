@@ -809,8 +809,13 @@ class SolarBackgroundService:
         fw_val = ''
         try:
             now_ts = time.time()
-            if now_ts - getattr(self, '_fw_read_ts', 0) > 300:
-                self._fw_read_ts = now_ts
+            # Model citame kazdych 5 min. SN ale skusame KAZDY poll, kym ho raz
+            # nemame — inak po jednom zlyhani cakame 5 min a karta ostane bez SN.
+            _fw_due = (now_ts - getattr(self, '_fw_read_ts', 0) > 300)
+            _sn_missing = not getattr(self, '_sn_cache', '')
+            if _fw_due or _sn_missing:
+                if _fw_due:
+                    self._fw_read_ts = now_ts
                 info = []
                 # Modbus unit, ktory REALNE odpoveda (pri SmartLoggere to byva 0).
                 # Predtym sa SN aj model citany len na slave_id z DB (napr. 205)
@@ -823,25 +828,34 @@ class SolarBackgroundService:
                         continue
                     if _u not in _sn_units:
                         _sn_units.append(_u)
-                try:
+
+                def _read_reg(_unit, _reg, _count):
+                    # Po chybe SmartLogger zavrie TCP socket. Citanie s mrtvym
+                    # socketom vraci None a bez reconnectu zlyha aj dalsi unit —
+                    # tak sa SN nikdy neprecitalo. Preto reconnect pred kazdym pokusom.
+                    _c = self.tcp_connections.get(str(device_id)) or {}
+                    if not _c.get('sock'):
+                        if not self.tcp_connect(device_id, tcp_ip, tcp_port):
+                            return None
+                    try:
+                        return self.tcp_read_holding_registers(device_id, _unit, _reg, _count)
+                    except Exception:
+                        return None
+
+                if _fw_due:
                     for _mu in _sn_units:
-                        mid = self.tcp_read_holding_registers(device_id, _mu, 30070, 2)
+                        mid = _read_reg(_mu, 30070, 2)
                         if mid and len(mid) >= 2:
                             model_id = (mid[0] << 16) | mid[1]
                             if 10000 <= model_id <= 9999999:
                                 info.append("Model %d" % model_id)
                                 break
-                except Exception:
-                    pass
                 # ESN SmartLoggera: 40713 (10 registrov, STR) — podľa bodového listu.
                 # Fallback 30000 (10 registrov) pre staršie firmvéry.
                 sl_sn = ''
                 for _sn_unit in _sn_units:
                     for _sn_reg in (40713, 30000):
-                        try:
-                            sn = self.tcp_read_holding_registers(device_id, _sn_unit, _sn_reg, 10)
-                        except Exception:
-                            sn = None
+                        sn = _read_reg(_sn_unit, _sn_reg, 10)
                         if not sn:
                             continue
                         chars = []
@@ -860,11 +874,17 @@ class SolarBackgroundService:
                     self._sn_cache = sl_sn
                     self._sn_ok_ts = time.time()
                     info.append("SN " + sl_sn)
+                    self.log_to_terminal(f"[TCP] SN SmartLoggera: {sl_sn} (unit {_sn_unit}, reg {_sn_reg})")
                     # SN SmartLoggera hned do DB — karta v appke ho tak vidi aj bez telemetrie
                     try:
                         db_execute("UPDATE devices SET smartlogger_sn = ? WHERE id = ?", (sl_sn, device_id))
-                    except Exception:
-                        pass
+                    except Exception as _e_sn_db:
+                        self.log_to_terminal(f"[TCP] SN sa nepodarilo uložiť do DB: {_e_sn_db}")
+                elif _fw_due:
+                    self.log_to_terminal(
+                        f"[TCP] SN SmartLoggera sa nepodarilo prečítať "
+                        f"(units {_sn_units}, reg 40713/30000) — skúšam ďalej"
+                    )
                 if info:
                     self._fw_cache = " ".join(info)
             fw_val = getattr(self, '_fw_cache', '') or ''

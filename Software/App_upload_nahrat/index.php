@@ -4437,9 +4437,29 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                     elvo_set_setting($pdo, $evalKey, (string)time());
                     // Odpoveda SmartLogger? Uloz pre web — karta musi ukazat OFFLINE,
                     // ked logger mlci, aj ked box bezi.
+                    $slOkNow = ($slOkRaw ? true : false);
                     elvo_set_setting($pdo, 'sl_ok_' . $pollDevId,
-                        json_encode(['ok' => ($slOkRaw ? true : false), 'at' => time()]));
-                    eval_device_alerts($pdo, [$pollDevId], true, [$pollDevId => ($slOkRaw ? true : false)]);
+                        json_encode(['ok' => $slOkNow, 'at' => time()]));
+                    // DB status zapiseme z tej istej informacie, ktoru pouziva web.
+                    // OFF akceptujeme az po 2 min suvisleho vypadku — jedna
+                    // neuspesna odpoved nesmie prebliknut kartu na offline.
+                    try {
+                        $failKey = 'sl_fail_since_' . $pollDevId;
+                        if ($slOkNow) {
+                            $pdo->prepare("UPDATE devices SET status = 'online' WHERE id = ?")
+                                ->execute([$pollDevId]);
+                            elvo_set_setting($pdo, $failKey, '0');
+                        } else {
+                            $failSince = (int)(elvo_get_setting($pdo, $failKey) ?: 0);
+                            if ($failSince <= 0) {
+                                elvo_set_setting($pdo, $failKey, (string)time());
+                            } elseif (time() - $failSince >= 120) {
+                                $pdo->prepare("UPDATE devices SET status = 'offline' WHERE id = ?")
+                                    ->execute([$pollDevId]);
+                            }
+                        }
+                    } catch (Throwable $eSt) { /* poll nesmie zlyhat kvoli statusu */ }
+                    eval_device_alerts($pdo, [$pollDevId], true, [$pollDevId => $slOkNow]);
                 }
             }
         }
@@ -4811,8 +4831,11 @@ elseif ($path === '/api/cloud/sync-telemetry' && $method === 'POST') {
                 floatval($data['grid_import_w'] ?? 0),
                 $ts
             ]);
-            // devices: status online + posledné hodnoty
-            $updParts = ["status = 'online'", "last_seen = NOW()"];
+            // devices: posledné hodnoty. Status tu NEMENÍME — telemetria chodí
+            // každých 30 s a prepisovala 'offline' z pollu späť na 'online',
+            // preto karta blikala online/offline každých 30 s.
+            // Stav riadi /api/cm5/poll podľa smartlogger_ok (s potvrdením 2 min).
+            $updParts = ["last_seen = NOW()"];
             $updVals = [];
             if ($devHasSoc) { $updParts[] = "battery_soc = ?"; $updVals[] = floatval($data['battery_soc'] ?? 0); }
             if ($devHasFve) { $updParts[] = "fve_power_w = ?"; $updVals[] = floatval($data['power_ac'] ?? 0); }
