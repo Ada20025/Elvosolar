@@ -790,6 +790,9 @@ class SolarBackgroundService:
             else:
                 power_val = float(read_p[0]) / 100.0
             temp_val = 34.0
+            # Kazde uspesne citanie = dokaz, ze SmartLogger odpoveda. Poll (5 s)
+            # posiela tento cas do cloudu, takze karta sa zmeni do par sekund.
+            self._sn_ok_ts = time.time()
             status_msg = f"SmartLogger online ({conn['ip']})"
         else:
             status_msg = f"SmartLogger neodpovedá ({conn['ip']}:{conn['port']})"

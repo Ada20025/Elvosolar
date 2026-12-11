@@ -4069,9 +4069,15 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
     if ($elvoSlPollRaw) {
         $elvoSlPollJson = json_decode((string)$elvoSlPollRaw, true);
         if (is_array($elvoSlPollJson) && isset($elvoSlPollJson['ok'])
-            && (time() - (int)($elvoSlPollJson['at'] ?? 0)) < 900) {
+            && (time() - (int)($elvoSlPollJson['at'] ?? 0)) < 120) {
             $elvoSlOk = (bool)$elvoSlPollJson['ok'];
         }
+    }
+    // Poll (5 s) je cerstvejsi ako telemetria (30 s). Ked hovori, ze SmartLogger
+    // odpoveda, karta nesmie ukazovat staru hlasku "SmartLogger nedostupny".
+    $elvoStatusMsg = $latest ? (string)($latest['status_msg'] ?? '') : '';
+    if ($elvoSlOk && stripos($elvoStatusMsg, 'smartlogger') !== false) {
+        $elvoStatusMsg = 'SmartLogger online';
     }
 
     // SN SmartLoggera (NIE SN CM5): box posiela ESN z registra 40713,
@@ -4201,7 +4207,7 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         // Firmware verzia (z Modbus — ak CM5 posiela)
         'fw_version' => $device['fw_version'] ?? '',
         // stav zariadenia (status_msg z CM5)
-        'status_msg' => $latest ? (string)($latest['status_msg'] ?? '') : '',
+        'status_msg' => $elvoStatusMsg,
         // OKTE ceny pre graf — dashboard si ich vyžiada cez ?okte=1 (raz za 60 s).
         // Samostatný /api/okte/prices je chránený sessionou a v prehliadači môže
         // zlyhať ("Neautorizovaný"), čím z grafu zmizla čiara OKTE aj jej priemer.
@@ -4458,19 +4464,15 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
             $dIdStmt->execute([$serial]);
             $pollDevId = (int)$dIdStmt->fetchColumn();
             if ($pollDevId > 0) {
-                $evalKey = 'sl_eval_' . $pollDevId;
-                $evalAt = (int)(elvo_get_setting($pdo, $evalKey) ?: 0);
-                if (time() - $evalAt >= 60) {
-                    elvo_set_setting($pdo, $evalKey, (string)time());
-                    // Odpoveda SmartLogger? Uloz pre web — karta musi ukazat OFFLINE,
-                    // ked logger mlci, aj ked box bezi.
-                    $slOkNow = ($slOkRaw ? true : false);
-                    elvo_set_setting($pdo, 'sl_ok_' . $pollDevId,
-                        json_encode(['ok' => $slOkNow, 'at' => time()]));
-                    // DB status zapiseme z tej istej informacie, ktoru pouziva web.
-                    // OFF akceptujeme az po 2 min suvisleho vypadku — jedna
-                    // neuspesna odpoved nesmie prebliknut kartu na offline.
-                    try {
+                // Stav SmartLogera zapisujeme PRI KAZDOM polle (5 s), nie raz za minutu.
+                // Predtym mohla karta ostat OFFLINE az 60 s po tom, co logger uz odpovedal.
+                $slOkNow = ($slOkRaw ? true : false);
+                elvo_set_setting($pdo, 'sl_ok_' . $pollDevId,
+                    json_encode(['ok' => $slOkNow, 'at' => time()]));
+                // DB status zapiseme z tej istej informacie, ktoru pouziva web.
+                // OFF akceptujeme az po 2 min suvisleho vypadku — jedna
+                // neuspesna odpoved nesmie prebliknut kartu na offline.
+                try {
                         $failKey = 'sl_fail_since_' . $pollDevId;
                         if ($slOkNow) {
                             $pdo->prepare("UPDATE devices SET status = 'online' WHERE id = ?")
@@ -4485,7 +4487,12 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                                     ->execute([$pollDevId]);
                             }
                         }
-                    } catch (Throwable $eSt) { /* poll nesmie zlyhat kvoli statusu */ }
+                } catch (Throwable $eSt) { /* poll nesmie zlyhat kvoli statusu */ }
+                // Notifikacie (mail/push) stacia raz za minutu.
+                $evalKey = 'sl_eval_' . $pollDevId;
+                $evalAt = (int)(elvo_get_setting($pdo, $evalKey) ?: 0);
+                if (time() - $evalAt >= 60) {
+                    elvo_set_setting($pdo, $evalKey, (string)time());
                     eval_device_alerts($pdo, [$pollDevId], true, [$pollDevId => $slOkNow]);
                 }
             }
