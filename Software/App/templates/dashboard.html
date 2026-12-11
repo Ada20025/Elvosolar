@@ -2480,7 +2480,6 @@
             const container = document.getElementById('invertersList');
             if (!container) return;
             const busStatus = document.getElementById('busStatus');
-            const busLatency = document.getElementById('busLatency');
             const dailyProd = document.getElementById('dailyProduction');
             const titleEl = document.getElementById('invertersTitle');
 
@@ -2709,7 +2708,7 @@
             // Jednotny zdroj: rovnaky prah (hasReal = CM5 poslal telemetriu) ako v detailoch karty,
             // inak by horné KPI ukazovali čísla a tento riadok inú hodnotu (alebo naopak)
             if (dailyProd) dailyProd.textContent = totalKwh !== null ? totalKwh.toFixed(1) + ' kWh' : '– kWh';
-            // Skry citacky (Latencia/Vyroba) ked je zariadenie offline
+            // Skry riadok s vyrobou, ked je zariadenie offline
             const footerStats = document.getElementById('busFooterStats');
             if (footerStats) footerStats.style.display = isOnline ? 'grid' : 'none';
 
