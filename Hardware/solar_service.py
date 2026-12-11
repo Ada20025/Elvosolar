@@ -906,10 +906,20 @@ class SolarBackgroundService:
             # 40515 je U16, gain 10 -> %
             soc_val = float(read_soc[0]) / 10.0
         
-        # Citaj pripojene striedace zo SmartLoggera (slave ID 1-32)
+        # Citaj pripojene striedace zo SmartLoggera.
+        # POZOR: sken 32 adries pri 5 s timeoute blokoval cyklus aj 50 s a data
+        # zostarli -> fail-safe zapol 100 % bez poruchy. Preto max 8 a stop po
+        # 3 prazdnych odpovediach za sebou.
         inverters = []
-        for sid in range(1, 33):
+        _empty_hits = 0
+        for sid in range(1, 9):
             data_val = self.tcp_read_holding_registers(device_id, sid, 40525, 2)
+            if not data_val:
+                _empty_hits += 1
+                if _empty_hits >= 3:
+                    break
+                continue
+            _empty_hits = 0
             if data_val and (data_val[0] > 0 or (len(data_val) > 1 and data_val[1] > 0)):
                 if len(data_val) >= 2:
                     raw = (data_val[0] << 16) | data_val[1]
@@ -1986,12 +1996,14 @@ class SolarBackgroundService:
             devices_rows = db_execute("SELECT id, slave_id, brand_id, category_id, model_id, connection_type FROM devices")
             any_device = len(devices_rows) > 0
             comm_ok_any = False
-            # Cerstvost dat: poll ide kazdych 30 s, takze data starsie ako 45 s
-            # znamenaju realny vypadok komunikacie (nielen cakanie na dalsi poll).
+            # Cerstvost dat: jeden cyklus moze trvat aj 50 s (citanie SN, sken
+            # striedacov, zapis). Preto 45 s bolo primalo — fail-safe zbytocne
+            # zapinal 100 % medzi dvoma normalnymi meraniami. 120 s = 3 cykly
+            # rezerva; realny vypadok sa stale odhali.
             try:
-                _fresh_s = max(45.0, float(self._poll_interval_s()) * 1.5)
+                _fresh_s = max(120.0, float(self._poll_interval_s()) * 3.0)
             except Exception:
-                _fresh_s = 45.0
+                _fresh_s = 120.0
             # Komunikacia OK = aspon jedno zariadenie ma cerstve live data so spravou o uspechu
             for sid, item in (self.live_data or {}).items():
                 msg = str(item.get('status_msg', ''))

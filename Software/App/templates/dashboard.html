@@ -1612,8 +1612,8 @@
                         </div>
 
                         <div class="metric-card" style="--line-color: var(--accent-grid);">
-                            <span class="metric-label-styled"><i data-lucide="activity" style="width:12px;height:12px;color:var(--accent-grid);"></i> Odber zo Siete <i data-lucide="info" style="width:10px;height:10px;color:var(--text-muted);cursor:help;" title="Odber zo siete. Pre presný údaj pripoj Smart Meter."></i></span>
-                            <span class="metric-value-styled text-grid" id="dashConsumption">— W</span>
+                            <span class="metric-label-styled"><i data-lucide="trending-up" style="width:12px;height:12px;color:var(--accent-solar);"></i> Dnes vyrobené <i data-lucide="info" style="width:10px;height:10px;color:var(--text-muted);cursor:help;" title="Súčet skutočných meraní výkonu FVE od 00:00. Odber zo siete sa neukazuje — bez Smart Metera by to bol len odhad."></i></span>
+                            <span class="metric-value-styled text-solar" id="dashConsumption">— kWh</span>
                             <div class="metric-indicator-bar">
                                 <div id="dashConsumptionBar" class="metric-bar-fill"></div>
                             </div>
@@ -3304,10 +3304,11 @@
                     : (lkPower !== null ? `${Math.round(lkPower)} W` : '— W');
                 if (elSoc) elSoc.innerText = (hasReal && socPct !== null) ? `${Math.round(socPct)}%`
                     : (lkSoc !== null ? `${Math.round(lkSoc)}%` : '— %');
-                // Odber zo siete: presne udaje z meteru/bilancie - bez odhadov.
-                // Bez cerstvej telemetrie odber NEVIEME -> '—', nie falošna nula.
-                const consShown = hasReal ? num(data.consumption) : null;
-                if (elCons) elCons.innerText = (consShown !== null) ? `${Math.round(consShown)} W` : '— W';
+                // Dnes vyrobene = sucet realnych merani vykonu FVE od 00:00.
+                // Odber zo siete (800 W) sa tu NEPISE — bez Smart Metera to bol
+                // len odhad, nie meranie.
+                const todayKwh = hasReal ? num(data.today_kwh) : null;
+                if (elCons) elCons.innerText = (todayKwh !== null) ? `${todayKwh.toFixed(2)} kWh` : '— kWh';
                 // Celkova uspora je kumulativna hodnota ulozena v zariadeni (devices) —
                 // nezávisí od telemetrie, tak ju ukaz vzdy, ked ju DB ma.
                 if (elSaved) elSaved.innerText = (savedEur !== null) ? `${savedEur.toFixed(2)} €` : '— €';
@@ -3441,7 +3442,8 @@
                 if (powerBarEl) powerBarEl.style.width = ((hasReal && powerW !== null) || lkPower !== null)
                     ? `${Math.min(100, Math.round(((hasReal && powerW !== null) ? powerW : lkPower) / 60))}%` : '0%';
                 const consBarEl = document.getElementById('dashConsumptionBar');
-                if (consBarEl) consBarEl.style.width = (consShown !== null) ? `${Math.min(100, Math.round(consShown / 60))}%` : '0%';
+                // kWh nema pevny strop — pruh nechame prazdny, nech nic nepredstiera.
+                if (consBarEl) consBarEl.style.width = '0%';
 
                 // Grid status (powerSourceStatus removed from UI)
 

@@ -4107,12 +4107,39 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
     // DB stlpec status je nastaveny pravda: ked je 'online', karta musi byt zelena.
     $elvoDbOnline = (strtolower(trim((string)($device['status'] ?? ''))) === 'online');
 
+    // Dnes vyrobene: sucet REALNYCH merani vykonu FVE od 00:00 (W -> kWh).
+    // Bez Smart Metera je odber zo siete len odhad (800 W), preto ho karta
+    // neukazuje — ukazuje skutocnu vyrobu.
+    $elvoTodayKwh = null;
+    try {
+        $stmtD = $pdo->prepare("SELECT timestamp, power_ac FROM telemetry WHERE device_id = ? AND timestamp >= ? ORDER BY id ASC");
+        $stmtD->execute([$device_id, date('Y-m-d 00:00:00')]);
+        $rowsD = $stmtD->fetchAll();
+        if ($rowsD) {
+            $prevTs = null; $wh = 0.0;
+            foreach ($rowsD as $rD) {
+                $tsD = strtotime((string)$rD['timestamp']);
+                if (!$tsD) continue;
+                $pD = (float)$rD['power_ac'];
+                if ($prevTs !== null) {
+                    $dtD = $tsD - $prevTs;
+                    // Medzera > 5 min sa nerata (radsej menej ako vymyslene kWh)
+                    if ($dtD > 0 && $dtD <= 300) $wh += $pD * $dtD / 3600.0;
+                }
+                $prevTs = $tsD;
+            }
+            $elvoTodayKwh = round($wh / 1000.0, 2);
+        }
+    } catch (Throwable $eToday) { /* starsia schema — karta ostane bez cisla */ }
+
     send_json([
         // REALNE DATA IBA - ziadne fake fallbacky (3840/84 boli fake)
         'total_live_power' => $latest ? (float)$latest['power_ac'] : 0,
         'avg_live_soc' => $latest ? (float)$latest['battery_soc'] : 0,
         // null = výroba nikdy nenahlásená
         'total_kwh' => (isset($device['total_kwh']) && $device['total_kwh'] !== '' && $device['total_kwh'] !== null) ? (float)$device['total_kwh'] : null,
+        // Dnes vyrobene z realnych merani (null = dnes este ziadne data)
+        'today_kwh' => $elvoTodayKwh,
         'total_saved_eur' => (float)($device['total_saved_eur'] ?? 0),
         'temp' => $latest ? (float)$latest['temp'] : 0,
         'inverter_temp' => $latest ? (float)$latest['temp'] : 0,
