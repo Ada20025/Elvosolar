@@ -1767,10 +1767,22 @@ class SolarBackgroundService:
                                         self.log_to_terminal(
                                             f"[OVERENIE] ⚠️ register {tcp_addr} sa po zapise neda precitat"
                                         )
-                                    self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: vykon nastaveny na {power_pct}%{_rb_txt} (rezim {self.manual_override})")
-                                    self.last_power_write = {'ok': True, 'pct': power_pct,
-                                                             'verified': _rb_ok,
-                                                             'msg': f"{tcp_ip}: {power_pct}%{_rb_txt}"}
+                                    if _rb_ok is False:
+                                        # SmartLogger zapis prijal, ale hned vratil inu hodnotu.
+                                        # Nesmieme hlasit uspech - inak log a appka lamu.
+                                        self.log_to_terminal(
+                                            f"[TCP WRITE] SmartLogger {tcp_ip}: zapis NEPREVZATY - "
+                                            f"pozadovane {power_pct}%, SmartLogger drzi {_rb_pct}% "
+                                            f"(reg {tcp_addr}, rezim {self.manual_override})"
+                                        )
+                                        self.last_power_write = {'ok': False, 'pct': power_pct,
+                                                                 'verified': False,
+                                                                 'msg': f"{tcp_ip}: neprevzate, register {_rb_pct:+.1f}%"}
+                                    else:
+                                        self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: vykon nastaveny na {power_pct}%{_rb_txt} (rezim {self.manual_override})")
+                                        self.last_power_write = {'ok': True, 'pct': power_pct,
+                                                                 'verified': _rb_ok,
+                                                                 'msg': f"{tcp_ip}: {power_pct}%{_rb_txt}"}
                                 else:
                                     self.log_to_terminal(f"[TCP WRITE] SmartLogger {tcp_ip}: zapis ZLYHAL (reg {tcp_addr}, unit {tcp_unit}, hodnota {reg_val})")
                                     self.last_power_write = {'ok': False, 'pct': power_pct,
