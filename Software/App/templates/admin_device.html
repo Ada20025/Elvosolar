@@ -548,16 +548,39 @@
             return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
         }
 
+        // Body pribudaju od prveho po posledny — ciara rastie zľava doprava.
+        function elvoRevealSeries(chart, targets, ms) {
+            try {
+                const n = targets.length;
+                if (!n) { chart.update('none'); return; }
+                const dur = ms || 900;
+                const start = performance.now();
+                chart.data.datasets[0].data = targets.map(() => null);
+                function step(now) {
+                    const p = Math.min(1, (now - start) / dur);
+                    const e = 1 - Math.pow(1 - p, 3);
+                    const count = Math.round(e * n);
+                    chart.data.datasets[0].data = targets.map((v, i) => (i < count ? v : null));
+                    chart.update('none');
+                    if (p < 1) requestAnimationFrame(step);
+                }
+                requestAnimationFrame(step);
+            } catch (e) {}
+        }
+
         function renderHistory(history) {
             const tag = document.getElementById('telemetryTag');
             const pts = Array.isArray(history) ? history : [];
             if (deviceChart) {
                 deviceChart.data.labels = pts.map(p => historyLabel(p.timestamp));
                 deviceChart.data.datasets[0].data = pts.map(p => Math.round(Number(p.power_ac) || 0));
-                // Prve naplnenie grafu sa animuje od nuly, dalsie obnovy uz bez animacie.
-                const firstDraw = !deviceChart.$elvoDrawn;
-                deviceChart.$elvoDrawn = true;
-                deviceChart.update(firstDraw ? undefined : 'none');
+                if (!deviceChart.$elvoDrawn) {
+                    // Prve naplnenie: ciara sa kresli postupne zľava doprava.
+                    deviceChart.$elvoDrawn = true;
+                    elvoRevealSeries(deviceChart, deviceChart.data.datasets[0].data.slice());
+                } else {
+                    deviceChart.update('none');
+                }
             }
             if (tag) {
                 tag.textContent = pts.length ? 'Telemetria aktívna' : 'Žiadne dáta';
@@ -587,8 +610,7 @@
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    animation: { duration: 900, easing: 'easeOutQuart' },
-                    animations: { y: { from: 0 } },
+                    animation: false,
                     plugins: {
                         legend: { display: false },
                         tooltip: {

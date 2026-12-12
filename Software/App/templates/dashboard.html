@@ -4770,15 +4770,40 @@
                 }
             };
 
+            // Ciary sa pri prvom nacitani kreslia postupne zľava doprava.
+            // Body pribudaju od prveho po posledny, nie naraz z hora.
+            function elvoRevealChart(chart, ms) {
+                try {
+                    const n = chart.data.labels.length;
+                    if (!n) return;
+                    const targets = chart.data.datasets.map(ds => (ds.data || []).slice());
+                    const dur = ms || 900;
+                    const start = performance.now();
+                    chart.data.datasets.forEach(ds => { ds.data = ds.data.map(() => null); });
+                    function step(now) {
+                        const p = Math.min(1, (now - start) / dur);
+                        const e = 1 - Math.pow(1 - p, 3);
+                        const count = Math.round(e * n);
+                        chart.data.datasets.forEach((ds, di) => {
+                            const t = targets[di] || [];
+                            ds.data = t.map((v, i) => (i < count ? v : null));
+                        });
+                        chart.update('none');
+                        if (p < 1) requestAnimationFrame(step);
+                    }
+                    requestAnimationFrame(step);
+                } catch (e) {}
+            }
+
             const elvoChartConfig = {
                 type: 'line',
                 data: { labels: labels, datasets: datasets },
                 plugins: [elvoNowLinePlugin, elvoEmptyStatePlugin],
                 options: {
                     responsive: true, maintainAspectRatio: false,
-                    // Prve vykreslenie: ciary narastu od nuly (OKTE cena, vykon, SOC).
-                    animation: { duration: 900, easing: 'easeOutQuart' },
-                    animations: { y: { from: 0 } },
+                    // Prve vykreslenie animuje vlastna funkcia elvoRevealChart():
+                    // ciary sa kreslia postupne zľava doprava od nuly.
+                    animation: false,
                     interaction: { mode: 'index', intersect: false },
                     plugins: {
                         legend: { display: true, position: 'top', labels: { color: '#9ca3af', font: { family: 'Plus Jakarta Sans', size: 10, weight: '700' }, padding: 12, usePointStyle: true, pointStyle: 'line', cursor: 'pointer' }, onClick: function(e, legendItem, legend) { const idx = legendItem.datasetIndex; const ci = legend.chart; const meta = ci.getDatasetMeta(idx); meta.hidden = meta.hidden === null ? !ci.data.datasets[idx].hidden : null; ci.update(); }, onHover: function(e, legendItem) { e.native.target.style.cursor = 'pointer'; } },
@@ -4850,6 +4875,7 @@
                 elvoChart = new Chart(ctx, elvoChartConfig);
                 elvoChart.$elvoNowFrac = nowFrac;
                 elvoChart.$elvoHasData = hasDevice || hasOkte;
+                if (elvoChart.$elvoHasData) elvoRevealChart(elvoChart);
             }
 
             // Badge — vždy podľa zvoleného rozsahu
