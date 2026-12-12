@@ -339,6 +339,29 @@ def check_and_update():
     return any_updated
 
 
+def write_code_build():
+    """Zapíše verziu kódu (krátky commit + dátum) pre appku a admin menu."""
+    sha = ""
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/repos/Ada20025/Elvosolar/commits/main",
+            headers={"Accept": "application/vnd.github.sha",
+                     "User-Agent": "ElvoSolar-CM5-Updater"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            sha = resp.read().decode("utf-8", "ignore").strip()
+    except Exception:
+        sha = ""
+    if not (len(sha) >= 7 and all(c in "0123456789abcdef" for c in sha)):
+        sha = ""
+    label = (sha[:7] + " ") if sha else "vetva main "
+    try:
+        with open(os.path.join(BASE_DIR, "CODE_BUILD"), "w", encoding="utf-8") as f:
+            f.write(label + time.strftime("%Y-%m-%d") + "\n")
+        print(f"[UPDATER] Verzia kódu zapísaná: {label.strip()}")
+    except Exception as e:
+        print(f"[UPDATER] Nepodarilo sa zapísať CODE_BUILD: {e}")
+
+
 def main():
     print("[UPDATER] ElvoSolar Auto-Update Service spustený.")
     print(f"[UPDATER] Kontrola každých {CHECK_INTERVAL // 3600} hodín.")
@@ -351,6 +374,8 @@ def main():
 
             if changed:
                 print("\n[UPDATER] 🔄 Súbory boli aktualizované.")
+                # 0) Verzia kódu pre appku a admin menu
+                write_code_build()
                 # 1) Migracia DB - doplni nove stlpce, EXISTUJUCE DATA OSTATNU
                 migrate_database()
                 # 2) Zmaz __pycache__ aby sa nacital cerstvy kod

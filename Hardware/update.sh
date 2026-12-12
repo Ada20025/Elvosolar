@@ -113,6 +113,12 @@ cp -v /tmp/elvosolar_extract/Elvosolar-main/Hardware/*.md ~/Hardware/ 2>/dev/nul
 mkdir -p ~/Hardware/templates
 cp -v /tmp/elvosolar_extract/Elvosolar-main/Hardware/templates/* ~/Hardware/templates/ 2>/dev/null
 chmod +x ~/Hardware/*.sh 2>/dev/null
+# Verzia kódu pre appku a admin menu — dôkaz, ktorý commit box naozaj beží
+if [ -n "${COMMIT:-}" ]; then
+    printf '%s %s\n' "$(echo "$COMMIT" | cut -c1-7)" "$(date '+%Y-%m-%d')" > ~/Hardware/CODE_BUILD 2>/dev/null
+else
+    printf 'vetva %s %s\n' "${BRANCH:-main}" "$(date '+%Y-%m-%d')" > ~/Hardware/CODE_BUILD 2>/dev/null
+fi
 echo "    ✅ Súbory aktualizované (database.db zachovaná)"
 
 # 5b. VYMAŽ __pycache__ (staré skompilované bajtkódy spôsobujú zlé chyby)

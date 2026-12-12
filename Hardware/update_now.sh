@@ -204,6 +204,12 @@ if [ -d "$DL_DIR/templates" ]; then
     cp -f "$DL_DIR"/templates/* "$APP_DIR/templates/" 2>/dev/null
 fi
 chmod +x "$APP_DIR"/*.sh 2>/dev/null
+# Verzia kódu pre appku a admin menu — dôkaz, ktorý commit box naozaj beží
+if [ -n "$COMMIT" ]; then
+    printf '%s %s\n' "$(echo "$COMMIT" | cut -c1-7)" "$(date '+%Y-%m-%d')" > "$APP_DIR/CODE_BUILD" 2>/dev/null
+else
+    printf 'vetva %s %s\n' "$BRANCH" "$(date '+%Y-%m-%d')" > "$APP_DIR/CODE_BUILD" 2>/dev/null
+fi
 echo "    ✅ Súbory aktualizované (database.db zachovaná)"
 
 # Kontrola, či nový kód naozaj existuje — bez app.py sa služba nespúšťa

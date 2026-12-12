@@ -48,6 +48,15 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 def _read_code_build():
     """Verzia kodu v boxe: kratky hash commitu + datum. Po update_now.sh sa zmeni."""
+    # 1) Značku zapisuje update (update_now.sh / update_service.py) po úspešnom stiahnutí
+    try:
+        with open(os.path.join(BASE_DIR, 'CODE_BUILD'), encoding='utf-8') as f:
+            stamp = f.read().strip()
+        if stamp:
+            return stamp[:40]
+    except Exception:
+        pass
+    # 2) Záložne: git (ak je na boxe .git) potom dátum súboru
     try:
         h = subprocess.check_output(
             ['git', '-C', BASE_DIR, 'rev-parse', '--short', 'HEAD'],
