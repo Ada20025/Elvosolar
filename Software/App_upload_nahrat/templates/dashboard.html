@@ -4770,26 +4770,30 @@
                 }
             };
 
-            // Ciary sa pri prvom nacitani kreslia postupne zľava doprava.
-            // Body pribudaju od prveho po posledny, nie naraz z hora.
+            // Ciary rastu Z DOLA HORE: na zaciatku lezia na dne osi ako jeden
+            // rovny riadok a postupne sa dvíhajú na svoje hodnoty. Celá ciara
+            // naraz, nie zľava doprava a nie z hora dole.
             function elvoRevealChart(chart, ms) {
                 try {
-                    const n = chart.data.labels.length;
-                    if (!n) return;
-                    const targets = chart.data.datasets.map(ds => (ds.data || []).slice());
+                    const dss = chart.data.datasets;
+                    if (!dss.length) return;
+                    const targets = dss.map(ds => (ds.data || []).slice());
+                    const starts = dss.map(ds => {
+                        const sc = chart.scales && chart.scales[ds.yAxisID || 'y'];
+                        return (sc && isFinite(sc.min)) ? sc.min : 0;
+                    });
                     const dur = ms || 900;
                     const start = performance.now();
-                    chart.data.datasets.forEach(ds => { ds.data = ds.data.map(() => null); });
                     function step(now) {
                         const p = Math.min(1, (now - start) / dur);
                         const e = 1 - Math.pow(1 - p, 3);
-                        const count = Math.round(e * n);
-                        chart.data.datasets.forEach((ds, di) => {
-                            const t = targets[di] || [];
-                            ds.data = t.map((v, i) => (i < count ? v : null));
+                        dss.forEach((ds, di) => {
+                            const t = targets[di], s0 = starts[di];
+                            ds.data = t.map(v => (v === null || v === undefined) ? null : (s0 + (v - s0) * e));
                         });
                         chart.update('none');
                         if (p < 1) requestAnimationFrame(step);
+                        else dss.forEach((ds, di) => { ds.data = targets[di]; });
                     }
                     requestAnimationFrame(step);
                 } catch (e) {}

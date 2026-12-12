@@ -548,21 +548,24 @@
             return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
         }
 
-        // Body pribudaju od prveho po posledny — ciara rastie zľava doprava.
+        // Ciara rastie Z DOLA HORE: zacne ako rovny riadok na dne osi
+        // a plynule sa dvihne na svoje hodnoty. Cela naraz.
         function elvoRevealSeries(chart, targets, ms) {
             try {
                 const n = targets.length;
                 if (!n) { chart.update('none'); return; }
+                const sc = chart.scales && chart.scales.y;
+                const s0 = (sc && isFinite(sc.min)) ? sc.min : 0;
                 const dur = ms || 900;
                 const start = performance.now();
-                chart.data.datasets[0].data = targets.map(() => null);
                 function step(now) {
                     const p = Math.min(1, (now - start) / dur);
                     const e = 1 - Math.pow(1 - p, 3);
-                    const count = Math.round(e * n);
-                    chart.data.datasets[0].data = targets.map((v, i) => (i < count ? v : null));
+                    chart.data.datasets[0].data = targets.map(v =>
+                        (v === null || v === undefined) ? null : (s0 + (v - s0) * e));
                     chart.update('none');
                     if (p < 1) requestAnimationFrame(step);
+                    else chart.data.datasets[0].data = targets;
                 }
                 requestAnimationFrame(step);
             } catch (e) {}
