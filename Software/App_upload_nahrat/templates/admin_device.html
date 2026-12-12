@@ -554,7 +554,10 @@
             if (deviceChart) {
                 deviceChart.data.labels = pts.map(p => historyLabel(p.timestamp));
                 deviceChart.data.datasets[0].data = pts.map(p => Math.round(Number(p.power_ac) || 0));
-                deviceChart.update('none');
+                // Prve naplnenie grafu sa animuje od nuly, dalsie obnovy uz bez animacie.
+                const firstDraw = !deviceChart.$elvoDrawn;
+                deviceChart.$elvoDrawn = true;
+                deviceChart.update(firstDraw ? undefined : 'none');
             }
             if (tag) {
                 tag.textContent = pts.length ? 'Telemetria aktívna' : 'Žiadne dáta';
@@ -584,7 +587,8 @@
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    animation: false,
+                    animation: { duration: 900, easing: 'easeOutQuart' },
+                    animations: { y: { from: 0 } },
                     plugins: {
                         legend: { display: false },
                         tooltip: {
