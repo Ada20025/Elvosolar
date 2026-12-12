@@ -674,7 +674,7 @@
                         </div>
 
                         <div class="button-group space-y-2 pt-1">
-                            <button id="finishBtn" onclick="completeSetup()" class="w-full bg-gradient-to-r from-emerald-600 to-teal-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition shadow-lg uppercase tracking-wider cursor-pointer">🎉 DOKONČIŤ NASTAVENIE</button>
+                            <button id="finishBtn" onclick="completeSetup()" class="hidden w-full bg-gradient-to-r from-emerald-600 to-teal-500 text-white font-extrabold text-xs py-4 rounded-xl tracking-wide transition shadow-lg uppercase tracking-wider cursor-pointer">🎉 DOKONČIŤ NASTAVENIE</button>
                             <div id="setupEndBox" class="hidden p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-2xl text-center space-y-1.5">
                                 <div class="text-sm font-extrabold text-emerald-300">✅ Koniec — konfigurácia je uložená</div>
                                 <p class="text-[11px] text-slate-300 leading-relaxed">Setup je hotový. <strong class="text-white">Toto okno môžeš zavrieť.</strong></p>
@@ -702,7 +702,7 @@
                         </div>
 
                         <div class="button-group">
-                            <button type="button" onclick="goToSlide(5)" class="w-full bg-slate-800 text-slate-300 font-bold text-xs py-4 rounded-xl transition hover:bg-slate-700 cursor-pointer">← Späť na finál</button>
+                            <a href="/dashboard" class="block text-center w-full bg-gradient-to-r from-emerald-600 to-teal-500 text-white font-extrabold text-xs py-4 rounded-xl transition hover:opacity-90 cursor-pointer uppercase tracking-wider">🏠 Domov</a>
                         </div>
                     </div>
 
@@ -1265,9 +1265,13 @@
                 } catch (e) {}
             }
             resultBox.className = 'text-xs rounded-xl p-3 bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-1';
-            resultBox.innerHTML = '✓ Zápis ' + pct + ' % prešiel' + (rb !== null && rb !== undefined ? ' — spätné čítanie: ' + rb + ' %' : '') +
+            resultBox.innerHTML = '✓ Do SmartLoggera zapísané: <strong class="text-white">' + pct + ' %</strong>' +
+                (rb !== null && rb !== undefined ? '<div class="text-[10px] text-slate-400 mt-1">SmartLogger hlási: ' + rb + ' %</div>' : '') +
+                (rb !== null && rb !== undefined && !isNaN(parseFloat(rb)) && Math.abs(parseFloat(rb) - pct) > 0.05
+                    ? '<div class="text-[10px] text-amber-300 mt-1">⚠ SmartLogger hlási inú hodnotu, ako sme zapísali — over v Enspire, či sa hodnota naozaj zmenila.</div>' : '') +
                 '<div class="text-[10px] text-slate-400 mt-1">Over hodnotu v Enspire webe SmartLoggera a potvrď:</div>';
             // REINICIALIZACIA: aktualny stav priamo zo zariadenia
+            resp.__sent = pct;
             refreshActualState(resp).catch(() => {});
             // SKÚŠKA 1: POUŽÍVATEĽ POTVRDÍ ANO/NIE (podľa Enspire)
             confirmRow.classList.remove('hidden');
@@ -1509,7 +1513,8 @@
                     resultBox.innerHTML =
                         '<div class="flex items-center gap-2"><span>⏳</span><span class="text-cyan-300">Odoslané do cloudu</span></div>' +
                         '<div class="flex items-center gap-2"><span>📡</span><span class="text-blue-300">Prijaté — CM5 si vyzdvihol príkaz</span></div>' +
-                        '<div class="flex items-center gap-2"><span>✅</span><span class="text-emerald-400 font-bold">Vykonané — SmartLogger vrátil ' + rb + ' %</span></div>' +
+                        '<div class="flex items-center gap-2"><span>✅</span><span class="text-emerald-400 font-bold">Vykonané — zapísané ' + pct + ' %' +
+                            (rb !== '?' && !isNaN(parseFloat(rb)) && Math.abs(parseFloat(rb) - pct) > 0.05 ? ' (SmartLogger hlási ' + rb + ' %)' : '') + '</span></div>' +
                         (og !== null ? '<div class="text-[10px] text-slate-400 mt-1">Pôvodná hodnota: ' + og + ' % (tú vráť späť na konci).</div>' : '') +
                         '<div class="text-[10px] text-slate-400 mt-1">Over aj v Enspire a potvrď:</div>';
                 } else if (confirmed) {
@@ -1543,6 +1548,7 @@
                         })
                         .catch(() => {});
                 }
+                if (confirmed) confirmed.__sent = pct;
                 refreshActualState(confirmed).catch(() => {});
                 confirmRow.classList.remove('hidden');
                 // Restore tlačidlo aj po skúške 2 (ak poznáme pôvodnú hodnotu)
@@ -1780,10 +1786,9 @@
                 status.className = 'p-4 bg-slate-950/50 border border-slate-800 rounded-xl text-xs text-center font-bold ' + cls;
                 await new Promise(r => setTimeout(r, 700));
             }
-            status.innerHTML = '✅ <span class="text-emerald-400">Systém je pripravený.</span> Kliknite na DOKONČIŤ NASTAVENIE.';
+            status.innerHTML = '✅ <span class="text-emerald-400">Systém je pripravený.</span> Dokončenie sa odomkne až po oboch skúškach SmartLoggera.';
             status.className = 'p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-xl text-xs text-center font-bold text-emerald-300';
             discoveredSlaveIds = [1];
-            document.getElementById("finishBtn").classList.remove("hidden");
         }
 
         async function runNetworkDiscovery() {
@@ -2174,8 +2179,11 @@
             if (!el) return;
             el.classList.remove('hidden');
             const rows = [];
+            if (extra && extra.__sent !== null && extra.__sent !== undefined) {
+                rows.push('Do zariadenia zapísané: <strong class="text-white">' + extra.__sent + ' %</strong>');
+            }
             if (extra && extra.readback_pct !== null && extra.readback_pct !== undefined) {
-                rows.push('Aktuálna hodnota prečítaná zo zariadenia: <strong class="text-white">' + extra.readback_pct + ' %</strong>');
+                rows.push('SmartLogger hlási: <strong class="text-white">' + extra.readback_pct + ' %</strong>');
             }
             const devId = window._setupDeviceId || (typeof currentDeviceId !== 'undefined' ? currentDeviceId : null);
             if (devId) {

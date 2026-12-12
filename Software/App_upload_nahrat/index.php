@@ -671,6 +671,42 @@ if (!function_exists('elvo_download_page')) {
             . '</script></body></html>';
     }
 }
+// =============================================================================
+// Najdenie uctu zakaznika podla e-mailu.
+// Preco: hladanie typu "WHERE email = ?" alebo "LOWER(email) = ?" zlyhalo,
+// ked mal ucet v DB medzery alebo iny zapis (napr. Gmail bodky a +popisok).
+// Potom setup pisal "ucet neexistuje", hoci zakaznik sa normalne prihlasil.
+if (!function_exists('elvo_find_user_by_email')) {
+    function elvo_find_user_by_email($pdo, $email) {
+        $email = strtolower(trim((string)$email));
+        if ($email === '') return false;
+        // 1) presna zhoda bez ohladu na velkost pismen a medzery
+        $st = $pdo->prepare("SELECT id, username, email FROM users WHERE LOWER(TRIM(email)) = ? LIMIT 1");
+        $st->execute([$email]);
+        $row = $st->fetch();
+        if ($row) return $row;
+        // 2) niektore ucty maju e-mail ulozeny v mene
+        $st = $pdo->prepare("SELECT id, username, email FROM users WHERE LOWER(TRIM(username)) = ? LIMIT 1");
+        $st->execute([$email]);
+        $row = $st->fetch();
+        if ($row) return $row;
+        // 3) Gmail ignoruje bodky a +popisok -> porovnaj aj takto
+        $norm = function ($s) {
+            $s = strtolower(trim((string)$s));
+            if (!preg_match('/^([^@]+)@(gmail|googlemail)\.com$/', $s, $m)) return $s;
+            $local = str_replace('.', '', $m[1]);
+            $plus = strpos($local, '+');
+            if ($plus !== false) $local = substr($local, 0, $plus);
+            return $local . '@gmail.com';
+        };
+        $want = $norm($email);
+        foreach ($pdo->query("SELECT id, username, email FROM users")->fetchAll() as $r) {
+            if ($norm($r['email'] ?? '') === $want) return $r;
+        }
+        return false;
+    }
+}
+
 $elvo_uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $elvo_open = (bool)(preg_match('#^/(sw\.js|manifest\.json|favicon\.ico|healthcheck|health)$#', $elvo_uri)
     // šablóny sa neposielajú priamo
@@ -5440,42 +5476,6 @@ elseif ($path === '/device-logout' && $method === 'GET') {
     }
     header("Location: " . $base_path . "/login");
     exit;
-}
-
-// =============================================================================
-// Najdenie uctu zakaznika podla e-mailu.
-// Preco: hladanie typu "WHERE email = ?" alebo "LOWER(email) = ?" zlyhalo,
-// ked mal ucet v DB medzery alebo iny zapis (napr. Gmail bodky a +popisok).
-// Potom setup pisal "ucet neexistuje", hoci zakaznik sa normalne prihlasil.
-if (!function_exists('elvo_find_user_by_email')) {
-    function elvo_find_user_by_email($pdo, $email) {
-        $email = strtolower(trim((string)$email));
-        if ($email === '') return false;
-        // 1) presna zhoda bez ohladu na velkost pismen a medzery
-        $st = $pdo->prepare("SELECT id, username, email FROM users WHERE LOWER(TRIM(email)) = ? LIMIT 1");
-        $st->execute([$email]);
-        $row = $st->fetch();
-        if ($row) return $row;
-        // 2) niektore ucty maju e-mail ulozeny v mene
-        $st = $pdo->prepare("SELECT id, username, email FROM users WHERE LOWER(TRIM(username)) = ? LIMIT 1");
-        $st->execute([$email]);
-        $row = $st->fetch();
-        if ($row) return $row;
-        // 3) Gmail ignoruje bodky a +popisok -> porovnaj aj takto
-        $norm = function ($s) {
-            $s = strtolower(trim((string)$s));
-            if (!preg_match('/^([^@]+)@(gmail|googlemail)\.com$/', $s, $m)) return $s;
-            $local = str_replace('.', '', $m[1]);
-            $plus = strpos($local, '+');
-            if ($plus !== false) $local = substr($local, 0, $plus);
-            return $local . '@gmail.com';
-        };
-        $want = $norm($email);
-        foreach ($pdo->query("SELECT id, username, email FROM users")->fetchAll() as $r) {
-            if ($norm($r['email'] ?? '') === $want) return $r;
-        }
-        return false;
-    }
 }
 
 // HESLO Z E-MAILU PRE VLASTNIKA ZARIADENIA (krok 4 wizardu)

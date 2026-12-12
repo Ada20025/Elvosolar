@@ -462,6 +462,24 @@ def _ensure_smartlogger_route(ip):
         return False
 
 
+def _set_power_test_hold(seconds=180):
+    """Po skuske drz zapisanu hodnotu. Meraci cyklus inak hned zapise svoj vykon
+    (napr. 100 %) a test ukaze inu hodnotu, ako pouzivatel zadal."""
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('power_test_hold_until', ?)",
+            (str(time.time() + float(seconds)),)
+        )
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        log(f"[TEST] drzanie hodnoty sa nezapisalo: {e}")
+        return False
+
+
 def execute_test_power(ip, port, unit_id, pct):
     """
     Testovací zápis výkonu priamo na SmartLogger (Modbus TCP) z CM5.
@@ -516,6 +534,8 @@ def execute_test_power(ip, port, unit_id, pct):
                 w2 = _call(lambda **kw: client.write_register(address=reg_addr, value=raw, **kw))
                 if w2.isError():
                     return {'ok': False, 'error': f'SmartLogger odmietol zápis (FC16: {w} / FC06: {w2})'}
+            # Drz zapisanu hodnotu, kym test neskonci (inak ju meraci cyklus prepise)
+            _set_power_test_hold()
             time.sleep(0.5)
             r = _call(lambda **kw: client.read_holding_registers(address=reg_addr, count=1, **kw))
             if r.isError():

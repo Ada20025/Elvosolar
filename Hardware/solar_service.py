@@ -126,6 +126,7 @@ class SolarBackgroundService:
         # ON/100% zapis je vzdy povoleny (bezpecny smer - zvecsuje vyrobu).
         self.read_verified = {}                # slave_id(str) -> ts posledneho uspesneho citania
         self.last_power_write = None           # vysledok posledneho zapisu vykonu na SmartLogger
+        self.power_test_hold_until = 0.0       # do kedy drzat hodnotu z testu (neskakat na 100 %)
         self.read_verified_window = 900        # citanie max 15 min stare
 
         try:
@@ -1503,6 +1504,13 @@ class SolarBackgroundService:
                                 .get('kategorie', {}).get(_d.get('category_id', ''), {})
                                 .get('modely', {}).get(_d.get('model_id', '')))
 
+            # Drzanie hodnoty z testu (setup skuska 1/2 a 2/2)
+            try:
+                _hr = db_execute("SELECT value FROM system_settings WHERE key = 'power_test_hold_until'")
+                self.power_test_hold_until = float((_hr[0]['value'] if _hr else 0) or 0)
+            except Exception:
+                self.power_test_hold_until = 0.0
+
             # Seriovy port nie je podmienka: SmartLogger sa riadi cez TCP (LAN),
             # takze Vyp/Zap sa musi poslat aj bez otvoreneho RS485 portu.
             local_ser = ser if ser else self.ser
@@ -1553,9 +1561,12 @@ class SolarBackgroundService:
                 else: # AUTO Režim
                     total_power = sum(item.get("power_ac", 0.0) for item in self.live_data.values())
                     soc_vals = [item.get("battery_soc", 0.0) for item in self.live_data.values() if item.get("battery_soc", 0.0) > 0]
-                    avg_soc = sum(soc_vals) / len(soc_vals) if soc_vals else 50.0
-                    temp_vals = [item.get("temp", 30.0) for item in self.live_data.values() if item.get("temp", 0) > 0]
-                    avg_temp = sum(temp_vals) / len(temp_vals) if temp_vals else 32.0
+                    # Ziadne vymyslene hodnoty: ked SoC/teplota neprisli, ber 0.
+                    # (Predtym tu bolo 50 % a 32 °C — AI potom pisala do logu
+                    #  „SoC: 50 %“, hoci zariadenie nic neposlalo.)
+                    avg_soc = sum(soc_vals) / len(soc_vals) if soc_vals else 0.0
+                    temp_vals = [item.get("temp", 0.0) for item in self.live_data.values() if item.get("temp", 0) > 0]
+                    avg_temp = sum(temp_vals) / len(temp_vals) if temp_vals else 0.0
                     
                     # Aktualizácia smart meradla s aktuálnou FVE produkciou
                     self.smart_meter.update_fve_production(total_power)
@@ -1727,6 +1738,13 @@ class SolarBackgroundService:
                                     self.log_to_terminal(
                                         f"[TCP WRITE] Vyp: zapisujem {power_pct}% "
                                         f"(min z appky: {_min_src}, rezim {self.manual_override})")
+                                # Prave bezi test zo setupu — jeho hodnotu neprepisuj.
+                                if target_on and self.power_test_hold_until > time.time():
+                                    self.log_to_terminal(
+                                        f"[TCP WRITE] Drzim hodnotu z testu — nezapisujem {power_pct:.0f} % "
+                                        f"(este {int(self.power_test_hold_until - time.time())} s)"
+                                    )
+                                    continue
                                 # === INTERLOCK: vypnutie (0%) len po overenom citani ===
                                 if not target_on:
                                     _allowed, _reason = self._write_allowed(slave_id, 0, _dev_id)

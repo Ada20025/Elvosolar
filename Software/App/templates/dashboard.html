@@ -2526,7 +2526,8 @@
                 if (!commOk && lastSec !== null) { commOk = Math.abs(lastSec) < COMM_WINDOW_SEC; }
             }
             if (!slOk) commOk = false;   // SmartLogger neodpovedá → offline
-            if (dbStatusOnline) commOk = true;   // DB hovorí online → zelená
+            // POZOR: stary stlpec status='online' v DB NESMIE pretlacit zelenú.
+            // Ked box/SmartLogger mlci, karta musi byt cervena, aj ked je v DB stary 'online'.
             let commText, commColor;
             if (commOk) {
                 if (boxOnline && (lastSec === null || lastSec >= COMM_WINDOW_SEC)) {
@@ -2672,29 +2673,38 @@
                 // SN SmartLoggera (ESN) z DB — zapisuje ho CM5. Nikdy SN CM5.
                 // Keď SN nie je, ostane pomlčka ("–"), pole SN sa nezmaze.
                 const snShown = data.smartlogger_sn || '';
-                // Adresa SmartLogera (IP z DB) — používateľ ju zadal pri inštalácii
-                const ipShown = data.smartlogger_ip || '';
+                const cLvlTop = cardLevel;
+                const cLabelTop = cLvlTop === 'error' ? 'OFFLINE' : (cLvlTop === 'warn' ? 'POZOR' : 'ONLINE');
+                const cColorTop = cLvlTop === 'error' ? COLOR_ERR : (cLvlTop === 'warn' ? COLOR_WARN : COLOR_OK);
+                // Rovnaka karta ako pri zozname pripojenych zariadeni.
+                // Bez riadku Adresa — box tam casto posielal svoju LAN IP, nie IP SmartLogera.
                 rowsHtml = `
-                <div style="display:flex;flex-direction:column;gap:4px;border-radius:14px;${cardTint(cardLevel)}">
-                    <div class="inverter-status-row" style="cursor:default;">
-                        <div style="display:flex;align-items:center;gap:10px;">
-                            <span class="pulse-dot ${dotClass(cardLevel)}"></span>
-                            <div style="display:flex;flex-direction:column;">
-                                <span style="font-size:12px;font-weight:800;color:var(--text-primary);">${deviceType}${brandName && !isLogger ? ' · ' + escHtml(brandName) : ''}</span>
-                                <span style="font-size:9px;font-weight:700;color:${commOk ? 'var(--accent-battery)' : '#ef4444'};display:flex;align-items:center;gap:4px;">
-                                    <i data-lucide="wifi" style="width:9px;height:9px;"></i>
-                                    ${commOk ? 'Zariadenie online' : 'Zariadenie offline'}
-                                </span>
+                <div style="border-radius:16px;margin-bottom:8px;padding:11px 12px;background:rgba(255,255,255,0.02);border:1px solid ${cLvlTop === 'error' ? 'rgba(239,68,68,0.35)' : 'var(--border-card)'};">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                        <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+                            <span class="pulse-dot ${dotClass(cLvlTop)}" style="flex-shrink:0;"></span>
+                            <div style="min-width:0;">
+                                <div style="font-size:12px;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(deviceType)}${brandName && !isLogger ? ' · ' + escHtml(brandName) : ''}</div>
+                                <div style="font-size:9px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${commOk ? 'Zariadenie online' : 'Zariadenie offline'}${snShown ? ' · SN: ' + escHtml(snShown) : ''}</div>
                             </div>
                         </div>
+                        <span class="font-mono" style="flex-shrink:0;font-size:8px;font-weight:800;letter-spacing:0.5px;padding:3px 7px;border-radius:999px;color:${cColorTop};background:${cLvlTop === 'error' ? 'rgba(239,68,68,0.12)' : (cLvlTop === 'warn' ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.12)')};">${cLabelTop}</span>
                     </div>
-                    <div id="invD1" class="inverter-details-box info-open">
-                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Výkon:</span><strong class="font-mono" style="${hasReal ? '' : 'color:#64748b;'}">${hasReal ? Math.round(power) + ' W' : '– W'}</strong></div>
-                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">SOC:</span><strong class="font-mono" style="color:${hasReal ? 'var(--accent-battery)' : '#64748b'};">${hasReal ? Math.round(soc) + '%' : '– %'}</strong></div>
-                                                    <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Výroba:</span><strong class="font-mono" style="${totalKwh !== null ? '' : 'color:#64748b;'}">${totalKwh !== null ? totalKwh.toFixed(1) + ' kWh' : '– kWh'}</strong></div>
-                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">SN:</span><strong class="font-mono" style="${snShown ? '' : 'color:#64748b;'}">${snShown ? escHtml(snShown) : '–'}</strong></div>
-                        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Adresa:</span><strong class="font-mono" style="${ipShown ? '' : 'color:#64748b;'}">${ipShown ? escHtml(ipShown) : '–'}</strong></div>
+                    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;">
+                        <div style="display:flex;flex-direction:column;gap:1px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.03);">
+                            <span style="font-size:8px;text-transform:uppercase;letter-spacing:0.4px;color:var(--text-muted);">Výkon</span>
+                            <strong class="font-mono" style="font-size:11px;color:${hasReal ? 'var(--text-primary)' : 'var(--text-muted)'};">${hasReal ? Math.round(power) + ' W' : '– W'}</strong>
+                        </div>
+                        <div style="display:flex;flex-direction:column;gap:1px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.03);">
+                            <span style="font-size:8px;text-transform:uppercase;letter-spacing:0.4px;color:var(--text-muted);">SOC</span>
+                            <strong class="font-mono" style="font-size:11px;color:${hasReal ? 'var(--accent-battery)' : 'var(--text-muted)'};">${hasReal ? Math.round(soc) + '%' : '– %'}</strong>
+                        </div>
+                        <div style="display:flex;flex-direction:column;gap:1px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.03);">
+                            <span style="font-size:8px;text-transform:uppercase;letter-spacing:0.4px;color:var(--text-muted);">Výroba</span>
+                            <strong class="font-mono" style="font-size:11px;color:${totalKwh !== null ? 'var(--text-primary)' : 'var(--text-muted)'};">${totalKwh !== null ? totalKwh.toFixed(1) + ' kWh' : '– kWh'}</strong>
+                        </div>
                     </div>
+                    <div style="margin-top:8px;font-size:9px;line-height:1.4;color:${cColorTop};">${escHtml(stateText.length > 60 ? stateText.slice(0, 60) + '…' : stateText)}</div>
                 </div>
                 `;
             }
