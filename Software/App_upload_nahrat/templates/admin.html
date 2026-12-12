@@ -1009,15 +1009,10 @@
                                         $cbParts = preg_split('/\s+/', $cbNow, 2);
                                         $cbIsHash = (bool)preg_match('/^[0-9a-f]{7,40}$/i', $cbParts[0] ?? '');
                                     ?>
-                                    <?php if ($cbNow === ''): ?>
-                                        <span style="color:var(--muted);" title="Zariadenie ešte neposlalo verziu FW">—</span>
-                                    <?php elseif ($cbIsHash): ?>
+                                    <?php if ($cbIsHash): ?>
                                         <span style="color:var(--text);">FW <?php echo htmlspecialchars($cbParts[0]); ?></span>
-                                        <?php if (!empty($cbParts[1])): ?>
-                                            <span style="color:var(--muted);font-size:8.5px;">· <?php echo htmlspecialchars($cbParts[1]); ?></span>
-                                        <?php endif; ?>
                                     <?php else: ?>
-                                        <span style="color:var(--text);">FW z <?php echo htmlspecialchars($cbNow); ?></span>
+                                        <span style="color:var(--muted);" title="Zariadenie ešte neposlalo číslo FW">—</span>
                                     <?php endif; ?>
                                 </td>
                                 <td>
