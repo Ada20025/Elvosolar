@@ -2172,6 +2172,19 @@ def cloud_sync_loop():
                         "message": "Databaza zariadenia vycistena (" + str(len(wiped)) + " tabuliek)",
                         "cmd_key": str(config.get("cmd_key", "")),
                     }
+                    # Staré kontakty v pamäti by inak po vyčistení svietili ako
+                    # červená chyba komunikácie. Po resete čakáme na nový setup.
+                    try:
+                        getattr(bg_service, 'read_verified', {}).clear()
+                        getattr(bg_service, 'tcp_connections', {}).clear()
+                        getattr(bg_service, 'live_data', {}).clear()
+                        getattr(bg_service, 'active_errors', {}).clear()
+                    except Exception:
+                        pass
+                    try:
+                        led.set_state("no_data", "Lokálna DB vyčistená — čakám na nový setup", force=True)
+                    except Exception:
+                        pass
                     log_message("[RESET] Lokalna DB vycistena: " + ", ".join(wiped))
                 except Exception as e_rst:
                     result = {"status": "error", "message": str(e_rst)[:200]}
@@ -2563,6 +2576,11 @@ def resolve_led_state():
     stage = _read_update_stage()
     if stage:
         return "update_" + stage
+    # Prázdna DB = zariadenie čaká na setup. Toto musí byť PRED kontrolou
+    # zbernice: po vymazaní z DB už žiadna zbernica neexistuje, takže
+    # nesmie svietiť červená "chyba komunikácie" (starý kontakt v pamäti).
+    if _count_devices() == 0:
+        return "no_data"
     errors = getattr(bg_service, "active_errors", {}) or {}
     if errors.get("INTERNET"):
         # Úspešný cloud sync za posledných 90 s je dôkaz, že internet funguje —
@@ -2597,8 +2615,6 @@ def resolve_led_state():
         pass
     if last_ok and (time.time() - last_ok) > LED_BUS_TIMEOUT_S:
         return "bus_error"
-    if _count_devices() == 0:
-        return "no_data"
     if not live and not last_ok:
         return "connecting"
     return "ok"
