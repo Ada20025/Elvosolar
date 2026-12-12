@@ -2064,6 +2064,15 @@
             el.innerHTML = text;
         }
 
+        // Verzia PHP casti na hostingu (index.php). Bez "build" = stary index.php.
+        async function fetchBackendBuild() {
+            try {
+                const r = await fetch('/healthcheck', {cache: 'no-store', signal: AbortSignal.timeout(8000)});
+                const d = await r.json().catch(() => ({}));
+                return (d && d.build) ? String(d.build) : null;
+            } catch (e) { return null; }
+        }
+
         async function sendOwnerPassword() {
             const email = (document.getElementById('cloudUser')?.value || '').trim();
             if (!email) {
@@ -2094,6 +2103,9 @@
                     why = 'server vrátil HTTP ' + r.status + ' a odpoveď nie je JSON.' +
                           (short ? ' Odpoveď: ' + short
                                  : ' Odpoveď je prázdna — chyba v PHP na hostingu (pozri error log).');
+                    // Prazdna odpoved casto znamena, ze na hostingu je stary index.php.
+                    const bb = await fetchBackendBuild();
+                    if (!bb) why += ' Na hostingu beží starý index.php — nahraj nový index.php z appky.';
                 }
                 setOwnerPwStatus('err', '✕ ' + why);
                 return false;
@@ -2324,7 +2336,7 @@
                 const card = document.getElementById(cards[key]);
                 if (card) card.className = (key === type) ? active : idle;
             });
-            if (type === 'wifi') scanWifiNetworks();
+            if (type === 'wifi' && typeof scanWifiNetworks === 'function') scanWifiNetworks();
         }
 
         function togglePasswordVisibility(inputId, buttonIconId) {

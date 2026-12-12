@@ -22,7 +22,7 @@ if (!empty($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENC
 header('Content-Type: text/html; charset=utf-8');
 date_default_timezone_set('Europe/Bratislava');
 // Verzia webovej casti — vidno ju v pätičke dashboardu (WEB ...). Podľa nej sa dá overiť upload.
-if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-12-11');
+if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-12-12');
 ini_set('session.gc_maxlifetime', 31536000); // 1 rok — appka sa nikdy neodhlási
 session_set_cookie_params(['lifetime' => 31536000, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']);
 session_start();
@@ -5796,8 +5796,14 @@ elseif ($path === '/api/user/claim-device' && $method === 'POST') {
 }
 
 // --- HEALTHCHECK ---
+// Bez prihlasenia. Podla "build" sa pozna, ci hosting naozaj bezi na tomto index.php.
 elseif ($path === '/healthcheck' || $path === '/health') {
-    send_json(['status' => 'ok', 'time' => date('c')]);
+    send_json([
+        'status' => 'ok',
+        'time' => date('c'),
+        'build' => ELVO_WEB_BUILD,
+        'mail_helper' => is_file(__DIR__ . '/mail_helper.php'),
+    ]);
 }
 
 
