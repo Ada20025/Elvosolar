@@ -2705,6 +2705,7 @@
                         </div>
                     </div>
                     <div style="margin-top:8px;font-size:9px;line-height:1.4;color:${cColorTop};">${escHtml(stateText.length > 60 ? stateText.slice(0, 60) + '…' : stateText)}</div>
+                    ${data.code_build ? `<div style="margin-top:4px;font-size:8px;color:var(--text-muted);font-family:monospace;">Kód boxu: ${escHtml(data.code_build)}</div>` : ''}
                 </div>
                 `;
             }

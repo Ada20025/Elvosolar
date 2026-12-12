@@ -4242,6 +4242,8 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         'is_smartlogger' => (strpos(strtolower($device['sub_type'] ?? ''), 'smartlogger') !== false) || (strpos(strtolower($device['category_id'] ?? ''), 'smartlogger') !== false),
         // Firmware verzia (z Modbus — ak CM5 posiela)
         'fw_version' => $device['fw_version'] ?? '',
+        // Verzia kódu v boxe (git hash + dátum) — appka tak vidí, či update prešiel
+        'code_build' => $device['code_build'] ?? '',
         // stav zariadenia (status_msg z CM5)
         'status_msg' => $elvoStatusMsg,
         // OKTE ceny pre graf — dashboard si ich vyžiada cez ?okte=1 (raz za 60 s).
@@ -4488,6 +4490,21 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                 ->execute([$serial]);
         }
     } catch (Throwable $eSnPoll) { /* poll nesmie zlyhať kvôli SN */ }
+
+    // === VERZIA KODU BOXU: dôkaz, že update naozaj prešiel (appka ju zobrazí) ===
+    try {
+        $cbPoll = trim((string)($data['code_build'] ?? ''));
+        if ($cbPoll !== '') {
+            try {
+                $pdo->prepare("UPDATE devices SET code_build = ? WHERE serial_number = ?")
+                    ->execute([substr($cbPoll, 0, 40), $serial]);
+            } catch (Throwable $eCbMissing) {
+                $pdo->exec("ALTER TABLE devices ADD COLUMN code_build VARCHAR(40) DEFAULT ''");
+                $pdo->prepare("UPDATE devices SET code_build = ? WHERE serial_number = ?")
+                    ->execute([substr($cbPoll, 0, 40), $serial]);
+            }
+        }
+    } catch (Throwable $eCbPoll) { /* poll nesmie zlyhať kvôli verzii kódu */ }
 
     // === NOTIFIKÁCIE AJ PRI ZATVORENEJ APPKE ===
     // Box sa ozýva každých 5 s, takže podľa jeho hlásenia vieme vyhodnotiť stav

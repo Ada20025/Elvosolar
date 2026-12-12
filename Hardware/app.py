@@ -45,6 +45,30 @@ app = FastAPI(
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
+
+def _read_code_build():
+    """Verzia kodu v boxe: kratky hash commitu + datum. Po update_now.sh sa zmeni."""
+    try:
+        h = subprocess.check_output(
+            ['git', '-C', BASE_DIR, 'rev-parse', '--short', 'HEAD'],
+            text=True, timeout=4, stderr=subprocess.DEVNULL).strip()
+        d = subprocess.check_output(
+            ['git', '-C', BASE_DIR, 'log', '-1', '--format=%cd', '--date=short'],
+            text=True, timeout=4, stderr=subprocess.DEVNULL).strip()
+        if h:
+            return (h + ' ' + d).strip()
+    except Exception:
+        pass
+    try:
+        return datetime.datetime.fromtimestamp(
+            os.path.getmtime(os.path.join(BASE_DIR, 'solar_service.py'))
+        ).strftime('%Y-%m-%d %H:%M')
+    except Exception:
+        return ''
+
+
+CODE_BUILD = _read_code_build()
+
 # --- GLOBÁLNA PAMÄŤ PRE SYSTÉMOVÉ LOGY ---
 SYSTEM_LOGS = []
 
@@ -1608,7 +1632,8 @@ def cloud_sync_loop():
                     except Exception:
                         _sl_ok = False
                     resp = requests.post(CLOUD_SERVER_URL + "/api/cm5/poll",
-                        json={"serial": serial_num, "smartlogger_sn": _sn_alive, "smartlogger_ok": _sl_ok},
+                        json={"serial": serial_num, "smartlogger_sn": _sn_alive, "smartlogger_ok": _sl_ok,
+                              "code_build": CODE_BUILD},
                         timeout=15, verify=False)
                     if resp.status_code == 200:
                         # Cloud odpovedal = internet funguje (LED nesvieti net_error)
