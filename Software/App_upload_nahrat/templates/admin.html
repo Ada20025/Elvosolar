@@ -662,6 +662,9 @@
                     'yield_today_kwh' => (float)($row['yield_today_kwh'] ?? 0),
                     'total_kwh' => (float)($row['total_kwh'] ?? 0),
                     'ip_address' => (string)($row['ip_address'] ?? ''),
+                    // verzia kodu v CM5 (box posiela pri polle) + verzia pred nou
+                    'code_build' => trim((string)($row['code_build'] ?? '')),
+                    'code_build_prev' => trim((string)($row['code_build_prev'] ?? '')),
                     'error_code' => $errFromDb,
                     'error_category' => $cat
                 ];
@@ -962,6 +965,7 @@
                                 <th>Zariadenie</th>
                                 <th>Sériové číslo</th>
                                 <th>IP adresa</th>
+                                <th>Kód boxu</th>
                                 <th>Diagnostika</th>
                             </tr>
                         </thead>
@@ -999,6 +1003,18 @@
                                 </td>
                                 <td class="mono" style="color:var(--muted);"><?php echo htmlspecialchars($dev['serial_number']); ?></td>
                                 <td class="mono"><?php echo htmlspecialchars(($dev['ip_address'] ?? '') !== '' ? $dev['ip_address'] : '—'); ?></td>
+                                <td class="mono" style="font-size:9.5px;white-space:nowrap;">
+                                    <?php if (($dev['code_build'] ?? '') !== ''): ?>
+                                        <div style="color:var(--text);"><?php echo htmlspecialchars($dev['code_build']); ?></div>
+                                        <div style="color:var(--muted);font-size:8.5px;">
+                                            <?php echo ($dev['code_build_prev'] ?? '') !== ''
+                                                ? 'predtým: ' . htmlspecialchars($dev['code_build_prev'])
+                                                : 'bez zmeny'; ?>
+                                        </div>
+                                    <?php else: ?>
+                                        <span style="color:var(--muted);">—</span>
+                                    <?php endif; ?>
+                                </td>
                                 <td>
                                     <div class="msg <?php echo $isNormal ? 'ok' : 'fault'; ?>"><?php echo htmlspecialchars($errText); ?></div>
                                 </td>

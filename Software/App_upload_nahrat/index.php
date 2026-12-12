@@ -4493,15 +4493,28 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
 
     // === VERZIA KODU BOXU: dôkaz, že update naozaj prešiel (appka ju zobrazí) ===
     try {
-        $cbPoll = trim((string)($data['code_build'] ?? ''));
+        $cbPoll = substr(trim((string)($data['code_build'] ?? '')), 0, 40);
         if ($cbPoll !== '') {
+            $elvoSaveCb = function () use ($pdo, $cbPoll, $serial) {
+                $stCb = $pdo->prepare("SELECT code_build FROM devices WHERE serial_number = ? LIMIT 1");
+                $stCb->execute([$serial]);
+                $oldCb = trim((string)$stCb->fetchColumn());
+                if ($oldCb !== '' && $oldCb !== $cbPoll) {
+                    // kód sa zmenil = update naozaj prešiel; starú verziu držíme pre admina
+                    $pdo->prepare("UPDATE devices SET code_build_prev = ?, code_build_at = ? WHERE serial_number = ?")
+                        ->execute([$oldCb, date('Y-m-d H:i:s'), $serial]);
+                }
+                $pdo->prepare("UPDATE devices SET code_build = ? WHERE serial_number = ?")
+                    ->execute([$cbPoll, $serial]);
+            };
             try {
-                $pdo->prepare("UPDATE devices SET code_build = ? WHERE serial_number = ?")
-                    ->execute([substr($cbPoll, 0, 40), $serial]);
+                $elvoSaveCb();
             } catch (Throwable $eCbMissing) {
-                $pdo->exec("ALTER TABLE devices ADD COLUMN code_build VARCHAR(40) DEFAULT ''");
-                $pdo->prepare("UPDATE devices SET code_build = ? WHERE serial_number = ?")
-                    ->execute([substr($cbPoll, 0, 40), $serial]);
+                $dcolsCb = $pdo->query("SHOW COLUMNS FROM devices")->fetchAll(PDO::FETCH_COLUMN);
+                if (!in_array('code_build', $dcolsCb)) $pdo->exec("ALTER TABLE devices ADD COLUMN code_build VARCHAR(40) DEFAULT ''");
+                if (!in_array('code_build_prev', $dcolsCb)) $pdo->exec("ALTER TABLE devices ADD COLUMN code_build_prev VARCHAR(40) DEFAULT ''");
+                if (!in_array('code_build_at', $dcolsCb)) $pdo->exec("ALTER TABLE devices ADD COLUMN code_build_at DATETIME NULL");
+                $elvoSaveCb();
             }
         }
     } catch (Throwable $eCbPoll) { /* poll nesmie zlyhať kvôli verzii kódu */ }
