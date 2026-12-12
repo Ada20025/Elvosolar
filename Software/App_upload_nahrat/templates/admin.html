@@ -222,8 +222,12 @@
             display: flex; align-items: center; justify-content: center;
         }
         .tile-ico i { width: 15px; height: 15px; }
-        .tile-val { font-family: 'IBM Plex Mono', monospace; font-size: 23px; font-weight: 600; letter-spacing: -.03em; }
+        .tile-val { font-family: 'IBM Plex Mono', monospace; font-size: 23px; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
         .tile-unit { font-size: 11px; color: var(--muted); font-weight: 500; margin-left: 3px; }
+        /* Cislo je vpravo, jednotka hned za ním */
+        .tile > div:last-child { display: flex; align-items: baseline; justify-content: flex-end; gap: 3px; }
+        .tile { transition: transform .2s ease, box-shadow .2s ease; }
+        .tile:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0, 0, 0, .08); }
 
         /* ---------- PANELY ---------- */
         .panels { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; margin-bottom: 16px; }
@@ -1378,6 +1382,44 @@
                 }
             } catch (e) { alert('Chyba pri ukladaní'); }
         }
+
+        // Cisla v dlazdicich sa pri nacitani animuju z nuly na svoju hodnotu
+        (function () {
+            function animate(el, finalText) {
+                var m = String(finalText).match(/^(-?[\d\s.,]+)(.*)$/);
+                if (!m) { el.textContent = finalText; return; }
+                var numTxt = m[1].trim();
+                var suffix = m[2] || '';
+                var norm = numTxt.replace(/\s/g, '');
+                var dm = norm.match(/[.,](\d+)$/);
+                var decimals = dm ? dm[1].length : 0;
+                var target = parseFloat(norm.replace(/,(?=\d{3}\b)/g, '').replace(',', '.'));
+                if (!isFinite(target)) { el.textContent = finalText; return; }
+                var start = 0;
+                function fmt(v) {
+                    var parts = v.toFixed(decimals).split('.');
+                    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+                    return parts.join(',');
+                }
+                function tick(now) {
+                    if (!start) start = now;
+                    var p = Math.min(1, (now - start) / 700);
+                    var e = 1 - Math.pow(1 - p, 3);
+                    el.textContent = fmt(target * e) + suffix;
+                    if (p < 1) requestAnimationFrame(tick); else el.textContent = finalText;
+                }
+                requestAnimationFrame(tick);
+            }
+            function run() {
+                document.querySelectorAll('.tile-val').forEach(function (el, i) {
+                    var finalText = el.textContent.trim();
+                    if (!finalText) return;
+                    setTimeout(function () { animate(el, finalText); }, 120 + i * 90);
+                });
+            }
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
+            else run();
+        })();
     </script>
 </body>
 </html>

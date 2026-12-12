@@ -864,6 +864,18 @@
             font-family: 'JetBrains Mono', monospace;
             letter-spacing: -0.5px;
             color: var(--text-primary);
+            font-variant-numeric: tabular-nums;
+            text-align: right;
+            align-self: stretch;
+        }
+
+        /* Cisla sa pri nacitani nadychaju zdola a karty jemne ožiju */
+        .metric-card {
+            transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
+        }
+        .metric-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 28px rgba(0, 0, 0, .18);
         }
 
         .metric-indicator-bar {
@@ -3279,6 +3291,39 @@
             return _telMemo.p;
         }
 
+        // Cislo sa pri prvom nacitani animuje z nuly na svoju hodnotu.
+        window.elvoAnimateNumber = function (el, finalText) {
+            if (!el) return;
+            var m = String(finalText).match(/^(-?[\d\s.,]+)(.*)$/);
+            if (!m) { el.textContent = finalText; return; }
+            var numTxt = m[1].trim();
+            var suffix = m[2] || '';
+            var norm = numTxt.replace(/\s/g, '');
+            var dm = norm.match(/[.,](\d+)$/);
+            var decimals = dm ? dm[1].length : 0;
+            var target = parseFloat(norm.replace(/,(?=\d{3}\b)/g, '').replace(',', '.'));
+            if (!isFinite(target)) { el.textContent = finalText; return; }
+            var start = 0;
+            function fmt(v) {
+                var parts = v.toFixed(decimals).split('.');
+                parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+                return parts.join(',');
+            }
+            function tick(now) {
+                if (!start) start = now;
+                var p = Math.min(1, (now - start) / 700);
+                var e = 1 - Math.pow(1 - p, 3);
+                el.textContent = fmt(target * e) + suffix;
+                if (p < 1) requestAnimationFrame(tick); else el.textContent = finalText;
+            }
+            requestAnimationFrame(tick);
+        };
+        function setMetric(el, text) {
+            if (!el) return;
+            if (!el.dataset.cuDone) { el.dataset.cuDone = '1'; window.elvoAnimateNumber(el, text); }
+            else el.textContent = text;
+        }
+
         async function fetchTelemetry() {
             try {
                 const data = await fetchTelemetryData();
@@ -3303,18 +3348,18 @@
                 const lkSoc = lk ? num(lk.soc) : null;
                 const lkPower = lk ? num(lk.power) : null;
                 const lkSeen = (lk && lk.last_seen) ? String(lk.last_seen).replace('T', ' ').substr(0, 16) : null;
-                if (elPower) elPower.innerText = (hasReal && powerW !== null) ? `${Math.round(powerW)} W`
-                    : (lkPower !== null ? `${Math.round(lkPower)} W` : '— W');
-                if (elSoc) elSoc.innerText = (hasReal && socPct !== null) ? `${Math.round(socPct)}%`
-                    : (lkSoc !== null ? `${Math.round(lkSoc)}%` : '— %');
+                setMetric(elPower, (hasReal && powerW !== null) ? `${Math.round(powerW)} W`
+                    : (lkPower !== null ? `${Math.round(lkPower)} W` : '— W'));
+                setMetric(elSoc, (hasReal && socPct !== null) ? `${Math.round(socPct)}%`
+                    : (lkSoc !== null ? `${Math.round(lkSoc)}%` : '— %'));
                 // Dnes vyrobene = sucet realnych merani vykonu FVE od 00:00.
                 // Odber zo siete (800 W) sa tu NEPISE — bez Smart Metera to bol
                 // len odhad, nie meranie.
                 const todayKwh = hasReal ? num(data.today_kwh) : null;
-                if (elCons) elCons.innerText = (todayKwh !== null) ? `${todayKwh.toFixed(2)} kWh` : '— kWh';
+                setMetric(elCons, (todayKwh !== null) ? `${todayKwh.toFixed(2)} kWh` : '— kWh');
                 // Celkova uspora je kumulativna hodnota ulozena v zariadeni (devices) —
                 // nezávisí od telemetrie, tak ju ukaz vzdy, ked ju DB ma.
-                if (elSaved) elSaved.innerText = (savedEur !== null) ? `${savedEur.toFixed(2)} €` : '— €';
+                setMetric(elSaved, (savedEur !== null) ? `${savedEur.toFixed(2)} €` : '— €');
 
                 const deviceBatPct = hasReal && num(data.device_battery_pct) !== null ? Math.round(data.device_battery_pct) : null;
 
