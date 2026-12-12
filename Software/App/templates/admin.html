@@ -965,7 +965,7 @@
                                 <th>Zariadenie</th>
                                 <th>Sériové číslo</th>
                                 <th>IP adresa</th>
-                                <th>Kód boxu</th>
+                                <th>FW zariadenia</th>
                                 <th>Diagnostika</th>
                             </tr>
                         </thead>
@@ -1006,27 +1006,18 @@
                                 <td class="mono" style="font-size:9.5px;white-space:nowrap;">
                                     <?php
                                         $cbNow = trim((string)($dev['code_build'] ?? ''));
-                                        $cbPrev = trim((string)($dev['code_build_prev'] ?? ''));
                                         $cbParts = preg_split('/\s+/', $cbNow, 2);
                                         $cbIsHash = (bool)preg_match('/^[0-9a-f]{7,40}$/i', $cbParts[0] ?? '');
                                     ?>
-                                    <?php if ($cbNow !== ''): ?>
-                                        <div style="color:var(--text);">
-                                            <?php if ($cbIsHash): ?>
-                                                <?php echo htmlspecialchars($cbParts[0]); ?>
-                                                <?php if (!empty($cbParts[1])): ?>
-                                                    <span style="color:var(--muted);font-size:8.5px;">· <?php echo htmlspecialchars($cbParts[1]); ?></span>
-                                                <?php endif; ?>
-                                            <?php else: ?>
-                                                <span style="font-size:9px;color:var(--muted);">verzia z</span>
-                                                <?php echo htmlspecialchars($cbNow); ?>
-                                            <?php endif; ?>
-                                        </div>
-                                        <?php if ($cbPrev !== ''): ?>
-                                            <div style="color:var(--muted);font-size:8.5px;">predtým: <?php echo htmlspecialchars($cbPrev); ?></div>
+                                    <?php if ($cbNow === ''): ?>
+                                        <span style="color:var(--muted);" title="Zariadenie ešte neposlalo verziu FW">—</span>
+                                    <?php elseif ($cbIsHash): ?>
+                                        <span style="color:var(--text);">FW <?php echo htmlspecialchars($cbParts[0]); ?></span>
+                                        <?php if (!empty($cbParts[1])): ?>
+                                            <span style="color:var(--muted);font-size:8.5px;">· <?php echo htmlspecialchars($cbParts[1]); ?></span>
                                         <?php endif; ?>
                                     <?php else: ?>
-                                        <span style="color:var(--muted);" title="Zariadenie ešte neposlalo verziu kódu">—</span>
+                                        <span style="color:var(--text);">FW z <?php echo htmlspecialchars($cbNow); ?></span>
                                     <?php endif; ?>
                                 </td>
                                 <td>
