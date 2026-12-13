@@ -275,6 +275,10 @@ def register_to_cloud(config):
         'name': str(config.get('device_name') or config.get('name') or 'Moje zariadenie'),
         'comm_mode': str(config.get('comm_mode') or 'LOCAL_MODBUS'),
         'serial': _serial,
+        # SmartLogger parametre — nech cloud DB drží správny test slave (default 205 -> 0)
+        'smartlogger_ip': str(config.get('smartlogger_ip') or config.get('smart_ip') or '').strip(),
+        'smartlogger_port': int(config.get('smartlogger_port') or config.get('smart_port') or 502),
+        'modbus_slave_id': int(config.get('smartlogger_unit_id') or config.get('unit_id') or 0),
         # E-mail admina, ktory setupoval - cloud priradi zariadenie presne TOMUTO uctu
         'owner_email': str(config.get('cloud_username') or '').strip()
     }

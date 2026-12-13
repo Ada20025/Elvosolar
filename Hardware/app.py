@@ -1695,8 +1695,14 @@ def cloud_sync_loop():
                         _rows = db_execute("SELECT name FROM devices LIMIT 1")
                         if _rows and _rows[0].get('name'): _name = str(_rows[0]['name'])
                     except Exception: pass
+                    _ms_sl = 0
+                    try:
+                        _msr = db_execute("SELECT modbus_slave_id FROM devices LIMIT 1")
+                        if _msr: _ms_sl = int(_msr[0].get('modbus_slave_id') or 0)
+                    except Exception: pass
                     _payload = {"serial": serial_num, "name": _name, "brand_id": "huawei",
                                 "category_id": "smartlogger", "model_id": "sl3000", "slave_id": 1,
+                                "modbus_slave_id": _ms_sl,
                                 "has_battery": True, "owner_email": _get_cloud_username()}
                     _rsh = requests.post(CLOUD_SERVER_URL + "/api/user/claim-device",
                         json=_payload, timeout=10, verify=False)

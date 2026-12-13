@@ -4970,6 +4970,15 @@ elseif ($path === '/api/cloud/sync-telemetry' && $method === 'POST') {
                     $pdo->prepare("UPDATE devices SET smartlogger_sn = ? WHERE id = ?")->execute([substr($slSnIn, 0, 64), $device_id]);
                 }
             } catch (Exception $eSn) { /* ignore */ }
+            // modbus_slave_id (test slave) — box je zdroj pravdy, nech cloud DB drzi spravnu hodnotu
+            try {
+                $msIn = null;
+                if (isset($data['modbus_slave_id'])) $msIn = intval($data['modbus_slave_id']);
+                elseif (isset($data['smartlogger_unit_id'])) $msIn = intval($data['smartlogger_unit_id']);
+                if ($msIn !== null) {
+                    $pdo->prepare("UPDATE devices SET modbus_slave_id = ? WHERE id = ?")->execute([$msIn, $device_id]);
+                }
+            } catch (Exception $eMs) { /* ignore */ }
             // alerty pri každej telemetrii
             try { eval_device_alerts($pdo, [$device_id]); } catch (Exception $eA) { /* ignore */ }
             

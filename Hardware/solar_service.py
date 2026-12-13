@@ -1190,6 +1190,14 @@ class SolarBackgroundService:
                         payload['smartlogger_sn'] = str(payload['smartlogger_sn'])[:64]
                     if getattr(self, '_fw_cache', ''):
                         payload['fw_version'] = str(self._fw_cache)[:40]
+                    # Posielaj modbus_slave_id (test slave) do cloudu, aby cloud DB
+                    # drzala spravnu hodnotu (default 205 -> 0) bez re-run setupu.
+                    try:
+                        _msr = db_execute("SELECT modbus_slave_id FROM devices LIMIT 1")
+                        if _msr:
+                            payload['modbus_slave_id'] = int(_msr[0].get('modbus_slave_id') or 0)
+                    except Exception:
+                        pass
             except Exception:
                 pass
             if self.cloud_queue.full():

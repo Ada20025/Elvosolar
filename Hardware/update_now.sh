@@ -188,9 +188,8 @@ rm -rf "$APP_DIR"/__pycache__ 2>/dev/null
 find "$APP_DIR" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null
 find "$APP_DIR" -name "*.pyc" -delete 2>/dev/null
 # Šablóny idú z GitHubu nanovo (staré medzičasom zmenené súbory by inak ostali)
-if [ -d "$APP_DIR/templates" ]; then
-    rm -rf "$APP_DIR/templates"
-fi
+# sudo: templates môžu byť vlastnené rootom (napr. z predchádzajúceho behu ako root)
+sudo rm -rf "$APP_DIR/templates" 2>/dev/null || rm -rf "$APP_DIR/templates" 2>/dev/null
 echo "    ✅ Starý kód a cache zmazané (database.db + venv ostávajú)"
 
 echo "[5/6] Kopírujem nové súbory..."
@@ -200,8 +199,9 @@ cp -f "$DL_DIR"/*.json "$APP_DIR/" 2>/dev/null
 cp -f "$DL_DIR"/*.txt "$APP_DIR/" 2>/dev/null
 cp -f "$DL_DIR"/*.md "$APP_DIR/" 2>/dev/null
 if [ -d "$DL_DIR/templates" ]; then
-    mkdir -p "$APP_DIR/templates"
-    cp -f "$DL_DIR"/templates/* "$APP_DIR/templates/" 2>/dev/null
+    sudo mkdir -p "$APP_DIR/templates" 2>/dev/null || mkdir -p "$APP_DIR/templates"
+    sudo cp -f "$DL_DIR"/templates/* "$APP_DIR/templates/" 2>/dev/null || cp -f "$DL_DIR"/templates/* "$APP_DIR/templates/" 2>/dev/null
+    sudo chown -R "$(id -u):$(id -g)" "$APP_DIR/templates" 2>/dev/null || true
 fi
 chmod +x "$APP_DIR"/*.sh 2>/dev/null
 # Verzia kódu pre appku a admin menu — dôkaz, ktorý commit box naozaj beží
