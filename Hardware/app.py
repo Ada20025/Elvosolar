@@ -499,8 +499,8 @@ def api_system_discover(brand: str = "", category: str = "", model: str = ""):
                 (local_sn, name, brand_id, cat_id, model_id, sid)
             )
         
-        cursor.execute("DELETE FROM system_settings WHERE key = 'is_claimed'")
-        cursor.execute("INSERT INTO system_settings (key, value) VALUES ('is_claimed', '1')")
+        # is_claimed zostava 0 — setup este nie je dokonceny (az setup_complete).
+        cursor.execute("INSERT OR IGNORE INTO system_settings (key, value) VALUES ('is_claimed', '0')")
         conn.commit()
         conn.close()
         return {
@@ -1980,8 +1980,7 @@ def cloud_sync_loop():
                         cursor.execute(
                             "INSERT OR REPLACE INTO devices (serial_number, name, password, brand_id, category_id, model_id, slave_id) VALUES (?, ?, 'pass', ?, ?, ?, ?)",
                             (local_sn, name, brand_id, cat_id, model_id, sid))
-                    cursor.execute("DELETE FROM system_settings WHERE key = 'is_claimed'")
-                    cursor.execute("INSERT INTO system_settings (key, value) VALUES ('is_claimed', '1')")
+                    # is_claimed sa nemeni — setup dokonci az setup_complete / claim.
                     conn.commit()
                     conn.close()
                 if discovered_slaves:

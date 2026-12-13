@@ -1475,10 +1475,10 @@
                     '<div id="stWait" class="text-[10px] text-slate-400 mt-1">Príkaz ' + pct + ' % ide cez WiFi do CM5 → CM5 zapisuje cez LAN na SmartLogger... (0 s)</div>';
 
                 // POLLING: CM5 po zápise pošle výsledok do cloudu → my ho vyzdvihneme
-                // RÝCHLO: každých 300 ms, max 10 s (CM5 príkaz vyzdvihne do ~5 s)
+                // RÝCHLO: každých 300 ms, max 20 s (CM5 príkaz vyzdvihne do ~5-10 s)
                 let receivedShown = false;
                 const POLL_MS = 300;
-                const POLL_MAX_S = 10;
+                const POLL_MAX_S = 20;
                 const pollResult = async (maxSec) => {
                     const deadline = Date.now() + maxSec * 1000;
                     while (Date.now() < deadline) {
@@ -1527,7 +1527,7 @@
                 } else {
                     setSlLed('error', 'bez potvrdenia');
                     resultBox.className = 'text-xs rounded-xl p-3 bg-amber-950/40 border border-amber-500/40 text-amber-300 space-y-1';
-                    resultBox.innerHTML = '⚠ Potvrdenie od CM5 nedorazilo do 10 s.' +
+                    resultBox.innerHTML = '⚠ Potvrdenie od CM5 nedorazilo do 20 s.' +
                         '<div class="text-[10px] mt-1">Box príkaz nepotvrdil — skontroluj, či beží a má internet. Ak sa hodnota v Enspire ZMENILA, klikni ANO.</div>' +
                         '<div id="cm5diag" class="text-[10px] text-slate-400 mt-1"></div>';
                     // DIAGNOSTIKA: ozvalo sa CM5 cloudu? akym serialom? caka prikaz?
