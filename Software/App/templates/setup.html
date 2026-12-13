@@ -1521,7 +1521,8 @@
                     setSlLed('error', 'CM5 nezapísal');
                     resultBox.className = 'text-xs rounded-xl p-3 bg-rose-950/40 border border-rose-500/40 text-rose-300 space-y-1';
                     resultBox.innerHTML = '✗ CM5 NEDOKÁZAL zapísať: ' + (confirmed.message || 'neznáma chyba') +
-                        '<div class="text-[10px] mt-1">Skontroluj LAN kábel CM5 ↔ SmartLogger a IP v kroku 4.</div>';
+                        '<div class="text-[10px] mt-1">Skontroluj LAN kábel CM5 ↔ SmartLogger a IP v kroku 4.</div>' +
+                        '<div class="text-[10px] mt-1 text-amber-300">Ak chyba obsahuje „odmietol zápis“: v SmartLoggeri zapni „Remote power schedule = Enable“ a v nastaveniach Modbus TCP pridaj IP adresu CM5 medzi povolené (restricted mode). Inak SmartLogger zápis odmietne (exception 4).</div>';
                     confirmRow.classList.add('hidden');
                     return;
                 } else {
