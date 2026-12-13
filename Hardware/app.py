@@ -1775,6 +1775,25 @@ def cloud_sync_loop():
                 name = config.get("name", "") or f"Striedac ID {slave_id}"
                 cursor.execute("INSERT OR REPLACE INTO devices (serial_number, name, password, brand_id, category_id, model_id, slave_id) VALUES (?, ?, 'pass', ?, ?, ?, ?)",
                     (local_sn, name, brand_id, cat_id, model_id, slave_id))
+                # SmartLogger parametre (TCP test slave) — nech web setup nakonfiguruje aj box lokalnu DB
+                try:
+                    sl_ip_cd = str(config.get('smartlogger_ip') or config.get('smart_ip') or '').strip()
+                    sl_port_cd = int(config.get('smartlogger_port') or config.get('smart_port') or 502)
+                    sl_unit_cd = int(config.get('smartlogger_unit_id') or config.get('unit_id') or 0)
+                    if 'smartlogger_ip' not in [r[1] for r in cursor.execute("PRAGMA table_info(devices)").fetchall()]:
+                        pass
+                    set_parts_cd, set_vals_cd = [], []
+                    dcols_cd = [r[1] for r in cursor.execute("PRAGMA table_info(devices)").fetchall()]
+                    if sl_ip_cd and 'smartlogger_ip' in dcols_cd:
+                        set_parts_cd += ['smartlogger_ip=?', 'smartlogger_port=?', 'modbus_slave_id=?']
+                        set_vals_cd += [sl_ip_cd, sl_port_cd, sl_unit_cd]
+                    if 'connection_type' in dcols_cd:
+                        set_parts_cd.append('connection_type=?'); set_vals_cd.append('modbus_tcp' if sl_ip_cd else 'modbus_rtu')
+                    if set_parts_cd:
+                        set_vals_cd.append(local_sn)
+                        cursor.execute(f"UPDATE devices SET {', '.join(set_parts_cd)} WHERE serial_number=?", set_vals_cd)
+                except Exception as _ecd:
+                    log_message(f"[CLOUD SYNC] claim_device SmartLogger skip: {_ecd}")
                 # is_claimed zostava 0 — setup este nie je dokonceny (az setup_complete).
                 conn.commit()
                 conn.close()

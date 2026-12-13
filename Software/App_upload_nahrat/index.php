@@ -5713,9 +5713,9 @@ elseif ($path === '/api/user/claim-device' && $method === 'POST') {
     $sl_ip_in = isset($data['smartlogger_ip']) ? trim((string)$data['smartlogger_ip']) : null;
     $sl_port_in = isset($data['smartlogger_port']) ? intval($data['smartlogger_port']) : null;
     $sl_unit_in = null;
-    if (isset($data['modbus_slave_id'])) $sl_unit_in = intval($data['modbus_slave_id']);
-    elseif (isset($data['smartlogger_unit_id'])) $sl_unit_in = intval($data['smartlogger_unit_id']);
+    if (isset($data['smartlogger_unit_id'])) $sl_unit_in = intval($data['smartlogger_unit_id']);
     elseif (isset($data['unit_id'])) $sl_unit_in = intval($data['unit_id']);
+    elseif (isset($data['modbus_slave_id'])) $sl_unit_in = intval($data['modbus_slave_id']);
 
     // SETUP BEZ KÁBLA: prehliadač serial CM5 nepozná (žiadny USB kábel). Prevezmeme serial
     // z DB — najprv z riadku, ktorý CM5 práve hlási (report-ip plní last_seen), inak

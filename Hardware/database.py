@@ -33,7 +33,7 @@ def ensure_device_columns(conn) -> None:
             ('connection_type', "TEXT DEFAULT 'modbus_tcp'"),
             ('smartlogger_ip', "TEXT DEFAULT ''"),
             ('smartlogger_port', 'INTEGER DEFAULT 502'),
-            ('modbus_slave_id', 'INTEGER DEFAULT 205'),
+            ('modbus_slave_id', 'INTEGER DEFAULT 0'),
             ('status', "TEXT DEFAULT 'offline'"),
         ]:
             if col not in cols:
@@ -41,6 +41,13 @@ def ensure_device_columns(conn) -> None:
                     cur.execute("ALTER TABLE devices ADD COLUMN " + col + " " + ddl)
                 except Exception:
                     pass
+        # Migracia: stary default 205 (control slave RS485) bol nespravne ulozeny
+        # v stlpci modbus_slave_id (TCP test slave). Konvertuj 205 -> 0.
+        try:
+            cur.execute("UPDATE devices SET modbus_slave_id = 0 WHERE modbus_slave_id = 205")
+            conn.commit()
+        except Exception:
+            pass
         conn.commit()
         _SCHEMA_ENSURED = True
     except Exception:
@@ -107,7 +114,7 @@ def init_db():
             connection_type TEXT DEFAULT 'modbus_tcp',
             smartlogger_ip TEXT DEFAULT '192.168.8.10',
             smartlogger_port INTEGER DEFAULT 502,
-            modbus_slave_id INTEGER DEFAULT 205,
+            modbus_slave_id INTEGER DEFAULT 0,
             min_okte_price_eur REAL DEFAULT 0,
             admin_command TEXT DEFAULT '',
             sub_type TEXT DEFAULT '',
@@ -127,7 +134,7 @@ def init_db():
                 ('connection_type', "TEXT DEFAULT 'modbus_tcp'"),
                 ('smartlogger_ip', "TEXT DEFAULT ''"),
                 ('smartlogger_port', 'INTEGER DEFAULT 502'),
-                ('modbus_slave_id', 'INTEGER DEFAULT 205'),
+                ('modbus_slave_id', 'INTEGER DEFAULT 0'),
                 ('status', "TEXT DEFAULT 'offline'"),
             ]:
                 if _col not in _dev_cols:

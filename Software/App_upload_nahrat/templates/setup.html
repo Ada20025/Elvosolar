@@ -963,8 +963,7 @@
                 connection_type: connType === 'tcp' ? 'modbus_tcp' : (connType === 'rtu' ? 'modbus_rtu' : 'hybrid'),
                 smartlogger_ip: (document.getElementById('smartloggerIpInput')?.value || '').trim(),
                 smartlogger_port: parseInt(document.getElementById('smartloggerPortInput')?.value) || 502,
-                smartlogger_unit_id: parseInt(document.getElementById('smartloggerUnitIdInput')?.value) || 0,
-                modbus_slave_id: parseInt(document.getElementById('smartRtuSlaveIdInput')?.value) || 205
+                smartlogger_unit_id: parseInt(document.getElementById('smartloggerUnitIdInput')?.value) || 0
             };
 
             const payloadString = JSON.stringify(configPayload);

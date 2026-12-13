@@ -135,13 +135,13 @@ def apply_config(config):
         if row:
             cursor.execute(
                 "UPDATE devices SET serial_number=?, name=?, brand_id=?, category_id=?, model_id=?, sub_type=?, modbus_slave_id=? WHERE id=?",
-                (box_serial, device_name, brand_id, category_id, model_id, category_id, slave_id, row[0])
+                (box_serial, device_name, brand_id, category_id, model_id, category_id, 0, row[0])
             )
             keep_id = row[0]
         else:
             cursor.execute(
                 "INSERT INTO devices (serial_number, name, brand_id, category_id, model_id, sub_type, modbus_slave_id) VALUES (?,?,?,?,?,?,?)",
-                (box_serial, device_name, brand_id, category_id, model_id, category_id, slave_id)
+                (box_serial, device_name, brand_id, category_id, model_id, category_id, 0)
             )
             keep_id = cursor.lastrowid
 
