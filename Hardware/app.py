@@ -1087,8 +1087,7 @@ def save_claimed_device(data: InverterSetupRequest):
         "INSERT OR REPLACE INTO devices (serial_number, name, password, brand_id, category_id, model_id, slave_id) VALUES (?, ?, 'pass', ?, ?, ?, ?)",
         (local_sn, custom_name, data.brand_id, data.category_id, data.model_id, data.slave_id)
     )
-    cursor.execute("DELETE FROM system_settings WHERE key = 'is_claimed'")
-    cursor.execute("INSERT INTO system_settings (key, value) VALUES ('is_claimed', '1')")
+    # is_claimed zostava 0 — setup este nie je dokonceny (az setup_complete).
     conn.commit()
     conn.close()
     return {"status": "success"}
@@ -1768,11 +1767,9 @@ def cloud_sync_loop():
                 model_id = config.get("model_id", "")
                 slave_id = config.get("slave_id", 1)
                 name = config.get("name", "") or f"Striedac ID {slave_id}"
-                cursor.execute(
-                    "INSERT OR REPLACE INTO devices (serial_number, name, password, brand_id, category_id, model_id, slave_id) VALUES (?, ?, 'pass', ?, ?, ?, ?)",
+                cursor.execute("INSERT OR REPLACE INTO devices (serial_number, name, password, brand_id, category_id, model_id, slave_id) VALUES (?, ?, 'pass', ?, ?, ?, ?)",
                     (local_sn, name, brand_id, cat_id, model_id, slave_id))
-                cursor.execute("DELETE FROM system_settings WHERE key = 'is_claimed'")
-                cursor.execute("INSERT INTO system_settings (key, value) VALUES ('is_claimed', '1')")
+                # is_claimed zostava 0 — setup este nie je dokonceny (az setup_complete).
                 conn.commit()
                 conn.close()
                 result = {"status": "success", "message": f"Zariadenie ulozene (slave_id={slave_id})"}
