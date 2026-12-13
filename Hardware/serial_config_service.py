@@ -825,15 +825,51 @@ def serial_reader_loop():
         time.sleep(3)
 
 
+def _wlan0_has_ip():
+    """True ak wlan0 ma IPv4 adresu (aj bez default route)."""
+    import subprocess
+    try:
+        r = subprocess.run(['ip', '-4', 'addr', 'show', 'dev', 'wlan0'], capture_output=True, text=True, timeout=5)
+        return 'inet ' in (r.stdout or '')
+    except Exception:
+        return False
+
+
+def _wlan0_gateway():
+    """Vrati gateway wlan0 ak je znama (z route alebo dhcp lease)."""
+    import subprocess, re
+    try:
+        r = subprocess.run(['ip', 'route', 'show', 'dev', 'wlan0'], capture_output=True, text=True, timeout=5)
+        for l in (r.stdout or '').splitlines():
+            m = re.search(r'default via (\S+)', l)
+            if m:
+                return m.group(1)
+            m = re.search(r'via (\S+)', l)
+            if m and 'default' in l:
+                return m.group(1)
+    except Exception:
+        pass
+    # fallback: skus dhcpcd lease
+    try:
+        with open('/var/lib/dhcpcd5/dhcpcd-wlan0.lease', 'r') as f:
+            txt = f.read()
+        m = re.search(r'router=([^\s]+)', txt)
+        if m:
+            return m.group(1).split(',')[0]
+    except Exception:
+        pass
+    return None
+
+
 def heal_default_route():
     """Sieťová samooprava: ak default route ide cez eth0 (LAN ku SmartLoggerovi, ktorý
     nemá internet), presmeruj internet cez WiFi. SmartLogger host route na eth0 ostáva.
-    Rieši 'Cloud nedostupny (connect timeout)' pri pripojenom LAN kábli + WiFi."""
+    Rieši 'Cloud nedostupny (connect timeout)' pri pripojenom LAN kábli + WiFi.
+    Beží ako root (systemd User=root), takže ip route príkazy fungujú bez sudo."""
     import subprocess
     try:
         r = subprocess.run(['ip', 'route', 'show', 'default'], capture_output=True, text=True, timeout=5)
         routes = [l for l in (r.stdout or '').strip().splitlines() if l.strip()]
-        # Nájdi default route cez eth0 (device route, nie cez gateway)
         eth_default = None
         wifi_default = None
         for l in routes:
@@ -841,14 +877,45 @@ def heal_default_route():
                 eth_default = l
             elif 'wlan0' in l:
                 wifi_default = l
-        if eth_default and wifi_default:
-            # eth0 default + WiFi default = konflikt. Zmaž eth0 default (internet má ísť cez WiFi).
+
+        wlan_ip = _wlan0_has_ip()
+
+        # 1) Konflikt: eth0 default + (wifi default alebo wlan0 IP). Zmaž eth0 default.
+        if eth_default and (wifi_default or wlan_ip):
             subprocess.run(['ip', 'route', 'del', 'default', 'dev', 'eth0'], capture_output=True, timeout=5)
             log("[NET-HEAL] Default route cez eth0 zruseny (internet ide cez WiFi; SmartLogger host route ostáva)")
-        elif eth_default and not wifi_default:
-            # Len eth0 default a žiadna WiFi — skús ping na internet; ak nemá, nic (uživatel nemá WiFi)
-            log("[NET-HEAL] Default route je len cez eth0 a WiFi nie je pripojená — internet nemusí fungovať")
-        # WiFi default bez eth0 default = OK (normálny stav)
+            # refresh
+            r = subprocess.run(['ip', 'route', 'show', 'default'], capture_output=True, text=True, timeout=5)
+            routes = [l for l in (r.stdout or '').strip().splitlines() if l.strip()]
+            wifi_default = any('wlan0' in l for l in routes)
+
+        # 2) Ak po zruseni (alebo uz predtym) nie je ziadny default cez wlan0, ale wlan0 ma IP,
+        #    dopln default route cez wlan0 gateway.
+        if wlan_ip and not any('wlan0' in l for l in routes):
+            gw = _wlan0_gateway()
+            if gw:
+                subprocess.run(['ip', 'route', 'replace', 'default', 'via', gw, 'dev', 'wlan0'], capture_output=True, timeout=5)
+                log(f"[NET-HEAL] Doplnena default route cez wlan0 gateway {gw}")
+
+        # 3) Trvala ochrana: zapis do dhcpcd.conf, aby eth0 nedostaval default route (best-effort).
+        try:
+            cfg_path = '/etc/dhcpcd.conf'
+            with open(cfg_path, 'r') as f:
+                txt = f.read()
+            marker = '# elvo-no-gateway-eth0'
+            if marker not in txt:
+                # pridaj blok pre eth0 bez gateway
+                block = '\n' + marker + '\ninterface eth0\nno gateway\n'
+                with open(cfg_path, 'a') as f:
+                    f.write(block)
+                # restart dhcpcd (best-effort, neblokuj)
+                subprocess.Popen(['systemctl', 'restart', 'dhcpcd'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                log("[NET-HEAL] Trvala ochrana: eth0 no gateway zapisana do dhcpcd.conf")
+        except Exception:
+            pass
+
+        # 4) Perzistentna host route na SmartLogger cez eth0 (aby stale fungovalo ovladanie)
+        # (uz spravene inde, tu len nic)
     except Exception as _e:
         try:
             log(f"[NET-HEAL] Preskočené: {_e}")

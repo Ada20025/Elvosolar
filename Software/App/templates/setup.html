@@ -1305,7 +1305,10 @@
                     body: JSON.stringify({
                         name: name, brand_id: brand_id, category_id: cat_id, model_id: model_id,
                         slave_id: 1, has_battery: document.getElementById('wizardHasBattery')?.checked ?? true,
-                        serial: window._cm5Serial || '', owner_email: owner_email
+                        serial: window._cm5Serial || '', owner_email: owner_email,
+                        smartlogger_ip: (document.getElementById('smartloggerIpInput')?.value || '').trim() || '192.168.8.10',
+                        smartlogger_port: parseInt(document.getElementById('smartloggerPortInput')?.value) || 502,
+                        modbus_slave_id: parseInt(document.getElementById('smartloggerUnitIdInput')?.value) || 0
                     })
                 });
                 const d = await r.json();

@@ -1585,7 +1585,7 @@ def cloud_sync_loop():
             except Exception as _e_wifi:
                 if _wifi_retry_counter % 60 == 0:
                     log_message(f"[WIFI] Kontrola WiFi zlyhala: {_e_wifi}")
-        if _net_heal_counter % 36 == 0:  # raz za ~3 minúty: skontroluj route konflikt
+        if _net_heal_counter % 6 == 0:  # raz za ~30 s: skontroluj route konflikt (eth0 default vs WiFi)
             try:
                 from serial_config_service import heal_default_route
                 heal_default_route()

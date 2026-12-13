@@ -33,6 +33,7 @@ require_once __DIR__ . '/mqtt_lib.php';
 // === BEZPEČNOSTNÉ HLAVIČKY ===
 header('X-Frame-Options: SAMEORIGIN');
 header('X-Content-Type-Options: nosniff');
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
 header('Referrer-Policy: strict-origin-when-cross-origin');
 header('Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()');
 header('X-Permitted-Cross-Domain-Policies: none');
@@ -54,21 +55,21 @@ if (!function_exists('elvo_gate_creds')) {
     function elvo_gate_creds($pdo) {
         $u = getenv('ACCESS_GATE_USER'); $p = getenv('ACCESS_GATE_PASS');
         if ($u && $p) return ['user' => (string)$u, 'pass' => (string)$p, 'env' => true];
-        // keď DB nejde, nesmieme spadnúť na bielu obrazovku
+        // keď DB nejde, nesmieme spadnúť na bielu obrazovku ani na známe heslo
         if (!($pdo instanceof PDO)) {
-            return ['user' => 'admin', 'hash' => password_hash('ELVO-ACCESS-2026', PASSWORD_DEFAULT), 'env' => false];
+            return null;
         }
         try {
             $pdo->exec("CREATE TABLE IF NOT EXISTS access_gate (id TINYINT PRIMARY KEY, gate_user VARCHAR(64) NOT NULL, gate_pass_hash VARCHAR(255) NOT NULL)");
             $row = $pdo->query("SELECT gate_user, gate_pass_hash FROM access_gate WHERE id = 1")->fetch();
             if (!$row) {
                 $pdo->prepare("REPLACE INTO access_gate (id, gate_user, gate_pass_hash) VALUES (1, ?, ?)")
-                    ->execute(['admin', password_hash('ELVO-ACCESS-2026', PASSWORD_DEFAULT)]);
+                    ->execute(['admin', password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT)]);
                 $row = $pdo->query("SELECT gate_user, gate_pass_hash FROM access_gate WHERE id = 1")->fetch();
             }
             return ['user' => (string)$row['gate_user'], 'hash' => (string)$row['gate_pass_hash'], 'env' => false];
         } catch (Throwable $e) {
-            return ['user' => 'admin', 'hash' => password_hash('ELVO-ACCESS-2026', PASSWORD_DEFAULT), 'env' => false];
+            return null;
         }
     }
     function elvo_gate_token($creds) {
@@ -83,7 +84,7 @@ if (!function_exists('elvo_gate_creds')) {
     }
     // buď údaje správcu, alebo e-mail a heslo účtu
     function elvo_gate_verify($pdo, $creds, $gu, $gp) {
-        if ($gu === '' || $gp === '') return false;
+        if (!is_array($creds) || $gu === '' || $gp === '') return false;
         // 1) Prístupové údaje správcu
         if (hash_equals($creds['user'], $gu)
             && (($creds['env'] ?? false) ? hash_equals($creds['pass'], $gp) : password_verify($gp, $creds['hash']))) {
@@ -720,19 +721,18 @@ $elvo_gate_ok = false;
 if (!empty($_SESSION['user_id'])) {
     // prihlásený → obnov cookie
     $elvo_creds = elvo_gate_creds($pdo);
-    if (!isset($_COOKIE['elvo_access']) || !hash_equals(elvo_gate_token($elvo_creds), (string)$_COOKIE['elvo_access'])) {
+    if (is_array($elvo_creds) && (!isset($_COOKIE['elvo_access']) || !hash_equals(elvo_gate_token($elvo_creds), (string)$_COOKIE['elvo_access']))) {
         elvo_gate_set_cookie($elvo_creds);
     }
     $elvo_gate_ok = true;
 } elseif (isset($_COOKIE['elvo_access'])) {
     $elvo_creds = elvo_gate_creds($pdo);
-    if (hash_equals(elvo_gate_token($elvo_creds), (string)$_COOKIE['elvo_access'])) $elvo_gate_ok = true;
+    if (is_array($elvo_creds) && hash_equals(elvo_gate_token($elvo_creds), (string)$_COOKIE['elvo_access'])) $elvo_gate_ok = true;
 }
 // zapamätané zariadenie (kľúč + brána)
 if (!$elvo_gate_ok && elvo_device_ok()) {
     $elvo_creds = elvo_gate_creds($pdo);
-    elvo_gate_set_cookie($elvo_creds);
-    $elvo_gate_ok = true;
+    if (is_array($elvo_creds)) { elvo_gate_set_cookie($elvo_creds); $elvo_gate_ok = true; }
 }
 // tajný kľúč v URL, mení sa každý mesiac 1. dňa
 // minulý kľúč platí ešte mesiac, aktuálna adresa je v url_key_now.php
@@ -4591,20 +4591,9 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                     'config' => ['action' => 'reset_db', 'cmd_key' => 'wipe_' . time()],
                 ]);
             }
-            if ($wipeRow && !empty($wipeRow['done_at'])) {
-                // Zariadenie je po resete — 24 h ho nepustime samo-pre-registrovat spat do DB
-                try {
-                    $wChk = $pdo->prepare("SELECT serial_number FROM device_wipes WHERE serial_number = ? AND done_at > DATE_SUB(NOW(), INTERVAL 24 HOUR) LIMIT 1");
-                    $wChk->execute([$serial]);
-                    if ($wChk->fetch()) {
-                        elvo_cm5_poll_note($pdo, $serial, 'wiped');
-                        send_json(['status' => 'wiped']);
-                    }
-                } catch (Exception $eW3) { }
-            }
-            // SETUP BEZ KÁBLA: riadok vytvorený setupom nemá serial (prehliadač ho nepozná),
-            // ale čaká na ňom príkaz. Previažeme ho na serial, ktorým sa CM5 hlási →
-            // príkaz sa doručí (inak by ostal visieť na riadku, ktorý CM5 nikdy nečíta).
+            // SETUP BEZ KÁBLA: najprv skús previazať setup-riadok (empty serial + admin_command)
+            // na serial, ktorým sa CM5 hlási. Má prednosť pred wiped cooldown, inak by
+            // re-setup po vymazaní DB nikdy neprešiel (CM5 by dostal 'wiped' a príkaz by ostal visieť).
             $bound = false;
             try {
                 $bStmt = $pdo->prepare("SELECT id FROM devices WHERE (serial_number IS NULL OR serial_number = '') AND admin_command IS NOT NULL AND admin_command <> '' ORDER BY id DESC LIMIT 1");
@@ -4613,9 +4602,25 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                 if ($bRow) {
                     $pdo->prepare("UPDATE devices SET serial_number = ? WHERE id = ?")->execute([$serial, intval($bRow['id'])]);
                     $bound = true;
+                    // zruš wipe cooldown, aby sa CM5 mohlo znova registrovať
+                    try { $pdo->prepare("DELETE FROM device_wipes WHERE serial_number = ?")->execute([$serial]); } catch (Exception $eWc) { }
                 }
             } catch (Exception $eB) { /* fallback nizsie */ }
-            if (!$bound) {
+
+            if ($bound) {
+                // pokračuj do hlavného bloku (doručí admin_command) — neskonči tu
+            } else {
+                if ($wipeRow && !empty($wipeRow['done_at'])) {
+                    // Zariadenie je po resete — 24 h ho nepustime samo-pre-registrovat spat do DB
+                    try {
+                        $wChk = $pdo->prepare("SELECT serial_number FROM device_wipes WHERE serial_number = ? AND done_at > DATE_SUB(NOW(), INTERVAL 24 HOUR) LIMIT 1");
+                        $wChk->execute([$serial]);
+                        if ($wChk->fetch()) {
+                            elvo_cm5_poll_note($pdo, $serial, 'wiped');
+                            send_json(['status' => 'wiped']);
+                        }
+                    } catch (Exception $eW3) { }
+                }
                 // Neznamy serial — CM5 sa samo pre-registruje (self-healing serialu v DB)
                 elvo_cm5_poll_note($pdo, $serial, 'unknown_serial');
                 send_json(['status' => 'unknown_serial']);
@@ -5700,6 +5705,13 @@ elseif ($path === '/api/user/claim-device' && $method === 'POST') {
     $slave_id = intval($data['slave_id'] ?? 1);
     $has_battery = $data['has_battery'] ?? true;
     $serial = trim($data['serial'] ?? '');
+    // SmartLogger parametre — nech test 2 (web) zapisuje na spravny register/slave
+    $sl_ip_in = isset($data['smartlogger_ip']) ? trim((string)$data['smartlogger_ip']) : null;
+    $sl_port_in = isset($data['smartlogger_port']) ? intval($data['smartlogger_port']) : null;
+    $sl_unit_in = null;
+    if (isset($data['modbus_slave_id'])) $sl_unit_in = intval($data['modbus_slave_id']);
+    elseif (isset($data['smartlogger_unit_id'])) $sl_unit_in = intval($data['smartlogger_unit_id']);
+    elseif (isset($data['unit_id'])) $sl_unit_in = intval($data['unit_id']);
 
     // SETUP BEZ KÁBLA: prehliadač serial CM5 nepozná (žiadny USB kábel). Prevezmeme serial
     // z DB — najprv z riadku, ktorý CM5 práve hlási (report-ip plní last_seen), inak
@@ -5820,7 +5832,21 @@ elseif ($path === '/api/user/claim-device' && $method === 'POST') {
                 $rowS = $qS->fetch();
                 if ($rowS && !empty($rowS['serial_number'])) { $out_serial = (string)$rowS['serial_number']; }
             }
-        } catch (Exception $eS3) { }
+                } catch (Exception $eS3) { }
+
+        // Ulož SmartLogger IP/port/unit, aby test 2 (web) zapisoval na správny register/slave.
+        if ($final_dev_id) {
+            $slSets = [];
+            $slVals = [];
+            if ($sl_ip_in !== null && $sl_ip_in !== '') { $slSets[] = 'smartlogger_ip = ?'; $slVals[] = $sl_ip_in; }
+            if ($sl_port_in !== null && $sl_port_in > 0) { $slSets[] = 'smartlogger_port = ?'; $slVals[] = $sl_port_in; }
+            if ($sl_unit_in !== null) { $slSets[] = 'modbus_slave_id = ?'; $slVals[] = $sl_unit_in; }
+            if ($slSets) {
+                $slVals[] = $final_dev_id;
+                try { $pdo->prepare('UPDATE devices SET ' . implode(', ', $slSets) . ' WHERE id = ?')->execute($slVals); } catch (Exception $eSl) { /* best-effort */ }
+            }
+        }
+
         send_json(['status' => 'success', 'name' => $name, 'user_id' => $user_id, 'serial' => $serial, 'device_serial' => $out_serial, 'device_id' => $final_dev_id ? $final_dev_id : null]);
     } catch (Exception $e) {
         send_json(['status' => 'error', 'message' => $e->getMessage()]);

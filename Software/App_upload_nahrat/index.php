@@ -4591,20 +4591,8 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                     'config' => ['action' => 'reset_db', 'cmd_key' => 'wipe_' . time()],
                 ]);
             }
-            if ($wipeRow && !empty($wipeRow['done_at'])) {
-                // Zariadenie je po resete — 24 h ho nepustime samo-pre-registrovat spat do DB
-                try {
-                    $wChk = $pdo->prepare("SELECT serial_number FROM device_wipes WHERE serial_number = ? AND done_at > DATE_SUB(NOW(), INTERVAL 24 HOUR) LIMIT 1");
-                    $wChk->execute([$serial]);
-                    if ($wChk->fetch()) {
-                        elvo_cm5_poll_note($pdo, $serial, 'wiped');
-                        send_json(['status' => 'wiped']);
-                    }
-                } catch (Exception $eW3) { }
-            }
-            // SETUP BEZ KÁBLA: riadok vytvorený setupom nemá serial (prehliadač ho nepozná),
-            // ale čaká na ňom príkaz. Previažeme ho na serial, ktorým sa CM5 hlási →
-            // príkaz sa doručí (inak by ostal visieť na riadku, ktorý CM5 nikdy nečíta).
+            // SETUP BEZ KÁBLA: najprv skús previazať setup-riadok (empty serial + admin_command)
+            // na serial, ktorým sa CM5 hlási. Má prednosť pred wiped cooldown.
             $bound = false;
             try {
                 $bStmt = $pdo->prepare("SELECT id FROM devices WHERE (serial_number IS NULL OR serial_number = '') AND admin_command IS NOT NULL AND admin_command <> '' ORDER BY id DESC LIMIT 1");
@@ -4613,10 +4601,23 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                 if ($bRow) {
                     $pdo->prepare("UPDATE devices SET serial_number = ? WHERE id = ?")->execute([$serial, intval($bRow['id'])]);
                     $bound = true;
+                    try { $pdo->prepare("DELETE FROM device_wipes WHERE serial_number = ?")->execute([$serial]); } catch (Exception $eWc) { }
                 }
             } catch (Exception $eB) { /* fallback nizsie */ }
-            if (!$bound) {
-                // Neznamy serial — CM5 sa samo pre-registruje (self-healing serialu v DB)
+
+            if ($bound) {
+                // pokračuj do hlavného bloku (doručí admin_command)
+            } else {
+                if ($wipeRow && !empty($wipeRow['done_at'])) {
+                    try {
+                        $wChk = $pdo->prepare("SELECT serial_number FROM device_wipes WHERE serial_number = ? AND done_at > DATE_SUB(NOW(), INTERVAL 24 HOUR) LIMIT 1");
+                        $wChk->execute([$serial]);
+                        if ($wChk->fetch()) {
+                            elvo_cm5_poll_note($pdo, $serial, 'wiped');
+                            send_json(['status' => 'wiped']);
+                        }
+                    } catch (Exception $eW3) { }
+                }
                 elvo_cm5_poll_note($pdo, $serial, 'unknown_serial');
                 send_json(['status' => 'unknown_serial']);
             }
@@ -5700,6 +5701,12 @@ elseif ($path === '/api/user/claim-device' && $method === 'POST') {
     $slave_id = intval($data['slave_id'] ?? 1);
     $has_battery = $data['has_battery'] ?? true;
     $serial = trim($data['serial'] ?? '');
+    $sl_ip_in = isset($data['smartlogger_ip']) ? trim((string)$data['smartlogger_ip']) : null;
+    $sl_port_in = isset($data['smartlogger_port']) ? intval($data['smartlogger_port']) : null;
+    $sl_unit_in = null;
+    if (isset($data['modbus_slave_id'])) $sl_unit_in = intval($data['modbus_slave_id']);
+    elseif (isset($data['smartlogger_unit_id'])) $sl_unit_in = intval($data['smartlogger_unit_id']);
+    elseif (isset($data['unit_id'])) $sl_unit_in = intval($data['unit_id']);
 
     // SETUP BEZ KÁBLA: prehliadač serial CM5 nepozná (žiadny USB kábel). Prevezmeme serial
     // z DB — najprv z riadku, ktorý CM5 práve hlási (report-ip plní last_seen), inak
@@ -5820,7 +5827,20 @@ elseif ($path === '/api/user/claim-device' && $method === 'POST') {
                 $rowS = $qS->fetch();
                 if ($rowS && !empty($rowS['serial_number'])) { $out_serial = (string)$rowS['serial_number']; }
             }
-        } catch (Exception $eS3) { }
+                } catch (Exception $eS3) { }
+
+        if ($final_dev_id) {
+            $slSets = [];
+            $slVals = [];
+            if ($sl_ip_in !== null && $sl_ip_in !== '') { $slSets[] = 'smartlogger_ip = ?'; $slVals[] = $sl_ip_in; }
+            if ($sl_port_in !== null && $sl_port_in > 0) { $slSets[] = 'smartlogger_port = ?'; $slVals[] = $sl_port_in; }
+            if ($sl_unit_in !== null) { $slSets[] = 'modbus_slave_id = ?'; $slVals[] = $sl_unit_in; }
+            if ($slSets) {
+                $slVals[] = $final_dev_id;
+                try { $pdo->prepare('UPDATE devices SET ' . implode(', ', $slSets) . ' WHERE id = ?')->execute($slVals); } catch (Exception $eSl) { /* best-effort */ }
+            }
+        }
+
         send_json(['status' => 'success', 'name' => $name, 'user_id' => $user_id, 'serial' => $serial, 'device_serial' => $out_serial, 'device_id' => $final_dev_id ? $final_dev_id : null]);
     } catch (Exception $e) {
         send_json(['status' => 'error', 'message' => $e->getMessage()]);
