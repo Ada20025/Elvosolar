@@ -23,6 +23,26 @@ import serial
 from datetime import datetime
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _cloud_headers():
+    """Hlavičky pre strojové API: vlastný User-Agent + X-CM5-Token (env CM5_API_TOKEN alebo DB)."""
+    h = {"User-Agent": "ElvoControll-CM5/1.0"}
+    tok = (os.environ.get("CM5_API_TOKEN") or "").strip()
+    if not tok:
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT value FROM system_settings WHERE key = 'cm5_api_token' LIMIT 1")
+            row = cur.fetchone()
+            conn.close()
+            if row and row[0]:
+                tok = str(row[0]).strip()
+        except Exception:
+            pass
+    if tok:
+        h["X-CM5-Token"] = tok
+    return h
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
@@ -194,9 +214,14 @@ def apply_config(config):
                     "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('wifi_ssid', ?)",
                     (ssid,)
                 )
+                try:
+                    from database import encrypt_secret
+                    _wifi_pw = encrypt_secret(password)
+                except Exception:
+                    _wifi_pw = password
                 cursor.execute(
                     "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('wifi_pass', ?)",
-                    (password,)
+                    (_wifi_pw,)
                 )
             except Exception:
                 pass
@@ -245,7 +270,7 @@ def apply_config(config):
 
 def register_to_cloud(config):
     """
-    CM5 sa SAM zaregistruje do cloudovej DB (Railway).
+    CM5 sa SAM zaregistruje do cloudovej DB.
     Zavola sa po uspesnom aplikovani configu - ked CM5 dostane internet.
     Skusa to opakovane kym sa to nepodari (WiFi moze prist neskor).
     """
@@ -285,7 +310,7 @@ def register_to_cloud(config):
 
     def _try_register():
         try:
-            r = requests.post(f"{CLOUD}/api/user/claim-device", json=payload, timeout=8)
+            r = requests.post(f"{CLOUD}/api/user/claim-device", json=payload, headers=_cloud_headers(), timeout=8)
             if r.status_code == 200:
                 # Over aj TELo odpovede - HTTP 200 s {"status":"error"} nie je uspech!
                 try:
@@ -295,7 +320,7 @@ def register_to_cloud(config):
                 if str(body.get('status', 'success')).lower() == 'error':
                     log(f"⚠️ Cloud odmietol registraciu: {body.get('message', '?')}")
                     return False
-                log(f"✅ CM5 sa sam zaregistroval do cloudovej DB (Railway) ako {_serial}")
+                log(f"✅ CM5 sa sam zaregistroval do cloudovej DB ako {_serial}")
                 return True
             log(f"⚠️ Cloud registration: HTTP {r.status_code}")
         except Exception as e:
@@ -964,7 +989,7 @@ def ensure_cloud_registration():
                     json={'serial': _serial, 'name': _name, 'brand_id': 'huawei',
                           'category_id': 'smartlogger', 'model_id': 'sl3000', 'slave_id': 1, 'has_battery': True,
                           'owner_email': _owner},
-                    timeout=8)
+                    headers=_cloud_headers(), timeout=8)
                 if r.status_code == 200:
                     # Over aj TELo - {"status":"error"} s HTTP 200 nie je uspech
                     try:

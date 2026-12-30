@@ -1,11 +1,35 @@
 <?php
 ob_start();
+// Polyfill pre mbstring (na hostingu bez rozšírenia mbstring, napr. php:8.2-cli)
+if (!function_exists('mb_strlen')) {
+    function mb_strlen($s, $enc = null) { return strlen((string)$s); }
+}
+if (!function_exists('mb_substr')) {
+    function mb_substr($s, $start, $length = null, $enc = null) {
+        $s = (string)$s;
+        return $length === null ? substr($s, (int)$start) : substr($s, (int)$start, (int)$length);
+    }
+}
+if (!function_exists('mb_stripos')) {
+    function mb_stripos($h, $n, $offset = 0, $enc = null) { return stripos((string)$h, (string)$n, (int)$offset); }
+}
 // chyby sa zobrazia len s APP_DEBUG=1
 $elvo_debug = (getenv('APP_DEBUG') === '1');
 ini_set('display_errors', $elvo_debug ? '1' : '0');
 ini_set('display_startup_errors', $elvo_debug ? '1' : '0');
 ini_set('log_errors', '1');
 error_reporting(E_ALL);
+
+require_once __DIR__ . '/security_core.php';
+elvo_sec_session_init();
+// Firewall: citlivé súbory (config, .git, .env, zálohy, kľúče) a path traversal → tichá 404.
+if (elvo_sec_blocked_path($_SERVER['REQUEST_URI'] ?? '/')) {
+    while (ob_get_level() > 0) { @ob_end_clean(); }
+    http_response_code(404);
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!DOCTYPE html><html lang="sk"><head><meta charset="utf-8"><title>404</title></head><body></body></html>';
+    exit;
+}
 
 // zistenie HTTPS (za proxy býva $_SERVER['HTTPS'] prázdne)
 $elvo_https = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off')
@@ -23,25 +47,183 @@ header('Content-Type: text/html; charset=utf-8');
 date_default_timezone_set('Europe/Bratislava');
 // Verzia webovej casti — vidno ju v pätičke dashboardu (WEB ...). Podľa nej sa dá overiť upload.
 if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-12-12');
-ini_set('session.gc_maxlifetime', 31536000); // 1 rok — appka sa nikdy neodhlási
-session_set_cookie_params(['lifetime' => 31536000, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']);
-session_start();
+// Verejná registrácia je vypnutá; účty vytvára administrátor. Zapnúť sa dá env premennou ELVO_ALLOW_REGISTRATION=1.
+if (!defined('ELVO_ALLOW_REGISTRATION')) define('ELVO_ALLOW_REGISTRATION', getenv('ELVO_ALLOW_REGISTRATION') === '1');
+ini_set('session.gc_maxlifetime', 604800); // 7 dní — po zatvorení prehliadača sa relácia zruší
+session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']); // session cookie — po zatvorení prehliadača sa odhlási
+session_start(); if (isset($_COOKIE[session_name()])) { setcookie(session_name(), session_id(), ['expires' => 0, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']); }
 require_once 'config.php';
+require_once __DIR__ . '/security_limits.php';
 // MQTT most (web -> stroj): klient, CSRF, audit a limit pokusov.
 require_once __DIR__ . '/mqtt_lib.php';
 
+// ============================================================
+// === KILL SWITCH: ODHLÁSENIE VŠETKÝCH, ZNEPLATNENIE KĽÚČOV, ZÁMOK APPKY
+// Stav je v DB (system_settings), takže platí pre všetky relácie a servery.
+// ============================================================
+if (!function_exists('elvo_ks_get')) {
+    function elvo_ks_get($pdo, $key, $default = '') {
+        try {
+            if (!($pdo instanceof PDO)) return $default;
+            $pdo->exec("CREATE TABLE IF NOT EXISTS system_settings (`key` VARCHAR(100) PRIMARY KEY, `value` TEXT)");
+            $st = $pdo->prepare("SELECT `value` FROM system_settings WHERE `key` = ? LIMIT 1");
+            $st->execute([(string)$key]);
+            $v = $st->fetchColumn();
+            return $v === false ? $default : (string)$v;
+        } catch (Throwable $e) { return $default; }
+    }
+    function elvo_ks_set($pdo, $key, $value) {
+        try {
+            if (!($pdo instanceof PDO)) return false;
+            $pdo->exec("CREATE TABLE IF NOT EXISTS system_settings (`key` VARCHAR(100) PRIMARY KEY, `value` TEXT)");
+            if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                $pdo->prepare("INSERT OR REPLACE INTO system_settings (`key`, `value`) VALUES (?, ?)")->execute([(string)$key, (string)$value]);
+            } else {
+                $pdo->prepare("INSERT INTO system_settings (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)")->execute([(string)$key, (string)$value]);
+            }
+            return true;
+        } catch (Throwable $e) { return false; }
+    }
+    function elvo_kill_at($pdo = null) {
+        static $at = null;
+        if ($at !== null) return $at;
+        $pdo = $pdo ?: ($GLOBALS['pdo'] ?? null);
+        $at = (int)elvo_ks_get($pdo, 'kill_at', '0');
+        return $at;
+    }
+    function elvo_kill_locked($pdo = null) {
+        $pdo = $pdo ?: ($GLOBALS['pdo'] ?? null);
+        return elvo_ks_get($pdo, 'kill_locked', '0') === '1';
+    }
+    function elvo_kill_recovery_code() {
+        $c = trim((string)(getenv('ELVO_RECOVERY_CODE') ?: ''));
+        if ($c !== '') return $c;
+        // fallback len ADMIN_EDIT_CODE; žiadny verejne známy kód (inak by ktokoľvek odomkol appku)
+        return trim((string)(getenv('ADMIN_EDIT_CODE') ?: ''));
+    }
+    function elvo_base_dir_path() {
+        $sd = str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/')));
+        return ($sd === '/' || $sd === '.' || $sd === '') ? '' : rtrim($sd, '/');
+    }
+    function elvo_kill_lock_page($error = '') {
+        while (ob_get_level() > 0) { @ob_end_clean(); }
+        http_response_code(503);
+        header('Content-Type: text/html; charset=utf-8');
+        header('Retry-After: 60');
+        header('Cache-Control: no-store');
+        $bp = htmlspecialchars(elvo_base_dir_path());
+        $err = $error !== '' ? '<div class="err">' . htmlspecialchars($error) . '</div>' : '';
+        echo '<!DOCTYPE html><html lang="sk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            . '<meta name="robots" content="noindex,nofollow"><title>Appka je zamknutá | ElvoControll</title>'
+            . '<style>*{box-sizing:border-box;margin:0;padding:0}body{min-height:100vh;display:flex;align-items:center;justify-content:center;background:#020617;font-family:system-ui,sans-serif;color:#e2e8f0;padding:16px}'
+            . '.card{width:100%;max-width:420px;background:#0b1220;border:1px solid #7f1d1d;border-radius:18px;padding:28px 24px;box-shadow:0 20px 60px rgba(0,0,0,.5)}'
+            . 'h1{font-size:20px;font-weight:900;color:#fca5a5;margin-bottom:8px}p{font-size:13px;color:#94a3b8;line-height:1.6;margin-bottom:16px}'
+            . 'label{display:block;font-size:10px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:#fca5a5;margin:12px 0 5px}'
+            . 'input{width:100%;background:#05070f;border:1px solid #334155;color:#fff;font-size:14px;font-weight:700;border-radius:10px;padding:11px 12px;outline:none}'
+            . 'button{width:100%;margin-top:18px;background:#dc2626;border:0;color:#fff;font-size:12px;font-weight:900;letter-spacing:1px;text-transform:uppercase;border-radius:10px;padding:13px;cursor:pointer}'
+            . '.err{margin-top:12px;background:#450a0a;border:1px solid #b91c1c;color:#fecaca;border-radius:9px;padding:9px 12px;font-size:12px;font-weight:700}</style></head><body>'
+            . '<div class="card"><h1>🔒 Aplikácia je zamknutá</h1>'
+            . '<p>Kill Switch bol aktivovaný. Všetci používatelia boli odhlásení a ich relácie sú neplatné. Pre odomknutie zadaj recovery kód.</p>'
+            . '<form method="post" action="' . $bp . '/unlock-app">'
+            . '<label for="rc">Recovery kód</label><input id="rc" name="code" type="password" autocomplete="off" required>'
+            . '<button type="submit">Odomknúť aplikáciu</button>' . $err . '</form></div></body></html>';
+        exit;
+    }
+    function elvo_kill_guard($pdo) {
+        $req = (string)(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/');
+        $bp = elvo_base_dir_path();
+        $path = $req;
+        if ($bp !== '' && strpos($req, $bp) === 0) $path = substr($req, strlen($bp));
+        $path = '/' . ltrim(rtrim($path, '/'), '/');
+        $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+
+        // Odomknutie appky recovery kódom (musí byť dostupné aj keď je appka zamknutá)
+        if ($path === '/unlock-app' && $method === 'POST') {
+            // CSRF: cudzí pôvod požiadavky odmietni ešte pred overením kódu
+            $uoOrigin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
+            $uoRef = (string)($_SERVER['HTTP_REFERER'] ?? '');
+            $uoSrc = $uoOrigin !== '' ? $uoOrigin : $uoRef;
+            if ($uoSrc !== '') {
+                $uoHost = strtolower((string)preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? '')));
+                $uoSrcHost = strtolower((string)(parse_url($uoSrc, PHP_URL_HOST) ?: ''));
+                if ($uoSrcHost === '' || $uoSrcHost !== $uoHost) {
+                    if (function_exists('elvo_sec_log')) elvo_sec_log($pdo, 'kill_unlock_failed', 'cudzi origin');
+                    while (ob_get_level() > 0) { @ob_end_clean(); }
+                    http_response_code(403);
+                    header('Content-Type: text/plain; charset=utf-8');
+                    echo '403';
+                    exit;
+                }
+            }
+            // Limit pokusov podľa IP (v DB) — bráni hádaniu kódu
+            $uoGuard = 'killunlock:' . hash('sha256', (string)($_SERVER['REMOTE_ADDR'] ?? '0'));
+            if (function_exists('elvo_sec_guard_blocked') && elvo_sec_guard_blocked($pdo, $uoGuard, 5)) {
+                if (function_exists('elvo_sec_log')) elvo_sec_log($pdo, 'kill_unlock_failed', 'rate limit');
+                elvo_kill_lock_page('Priveľa pokusov — skúste neskôr.');
+            }
+            $uoExpected = elvo_kill_recovery_code();
+            $code = trim((string)($_POST['code'] ?? ''));
+            if ($uoExpected !== '' && $code !== '' && hash_equals($uoExpected, $code)) {
+                if (function_exists('elvo_sec_guard_clear')) elvo_sec_guard_clear($pdo, $uoGuard);
+                elvo_ks_set($pdo, 'kill_locked', '0');
+                if (function_exists('elvo_sec_log')) elvo_sec_log($pdo, 'kill_unlocked', 'recovery code');
+                $_SESSION = [];
+                @session_destroy();
+                header('Location: ' . $bp . '/login');
+                exit;
+            }
+            if (function_exists('elvo_sec_guard_fail')) elvo_sec_guard_fail($pdo, $uoGuard, 900);
+            if (function_exists('elvo_sec_log')) elvo_sec_log($pdo, 'kill_unlock_failed', $uoExpected === '' ? 'recovery code not set' : 'bad code');
+            sleep(1);
+            elvo_kill_lock_page($uoExpected === '' ? 'Recovery kód nie je nastavený (env ELVO_RECOVERY_CODE).' : 'Nesprávny recovery kód.');
+        }
+        // Zamknutá aplikácia → všetko okrem odomknutia dostane 503
+        if (elvo_kill_locked($pdo)) {
+            elvo_kill_lock_page('');
+        }
+        // Staré relácie spred kill switchu sú neplatné (porovnanie epochy)
+        if (!empty($_SESSION['user_id']) && (int)($_SESSION['kill_epoch'] ?? 0) !== (int)elvo_kill_at($pdo)) {
+            $_SESSION = [];
+            if (ini_get('session.use_cookies')) {
+                $sp = session_get_cookie_params();
+                setcookie(session_name(), '', ['expires' => time() - 42000, 'path' => ($sp['path'] ?: '/'), 'secure' => !empty($sp['secure']), 'httponly' => true, 'samesite' => 'Lax']);
+            }
+            @session_destroy();
+            while (ob_get_level() > 0) { @ob_end_clean(); }
+            if (strpos($path, '/api/') === 0) {
+                http_response_code(401);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode(['status' => 'error', 'message' => 'Relácia bola zrušená (kill switch) — prihlás sa znova', 'kill_switch' => true], JSON_UNESCAPED_UNICODE);
+            } else {
+                header('Location: ' . $bp . '/login');
+            }
+            exit;
+        }
+    }
+    elvo_kill_guard($pdo);
+}
+
 // === BEZPEČNOSTNÉ HLAVIČKY ===
-header('X-Frame-Options: SAMEORIGIN');
-header('X-Content-Type-Options: nosniff');
-header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
-header('Referrer-Policy: strict-origin-when-cross-origin');
-header('Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()');
-header('X-Permitted-Cross-Domain-Policies: none');
-header('Cross-Origin-Opener-Policy: same-origin');
-if ($elvo_https) header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+elvo_sec_headers($elvo_https);
+
+// === CSRF: zápisové požiadavky len z vlastného webu (cudzí Origin/Referer → 403) ===
+$elvo_req_path0 = (string)(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/');
+if (!elvo_sec_origin_ok($elvo_req_path0)) {
+    elvo_sec_log($pdo, 'origin_blocked', ($_SERVER['REQUEST_METHOD'] ?? '') . ' ' . $elvo_req_path0);
+    while (ob_get_level() > 0) { @ob_end_clean(); }
+    http_response_code(403);
+    if (strpos($elvo_req_path0, '/api/') === 0) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['status' => 'error', 'message' => 'Zamietnuté (cudzí pôvod požiadavky)']);
+    } else {
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!DOCTYPE html><html lang="sk"><head><meta charset="utf-8"><title>403</title></head><body></body></html>';
+    }
+    exit;
+}
 // HTML stránky nedávame do cache — dashboard má byť vždy aktuálny.
 if (!preg_match('#\.(png|jpg|svg|ico|css|js|json|woff2?)$#', $request_uri ?? '')) {
-    header('Cache-Control: no-cache, no-store, must-revalidate');
+    header('Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
     header('Pragma: no-cache');
     header('Expires: 0');
 }
@@ -74,7 +256,9 @@ if (!function_exists('elvo_gate_creds')) {
     }
     function elvo_gate_token($creds) {
         $secret = $creds['pass'] ?? $creds['hash'];
-        return hash_hmac('sha256', 'elvo-access-v1|' . $creds['user'], $secret);
+        // epoch kill switchu je súčasťou tokenu → po Kill Switchi sú všetky staré cookie neplatné
+        $epoch = function_exists('elvo_kill_at') ? (int)elvo_kill_at() : 0;
+        return hash_hmac('sha256', 'elvo-access-v1|' . $creds['user'] . '|' . $epoch, $secret);
     }
     function elvo_gate_set_cookie($creds) {
         setcookie('elvo_access', elvo_gate_token($creds), [
@@ -94,10 +278,12 @@ if (!function_exists('elvo_gate_creds')) {
         $emailNorm = strtolower(trim($gu));
         if (strpos($emailNorm, '@') !== false && ($pdo instanceof PDO)) {
             try {
-                $st = $pdo->prepare("SELECT password_hash FROM users WHERE LOWER(email) = ? LIMIT 1");
+                $st = $pdo->prepare("SELECT password_hash, role FROM users WHERE LOWER(email) = ? LIMIT 1");
                 $st->execute([$emailNorm]);
                 $row = $st->fetch();
-                if ($row && password_verify($gp, $row['password_hash'])) return true;
+                // zablokovaný účet nesmie získať ani cookie brány
+                if ($row && in_array((string)($row['role'] ?? ''), ['admin', 'editor', 'user', 'demo'], true)
+                    && password_verify($gp, $row['password_hash'])) return true;
             } catch (Throwable $e) { /* ignore */ }
         }
         return false;
@@ -106,6 +292,7 @@ if (!function_exists('elvo_gate_creds')) {
         $bp = $GLOBALS['base_path'] ?? '';
         // Turnstile proti robotom (bez kľúčov sa preskočí)
         $elvo_ts_keys = elvo_turnstile_keys();
+        // Widget sa ukáže vždy, keď je vyplnený site key (a secret key je tiež nastavený).
         $elvo_ts_on = ($elvo_ts_keys['site'] !== '' && $elvo_ts_keys['secret'] !== '');
         $elvo_ts_site = $elvo_ts_keys['site'];
         $msgHtml = $msg ? '<div style="margin:0 0 14px 0;padding:10px 14px;border-radius:12px;background:rgba(244,63,94,0.08);border:1px solid rgba(244,63,94,0.3);color:#fda4af;font-size:12px;font-weight:700;text-align:center;">' . htmlspecialchars($msg) . '</div>' : '';
@@ -331,15 +518,16 @@ if (!function_exists('elvo_track_pageview')) {
 // admin musí zadať kód, až potom môže meniť zariadenia a nastavenia
 if (!function_exists('elvo_admin_edit_code')) {
     function elvo_admin_edit_code() {
-        $c = trim((string)(getenv('ADMIN_EDIT_CODE') ?: ''));
-        return $c !== '' ? $c : 'ELVO-EDIT-2026';
+        // Žiadny verejne známy fallback — kód musí byť v env ADMIN_EDIT_CODE.
+        return trim((string)(getenv('ADMIN_EDIT_CODE') ?: ''));
     }
     function elvo_admin_edit_until() {
         return (int)($_SESSION['admin_edit_until'] ?? 0);
     }
     function elvo_admin_edit_locked() {
-        // manažér kód nepotrebuje
+        // manažér kód nepotrebuje; bez nastaveného kódu sa zámok nepoužíva (inak by admin nič nezmenil)
         if (($_SESSION['role'] ?? '') !== 'admin') return false;
+        if (elvo_admin_edit_code() === '') return false;
         return elvo_admin_edit_until() < time();
     }
     function elvo_admin_csrf() {
@@ -389,8 +577,18 @@ if (!function_exists('elvo_url_key_seed')) {
             $v = @include __DIR__ . '/url_key.php';
             if (is_string($v) && trim($v) !== '') $seed = trim($v);
         }
-        if ($seed === '') $seed = 'ELVO-APP-2026';
-        return $seed;
+        // Predvolene hodnoty zo zdrojaku su verejne zname → nesmu byt tajny kluc.
+        $weak = ['', 'ELVO-APP-2026', 'ggZM8kVQTdNHUe6frWqf3wHy'];
+        if (!in_array($seed, $weak, true)) return $seed;
+        $file = __DIR__ . '/app_url_key.php';
+        if (is_file($file)) {
+            $v = @include $file;
+            if (is_string($v) && strlen(trim($v)) >= 32) return trim($v);
+        }
+        try { $rand = bin2hex(random_bytes(32)); } catch (Throwable $e) { $rand = bin2hex(openssl_random_pseudo_bytes(32)); }
+        @file_put_contents($file, "<?php\n// Automaticky vygenerovany tajny kluc (mimo gitu, blokovane v .htaccess).\nreturn '" . $rand . "';\n", LOCK_EX);
+        @chmod($file, 0600);
+        return $rand;
     }
     function elvo_month_key($seed, $ym) {
         return strtoupper(substr(hash_hmac('sha256', 'elvo-url-key|' . $ym, $seed), 0, 20));
@@ -452,7 +650,9 @@ if (!function_exists('elvo_device_ok')) {
         return elvo_url_key_seed();
     }
     function elvo_device_sign($id) {
-        return hash_hmac('sha256', 'elvo-device-v1|' . $id, elvo_device_secret());
+        // samostatný podkľúč pre cookie zariadenia (nie priamo URL seed)
+        $key = hash_hkdf('sha256', elvo_device_secret(), 32, 'elvo-device-cookie', 'elvo-app');
+        return hash_hmac('sha256', 'elvo-device-v1|' . $id, $key);
     }
     function elvo_device_ok() {
         $token = (string)($_COOKIE['elvo_dev'] ?? '');
@@ -499,22 +699,22 @@ if (!function_exists('elvo_is_demo_user')) {
 if (!function_exists('elvo_skip_login_2fa')) {
     /**
      * Kedy sa pri prihlásení nežiada kód z e-mailu:
-     *  - bežný používateľ (nie je admin ani demo) → kód z mailu už nedostáva,
-     *  - admin / demo s overeným e-mailom (users.email_verified = 1) → bez kódu.
-     * Kód z mailu teda ostáva len pre adminov a demo účet a dá sa im
+     *  - bežný používateľ (nie je admin) → kód z mailu už nedostáva,
+     *  - admin s overeným e-mailom (users.email_verified = 1) → bez kódu.
+     * Kód z mailu teda ostáva len pre adminov a dá sa im
      * zapnúť/vypnúť cez users.email_verified (1 = prihlásenie bez kódu).
      */
     function elvo_skip_login_2fa($user) {
         if (!is_array($user)) return false;
         $role = strtolower(trim((string)($user['role'] ?? '')));
         $email = strtolower(trim((string)($user['email'] ?? '')));
-        $is_admin_or_demo = ($role === 'admin')
+        $is_admin = ($role === 'admin')
             || in_array($email, elvo_admin_emails(), true)
-            || $email === 'demo@elvosolar.sk'
             || $email === 'admin@elvosolar.sk';
         // Bežní používatelia: žiadne overovanie kódom z mailu.
-        if (!$is_admin_or_demo) return true;
-        // Admin / demo: kód len kým nie je e-mail overený.
+        if (!$is_admin) return true;
+        // Admin s overeným e-mailom (email_verified = 1) sa prihlási bez kódu.
+        // Kód sa vyžaduje len vtedy, keď má admin email_verified = 0.
         return (int)($user['email_verified'] ?? 0) === 1;
     }
 }
@@ -588,14 +788,16 @@ if (!function_exists('elvo_turnstile_keys')) {
         }
         // Cloudflare neodpovedal, pustíme ďalej a zapíšeme do logu
         // Reálne odmietnutie ("success": false) od Cloudflare stále blokuje.
+        // Strikné: bez potvrdenia od Cloudflare test NEPREJDE (fail-closed).
+        // Výnimka pre núdzový režim: env TURNSTILE_FAIL_OPEN=1.
         if ($out === '') {
-            error_log('[turnstile] siteverify nepodal odpoveď (siet/TLS) — test proti robotom preskočený');
-            return true;
+            error_log('[turnstile] siteverify nepodal odpoveď (siet/TLS) — test zamietnutý');
+            return getenv('TURNSTILE_FAIL_OPEN') === '1';
         }
         $j = json_decode($out, true);
         if (!is_array($j)) {
-            error_log('[turnstile] neplatná odpoveď siteverify — test proti robotom preskočený');
-            return true;
+            error_log('[turnstile] neplatná odpoveď siteverify — test zamietnutý');
+            return getenv('TURNSTILE_FAIL_OPEN') === '1';
         }
         if (empty($j['success'])) {
             error_log('[turnstile] Cloudflare odmietol token: ' . (string)($j['error-codes'][0] ?? 'unknown'));
@@ -803,6 +1005,7 @@ if (!$elvo_gate_ok && !$elvo_open) {
         if ($elvo_ok && !elvo_turnstile_ok()) {
             $elvo_ok = false;
             $elvo_fail_msg = 'Overenie proti robotom zlyhalo — skúste to prosím znova.';
+            elvo_sec_log($pdo, 'turnstile_failed', 'gate ' . $gu);
         }
         if ($elvo_ok) {
             @unlink($lockF); @unlink($lockT);
@@ -816,6 +1019,7 @@ if (!$elvo_gate_ok && !$elvo_open) {
         $n = (time() - (int)@filemtime($lockF) > 300) ? 1 : $n + 1;
         @file_put_contents($lockF, $n);
         if ($n >= 6) @file_put_contents($lockT, time());
+        elvo_sec_log($pdo, 'gate_failed', $gu);
         sleep(1);
         elvo_gate_page($elvo_fail_msg, $elvo_next); exit;
     }
@@ -1001,23 +1205,16 @@ if (isset($pdo) && !$migrations_done) {
 }
 
 // === DEMO ÚČET ===
-// demo účet má rolu 'demo' a neblokuje sa — s SEED_DEMO=1 sa pri prvom
-// spustení vytvorí, inak sa existujúcemu demo účtu nastaví rola 'demo'
+// demo účet sa už nezakladá a neodblokuje. Ak existuje demo@elvosolar.sk
+// s verejne známym heslom demo123, automaticky sa zablokuje.
 if (isset($pdo) && !$migrations_done) {
     try {
-        if (getenv('SEED_DEMO') === '1') {
-            $demoCheck = $pdo->query("SELECT id FROM users WHERE email = 'demo@elvosolar.sk' LIMIT 1")->fetch();
-            if (!$demoCheck) {
-                $demoHash = password_hash('demo123', PASSWORD_BCRYPT);
-                $pdo->prepare("INSERT INTO users (username, email, password_hash, role, email_verified) VALUES (?, ?, ?, 'demo', 1)")
-                     ->execute(['Demo ElvoSolar', 'demo@elvosolar.sk', $demoHash]);
-                $demoUserId = $pdo->lastInsertId();
-                $pdo->prepare("INSERT INTO devices (user_id, name, serial_number, brand_id, category_id, model_id, sub_type, status, min_power_pct, max_power_pct, active_model_id, connection_type, smartlogger_ip, smartlogger_port, modbus_slave_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'offline', 0, 100, 'AI', 'modbus_tcp', '192.168.8.10', 502, 205)")
-                     ->execute([$demoUserId, 'ElvoControll Demo', 'DEMO-CM5-001', 'huawei', 'smartlogger', 'smartlogger3000a', 'smartlogger']);
-            }
-        } else {
-            // demo účet sa NIKDY neblokuje — má rolu 'demo' a zostať funkčný
-            $pdo->prepare("UPDATE users SET role = 'demo' WHERE LOWER(email) = 'demo@elvosolar.sk' AND role IN ('blocked', 'user')")->execute();
+        $stDemo = $pdo->prepare("SELECT id, password_hash FROM users WHERE LOWER(email) = 'demo@elvosolar.sk' LIMIT 1");
+        $stDemo->execute();
+        $rDemo = $stDemo->fetch();
+        if ($rDemo && password_verify('demo123', (string)$rDemo['password_hash'])) {
+            $pdo->prepare("UPDATE users SET role = 'blocked', email_verified = 0 WHERE id = ?")->execute([(int)$rDemo['id']]);
+            error_log('[SEC] demo ucet s heslom demo123 bol automaticky zablokovany');
         }
     } catch (Exception $e) { /* ignore */ }
 
@@ -1064,6 +1261,157 @@ if (isset($pdo) && !$migrations_done) {
     } catch (Exception $e) { /* ignore */ }
 }
 
+// ============================================================
+// === RBAC: POVOLENÝ PRÍSTUP K ZARIADENIAM (MIMO VLASTNÍKA)
+// === AUDIT LOG PRÍSTUPOV: KTO, KEDY, IP, STRÁNKA/ZARIADENIE
+// === OCHRANA PROTI AI BOTOM, SKENEROM A ROBOTOM
+// ============================================================
+if (!function_exists('elvo_device_access_table')) {
+    function elvo_device_access_table($pdo) {
+        static $done = false;
+        if ($done) return;
+        $done = true;
+        try {
+            $sqlite = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite');
+            $pdo->exec("CREATE TABLE IF NOT EXISTS device_access (device_id INT NOT NULL, user_id INT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (device_id, user_id))" . ($sqlite ? '' : " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"));
+        } catch (Throwable $e) { /* tabuľka sa doplní pri prvom použití */ }
+    }
+    function elvo_user_can_access_device($pdo, $userId, $deviceId) {
+        // Vlastník zariadenia alebo používateľ s výslovne povoleným prístupom.
+        try {
+            $st = $pdo->prepare("SELECT user_id FROM devices WHERE id = ? LIMIT 1");
+            $st->execute([(int)$deviceId]);
+            $owner = $st->fetchColumn();
+            if ($owner !== false && $owner !== null && (int)$owner === (int)$userId) return true;
+            elvo_device_access_table($pdo);
+            $st = $pdo->prepare("SELECT 1 FROM device_access WHERE device_id = ? AND user_id = ? LIMIT 1");
+            $st->execute([(int)$deviceId, (int)$userId]);
+            return (bool)$st->fetchColumn();
+        } catch (Throwable $e) { return false; }
+    }
+}
+
+if (!function_exists('elvo_access_log')) {
+    // Audit log prístupov: kto, kedy, z akej IP, ktorú stránku alebo zariadenie otvoril.
+    function elvo_access_log($pdo, $deviceId = null, $deviceName = '', $pathOverride = null) {
+        if (!($pdo instanceof PDO) || empty($_SESSION['user_id'])) return;
+        static $tableOk = false;
+        try {
+            $sqlite = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite');
+            if (!$tableOk) {
+                if ($sqlite) {
+                    $pdo->exec("CREATE TABLE IF NOT EXISTS access_log (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, user_id INT NULL, role VARCHAR(20) DEFAULT '', ip VARCHAR(64) DEFAULT '', method VARCHAR(10) DEFAULT '', path VARCHAR(190) DEFAULT '', device_id INT NULL, device_name VARCHAR(190) DEFAULT '')");
+                } else {
+                    $pdo->exec("CREATE TABLE IF NOT EXISTS access_log (id BIGINT AUTO_INCREMENT PRIMARY KEY, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, user_id INT NULL, role VARCHAR(20) DEFAULT '', ip VARCHAR(64) DEFAULT '', method VARCHAR(10) DEFAULT '', path VARCHAR(190) DEFAULT '', device_id INT NULL, device_name VARCHAR(190) DEFAULT '', INDEX idx_acc_time (created_at), INDEX idx_acc_user (user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+                $tableOk = true;
+            }
+            $pdo->prepare("INSERT INTO access_log (created_at, user_id, role, ip, method, path, device_id, device_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                ->execute([
+                    date('Y-m-d H:i:s'),
+                    (int)$_SESSION['user_id'],
+                    substr((string)($_SESSION['role'] ?? ''), 0, 20),
+                    substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64),
+                    substr((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'), 0, 10),
+                    substr((string)($pathOverride ?? (parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/')), 0, 190),
+                    $deviceId !== null ? (int)$deviceId : null,
+                    substr((string)$deviceName, 0, 190),
+                ]);
+            if (mt_rand(1, 300) === 1) {
+                try { $pdo->exec("DELETE FROM access_log WHERE created_at < '" . date('Y-m-d H:i:s', time() - 90 * 86400) . "'"); } catch (Throwable $e2) {}
+            }
+        } catch (Throwable $e) { /* audit nesmie zablokovať aplikáciu */ }
+    }
+    function elvo_device_from_path($path) {
+        if (preg_match('#^/(?:admin/device|admin_device|api/device)/(\d+)(?:/|$)#', (string)$path, $m)) return (int)$m[1];
+        return 0;
+    }
+}
+
+if (!function_exists('elvo_bot_guard')) {
+    // Zablokuje AI crawlerov, skenery a roboty ešte pred prihlásením.
+    // Prihlásených používateľov a strojové API (CM5, cloud, cron, OAuth) necháva.
+    function elvo_bot_guard($pdo, $path) {
+        if (!empty($_SESSION['user_id'])) return;
+        foreach (['/api/cm5/', '/api/cloud/', '/api/cron/', '/api/report-ip', '/api/user/claim-device', '/healthcheck', '/health', '/auth/'] as $ex) {
+            if (strpos((string)$path, $ex) === 0) return;
+        }
+        $kind = elvo_sec_bot_kind();
+        if ($kind === '') return;
+        $ua = substr(preg_replace('/[^\x20-\x7E]/', '', (string)($_SERVER['HTTP_USER_AGENT'] ?? '')), 0, 110);
+        elvo_sec_log($pdo, $kind . '_blocked', $ua . ' | ' . substr((string)$path, 0, 90));
+        while (ob_get_level() > 0) { @ob_end_clean(); }
+        http_response_code(403);
+        header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo '<!DOCTYPE html><html lang="sk"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>403</title></head><body></body></html>';
+        exit;
+    }
+}
+
+if (!function_exists('elvo_sign_command_payload')) {
+    // Podpíše príkaz pre zariadenie Ed25519 kľúčom servera (app_sign_key.php).
+    // Zariadenie overí podpis verejným kľúčom CLOUD_SIGN_PUBKEY nad správou:
+    //   serial . '|' . ts . '|' . config_raw
+    function elvo_sign_command_payload($serial, $configRaw) {
+        $ts = time();
+        $msg = (string)$serial . '|' . $ts . '|' . (string)$configRaw;
+        $sig = function_exists('elvo_sec_ed_sign') ? elvo_sec_ed_sign($msg) : '';
+        return [
+            'alg' => 'ed25519',
+            'ts' => $ts,
+            'device' => (string)$serial,
+            'value' => $sig,
+            'config_raw' => (string)$configRaw,
+        ];
+    }
+}
+
+if (!function_exists('elvo_security_stats')) {
+    function elvo_security_stats($pdo, $days = 30) {
+        $days = max(1, min(90, (int)$days));
+        $from = date('Y-m-d H:i:s', time() - $days * 86400);
+        $out = [
+            'days' => $days, 'counts' => [], 'total' => 0,
+            'ai' => 0, 'bot' => 0, 'scanner' => 0,
+            'events' => [], 'top_ip' => [], 'access' => [], 'access_total' => 0,
+        ];
+        try {
+            $st = $pdo->prepare("SELECT event, COUNT(*) AS c FROM security_log WHERE created_at >= ? GROUP BY event");
+            $st->execute([$from]);
+            foreach ($st->fetchAll() as $r) {
+                $ev = (string)$r['event'];
+                $out['counts'][$ev] = (int)$r['c'];
+                $out['total'] += (int)$r['c'];
+            }
+        } catch (Throwable $e) { /* log ešte nemusí existovať */ }
+        $out['ai'] = (int)($out['counts']['ai_blocked'] ?? 0);
+        $out['bot'] = (int)($out['counts']['bot_blocked'] ?? 0);
+        $out['scanner'] = (int)($out['counts']['scanner_blocked'] ?? 0);
+        try {
+            $st = $pdo->prepare("SELECT id, created_at, ip, user_id, event, detail FROM security_log WHERE created_at >= ? ORDER BY id DESC LIMIT 200");
+            $st->execute([$from]);
+            $out['events'] = $st->fetchAll();
+        } catch (Throwable $e) {}
+        try {
+            $st = $pdo->prepare("SELECT ip, COUNT(*) AS c FROM security_log WHERE created_at >= ? AND ip != '' GROUP BY ip ORDER BY c DESC LIMIT 10");
+            $st->execute([$from]);
+            $out['top_ip'] = $st->fetchAll();
+        } catch (Throwable $e) {}
+        try {
+            $st = $pdo->prepare("SELECT COUNT(*) FROM access_log WHERE created_at >= ?");
+            $st->execute([$from]);
+            $out['access_total'] = (int)$st->fetchColumn();
+        } catch (Throwable $e) {}
+        try {
+            $st = $pdo->prepare("SELECT * FROM access_log WHERE created_at >= ? ORDER BY id DESC LIMIT 200");
+            $st->execute([$from]);
+            $out['access'] = $st->fetchAll();
+        } catch (Throwable $e) {}
+        return $out;
+    }
+}
+
 // --- ZÍSKANIE CESTY A NORMALIZÁCIA ---
 $request_uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 $script_dir = str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? ''));
@@ -1083,6 +1431,80 @@ if (strpos($path, '/index.php') === 0) {
 }
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
+// AI boti, skenery a roboty → 403 ešte pred prihlásením (zapíše sa do security_log)
+elvo_bot_guard($pdo, $path);
+
+// === VERZIA SESSION: zmena/reset hesla zneplatní všetky staré prihlásenia ===
+if (!function_exists('elvo_user_session_ver')) {
+    function elvo_user_session_ver($pdo, $uid, $bump = false) {
+        if (!($pdo instanceof PDO) || !$uid) return 0;
+        $uid = (int)$uid;
+        static $colOk = null;
+        if ($colOk !== true) {
+            try {
+                $pdo->query("SELECT session_ver FROM users LIMIT 1");
+                $colOk = true;
+            } catch (Throwable $e) {
+                try {
+                    $pdo->exec("ALTER TABLE users ADD COLUMN session_ver INT NOT NULL DEFAULT 0");
+                    $colOk = true;
+                } catch (Throwable $e2) { $colOk = false; }
+            }
+        }
+        if (!$colOk) return 0;
+        try {
+            if ($bump) {
+                $pdo->prepare("UPDATE users SET session_ver = COALESCE(session_ver, 0) + 1 WHERE id = ?")->execute([$uid]);
+            }
+            $st = $pdo->prepare("SELECT COALESCE(session_ver, 0) FROM users WHERE id = ? LIMIT 1");
+            $st->execute([$uid]);
+            return (int)$st->fetchColumn();
+        } catch (Throwable $e) { return 0; }
+    }
+}
+
+// === ČERSTVÁ ROLA ZO DB: po znížení roly, zablokovaní účtu alebo zmene hesla session stratí práva ===
+if (!function_exists('elvo_session_role_sync')) {
+    function elvo_session_role_sync($pdo) {
+        if (empty($_SESSION['user_id']) || !($pdo instanceof PDO)) return;
+        static $done = false;
+        if ($done) return;
+        $done = true;
+        try {
+            $uid = (int)$_SESSION['user_id'];
+            $verKnown = false;
+            $row = false;
+            try {
+                elvo_user_session_ver($pdo, $uid);
+                $st = $pdo->prepare("SELECT role, session_ver FROM users WHERE id = ? LIMIT 1");
+                $st->execute([$uid]);
+                $row = $st->fetch();
+                $verKnown = is_array($row) && array_key_exists('session_ver', $row);
+            } catch (Throwable $eCol) {
+                $st = $pdo->prepare("SELECT role FROM users WHERE id = ? LIMIT 1");
+                $st->execute([$uid]);
+                $row = $st->fetch();
+            }
+            $r = is_array($row) ? ($row['role'] ?? '') : false;
+            $staleVer = ($verKnown && isset($_SESSION['session_ver']) && (int)$_SESSION['session_ver'] !== (int)$row['session_ver']);
+            if ($r === false || !in_array((string)$r, ['admin', 'editor', 'user', 'demo'], true) || $staleVer) {
+                // účet neexistuje, je zablokovaný alebo má starú session po zmene hesla → zneplatni
+                $_SESSION = [];
+                if (ini_get('session.use_cookies')) {
+                    $sp = session_get_cookie_params();
+                    setcookie(session_name(), '', ['expires' => time() - 42000, 'path' => ($sp['path'] ?: '/'), 'secure' => !empty($sp['secure']), 'httponly' => true, 'samesite' => 'Lax']);
+                }
+                @session_destroy();
+                return;
+            }
+            if ($verKnown) $_SESSION['session_ver'] = (int)$row['session_ver'];
+            // rola sa mohla zmeniť (napr. admin → user) → prepíš session podľa DB
+            $_SESSION['role'] = (string)$r;
+        } catch (Throwable $e) { /* pri chybe DB ostane pôvodná rola */ }
+    }
+}
+elvo_session_role_sync($pdo);
+
 // === RYCHLOST: uvolnenie session zamku pri citacich API volaniach ===
 // PHP drzi zamok session suboru cely request. Dashboard posiela 4-5 API
 // poziadaviek naraz, takze sa navzajom cakali (appka visela aj 10 s).
@@ -1095,6 +1517,11 @@ if ($method === 'GET' && strpos($path, '/api/') === 0 && session_status() === PH
 if ($method === 'GET' && !preg_match('#^/(api|templates|assets)/#', $path)
     && !preg_match('#\.(png|jpe?g|gif|svg|ico|css|js|json|pdf|woff2?|ttf)$#i', $path)) {
     elvo_track_pageview($pdo, $path);
+    // audit log prístupov: kto, kedy, IP, stránka/zariadenie
+    if (!empty($_SESSION['user_id'])) {
+        $elvoAccDev = elvo_device_from_path($path);
+        elvo_access_log($pdo, $elvoAccDev ?: null, $elvoAccDev ? ('Zariadenie #' . $elvoAccDev) : '', $path);
+    }
 }
 
 // === PRÍSTUPOVÁ BRÁNA: POST ===
@@ -1117,6 +1544,7 @@ if ($path === '/access' && $method === 'POST') {
     $n = (time() - (int)@filemtime($lockF) > 300) ? 1 : $n + 1;
     @file_put_contents($lockF, $n);
     if ($n >= 6) @file_put_contents($lockT, time());
+    elvo_sec_log($pdo, 'gate_failed', $gu);
     sleep(1);
     elvo_gate_page('Nesprávne prístupové údaje.', '/'); exit;
 }
@@ -1127,10 +1555,10 @@ if ($path === '/access' && $method === 'GET') {
 
 
 // --- SESSION TIMEOUT ---
-$stay_logged_in = $_SESSION['stay_logged_in'] ?? false;
-$timeout_seconds = $stay_logged_in ? (90 * 24 * 3600) : (7 * 24 * 3600);
+// (odstránené: „Zostať prihlásený“ — po zatvorení prehliadača sa vždy odhlási)
+$timeout_seconds = 300; // 5 minút nečinnosti
 
-$no_timeout_paths = ['/login', '/register', '/forgot-password', '/verify-reset-code', '/setup', '/setup.html', '/api/user/me', '/api/user/devices', '/api/cm5/poll', '/api/cm5/result', '/api/cloud/sync-telemetry', '/api/report-ip', '/api/cm5/register', '/healthcheck'];
+$no_timeout_paths = ['/login', '/register', '/forgot-password', '/verify-reset-code', '/setup', '/setup.html', '/api/user/me', '/api/user/devices', '/api/user/claim-device', '/api/cm5/poll', '/api/cm5/result', '/api/cloud/sync-telemetry', '/api/report-ip', '/api/cm5/register', '/healthcheck'];
 $apply_timeout = true;
 foreach ($no_timeout_paths as $ntp) {
     if (strpos($path, $ntp) === 0) { $apply_timeout = false; break; }
@@ -1277,9 +1705,8 @@ if (!function_exists('get_json_input')) {
 // admin má úpravy zamknuté, kým nezadá kód (manažér upravuje bez kódu)
 // POZOR: bežné ovládanie zariadenia (Zap/Vyp/Smart AI, ON/OFF, model, min/max)
 // nesmie byť za týmto zámkom — inak klik v appke ticho zlyhá (403) a v DB sa nič nezmení.
-$elvo_routine_control = (bool)preg_match('#^/api/device/\d+/(meter|control|model|power-limits|led|rename|reset|remove)$#', $path)
-    // Aktualizácia FW nepotrebuje admin kód — spustiť ju smie len admin (kontrola je v jej rutine).
-    || $path === '/api/admin/devices/update';
+// Reset/remove zariadenia a update FW NIE sú bežné ovládanie — tie musia ísť cez admin zámok.
+$elvo_routine_control = (bool)preg_match('#^/api/device/\d+/(meter|control|model|power-limits|led|rename)$#', $path);
 if ($method !== 'GET' && (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') !== '1') && elvo_admin_edit_locked() && !$elvo_routine_control) {
     $elvoWritePaths = ['/api/device/', '/api/devices', '/api/system/', '/api/admin/', '/api/cm5/register', '/api/user/claim-device'];
     foreach ($elvoWritePaths as $elvoWp) {
@@ -1294,6 +1721,103 @@ if ($method !== 'GET' && ($_SESSION['role'] ?? '') === 'editor'
     && preg_match('#^/api/device/(\d+)/([a-z0-9\-]+)#', $path, $mEd)) {
     if (!in_array($mEd[2], ['telemetry', 'last-cmd-result'], true) && !elvo_editor_can_edit($pdo, (int)$mEd[1])) {
         send_json(['status' => 'error', 'message' => 'Na úpravu zariadenia potrebuješ povolenie od manažéra.'], 403);
+    }
+}
+
+if (!function_exists('elvo_appearance_inline')) {
+    /**
+     * Vzhľad (téma, farba, písmo, prepínače) vloží priamo do stránky.
+     * Nezávisí od samostatného súboru templates/appearance.js — ten sa na niektorých
+     * hostingoch nenačíta (404) a potom kliknutia v Nastaveniach nič neurobili.
+     */
+    function elvo_appearance_inline($html) {
+        if (stripos($html, '</head>') === false) return $html;
+        if (stripos($html, 'ELVO-APPEARANCE-INLINE') !== false) return $html;
+        static $js = null;
+        if ($js === null) {
+            $file = __DIR__ . '/templates/appearance.js';
+            $js = is_file($file) ? (string)@file_get_contents($file) : '';
+            if ($js !== '') $js = str_ireplace('</script', '<\\/script', $js);
+        }
+        if ($js === '') return $html;
+        $head = "<script>\n/* ELVO-APPEARANCE-INLINE */\n" . $js . "\n</script>\n</head>";
+        $html = preg_replace('~</head>~i', $head, $html, 1);
+        // Poistka pre starú kópiu stránky v prehliadači: keď jej skript zlyhal,
+        // kliknutia na vzhľad aj tak zareagujú (delegovanie klikov).
+        $tail = <<<'ELVOAP'
+<script>
+/* ELVO-APPEARANCE-CLICKS */
+(function () {
+  if (typeof window.setElvoTheme === 'function') return;
+  function A() { return window.ElvoAppearance; }
+  function pref(k, d) { try { var v = localStorage.getItem(k); return (v === null || v === '') ? d : v; } catch (e) { return d; } }
+  function toast(msg) {
+    try { if (typeof window.showVrcko === 'function') { window.showVrcko(msg, 'ok'); return; } } catch (e) {}
+    try { if (typeof window.showToast === 'function') { window.showToast(msg); return; } } catch (e) {}
+  }
+  function paint(sel, attr, cur) {
+    var els = document.querySelectorAll(sel);
+    for (var i = 0; i < els.length; i++) {
+      var on = String(els[i].getAttribute(attr)) === String(cur);
+      if (els[i].className.indexOf('accent-dot') !== -1) {
+        els[i].style.borderColor = on ? 'var(--text-primary)' : 'transparent';
+        els[i].style.transform = on ? 'scale(1.06)' : 'none';
+      } else {
+        els[i].style.borderColor = on ? '#10b981' : 'var(--border-color)';
+        els[i].style.background = on ? 'rgba(16,185,129,0.12)' : 'transparent';
+      }
+    }
+  }
+  function paintToggles() {
+    var map = { trackCompact: 'elvoCompact', trackContrast: 'elvoContrast', trackGlass: 'elvoGlass',
+      trackGlassClear: 'elvoGlassClear', trackSolid: 'elvoSolid', trackUnderline: 'elvoUnderline', trackNoMotion: 'elvoNoMotion' };
+    for (var id in map) {
+      if (!Object.prototype.hasOwnProperty.call(map, id)) continue;
+      var el = document.getElementById(id);
+      if (el) el.className = 'toggle-track ' + (pref(map[id], '0') === '1' ? 'on' : 'off');
+    }
+  }
+  function showPane(name) {
+    var panes = document.querySelectorAll('.pane');
+    for (var i = 0; i < panes.length; i++) panes[i].classList.toggle('active', panes[i].id === 'pane-' + name);
+    var items = document.querySelectorAll('.side-item');
+    for (var j = 0; j < items.length; j++) items[j].classList.toggle('active', items[j].getAttribute('data-pane') === name);
+    try { history.replaceState(null, '', '#' + name); } catch (e) {}
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    while (t && t !== document) {
+      if (t.getAttribute) {
+        if (t.classList && t.classList.contains('side-item') && t.getAttribute('data-pane')) {
+          showPane(t.getAttribute('data-pane')); return;
+        }
+        if (t.getAttribute('data-t') && A()) { A().set('elvoTheme', t.getAttribute('data-t')); paint('#themeOptions button', 'data-t', pref('elvoTheme', 'auto')); toast('Téma uložená'); return; }
+        if (t.getAttribute('data-a') && A()) { A().set('elvoAccent', t.getAttribute('data-a')); paint('#accentOptions button', 'data-a', pref('elvoAccent', 'auto')); toast('Farba uložená'); return; }
+        if (t.getAttribute('data-f') && A()) { A().set('elvoFontScale', String(t.getAttribute('data-f'))); paint('#fontOptions button', 'data-f', pref('elvoFontScale', '1')); toast('Veľkosť písma uložená'); return; }
+        if (t.id && t.id.indexOf('track') === 0 && A()) {
+          var map = { trackCompact: 'elvoCompact', trackContrast: 'elvoContrast', trackGlass: 'elvoGlass', trackGlassClear: 'elvoGlassClear', trackSolid: 'elvoSolid', trackUnderline: 'elvoUnderline', trackNoMotion: 'elvoNoMotion' };
+          var key = map[t.id];
+          if (key) { A().set(key, pref(key, '0') === '1' ? '0' : '1'); paintToggles(); toast('Zmena uložená'); return; }
+        }
+      }
+      t = t.parentNode;
+    }
+  }, false);
+  paint('#themeOptions button', 'data-t', pref('elvoTheme', 'auto'));
+  paint('#accentOptions button', 'data-a', pref('elvoAccent', 'auto'));
+  paint('#fontOptions button', 'data-f', pref('elvoFontScale', '1'));
+  paintToggles();
+  var start = (location.hash || '').replace('#', '');
+  if (start && document.getElementById('pane-' + start)) showPane(start);
+})();
+</script>
+ELVOAP;
+        if (stripos($html, '</body>') !== false) {
+            $html = str_ireplace('</body>', $tail . '</body>', $html);
+        } else {
+            $html .= $tail;
+        }
+        return $html;
     }
 }
 
@@ -1319,7 +1843,7 @@ if (!function_exists('render_template')) {
 
         if ($view_path) {
             // Ostatne sablony idu priamo ako doteraz — patch sa tyka len dashboardu.
-            if ($view_name !== 'dashboard.html') { include $view_path; exit; }
+            // Všetky šablóny idú cez buffer (PWA odhlásenie + patch dashboardu).
             ob_start();
             include $view_path;
             $elvo_html = (string)ob_get_clean();
@@ -1405,6 +1929,37 @@ ELVOJS;
                     $elvo_html .= $elvo_patch;
                 }
             }
+            // PWA: po zatvorení appky sa prihlásenie zruší (sessionStorage sa pri zatvorení vymaže)
+            $elvo_pwa_js = '<script>(function(){try{'
+                . 'if(!(window.matchMedia("(display-mode: standalone)").matches||window.navigator.standalone===true))return;'
+                . 'var elvoSeen=false;try{elvoSeen=!!sessionStorage.getItem("elvo_pwa_launch");sessionStorage.setItem("elvo_pwa_launch","1");}catch(e){}'
+                . 'var bp=' . json_encode((string)($base_path ?? '')) . ';'
+                . 'var p=location.pathname;if(!elvoSeen&&p!==bp+"/login"&&p!==bp+"/logout"&&p!==bp+"/register"&&p!==bp+"/forgot-password"&&p!==bp+"/verify-login"&&p.indexOf(bp+"/auth/")!==0){location.replace(bp+"/logout");return;}'
+                . 'var navUntil=0;function markNav(){navUntil=Date.now()+5000;}if(window.navigation&&window.navigation.addEventListener){try{window.navigation.addEventListener("navigate",markNav);}catch(e){}}document.addEventListener("click",function(e){var t=e.target;if(!t||!t.closest)return;var a=t.closest("a[href]");if(a){var h=a.getAttribute("href")||"";if(h&&h.charAt(0)!=="#"&&a.target!=="_blank")markNav();}else{var oc=t.closest("[onclick]");if(oc&&/location|pairNewDevice/.test(oc.getAttribute("onclick")||""))markNav();}},true);document.addEventListener("submit",markNav,true);window.addEventListener("popstate",markNav);'
+                . 'var sent=false;function doOut(){if(sent||Date.now()<navUntil)return;sent=true;try{if(navigator.sendBeacon){navigator.sendBeacon(bp+"/logout");}else{fetch(bp+"/logout",{method:"POST",credentials:"same-origin",keepalive:true});}}catch(e){}}document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden"){doOut();}else if(sent){location.replace(bp+"/login");}});window.addEventListener("pagehide",doOut);'
+                . '}catch(e){}})();</script>';
+            if (stripos($elvo_html, '</body>') !== false) {
+                $elvo_html = str_ireplace('</body>', $elvo_pwa_js . '</body>', $elvo_html);
+            } else {
+                $elvo_html .= $elvo_pwa_js;
+            }
+            // Zákaz označovania a auto-odhlásenie po 5 min nečinnosti
+            if (isset($_SESSION['user_id']) && $view_name !== 'report.html') {
+                $elvo_guard_js = '<script>(function(){try{'
+                    . 'var st=document.createElement("style");st.textContent="body{-webkit-user-select:none;user-select:none}input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text}";if(document.head)document.head.appendChild(st);'
+                    . 'var bp=' . json_encode((string)($base_path ?? '')) . ';var idle;function reset(){clearTimeout(idle);idle=setTimeout(function(){location.replace(bp+"/logout");},300000);}'
+                    . '["mousemove","mousedown","keydown","touchstart","scroll","click"].forEach(function(ev){document.addEventListener(ev,reset,{passive:true});});reset();'
+                    . '}catch(e){}})();</script>';
+                if (stripos($elvo_html, '</body>') !== false) {
+                    $elvo_html = str_ireplace('</body>', $elvo_guard_js . '</body>', $elvo_html);
+                } else {
+                    $elvo_html .= $elvo_guard_js;
+                }
+            }
+            // Report je tlačová A4 stránka — vzhľad do nej nezasahuje, aby PDF ostalo presné.
+            if ($view_name !== 'report.html') {
+                $elvo_html = elvo_appearance_inline($elvo_html);
+            }
             echo $elvo_html;
         } else {
             http_response_code(404);
@@ -1485,7 +2040,7 @@ if (!function_exists('get_user_devices')) {
                     $t->execute([$did]);
                     $sm = (string)$t->fetchColumn();
                     foreach (['chyba','neodpoved','fault','error','interrupt','nedostup','offline','fail'] as $kw) {
-                        if ($kw !== '' && function_exists('mb_stripos') ? (mb_stripos($sm, $kw) !== false) : (stripos($sm, $kw) !== false)) {
+                        if ($kw !== '' && mb_stripos($sm, $kw) !== false) {
                             $devAlerts['inv_error'] = [$slDevName, ($d['name'] ?: 'Zariadenie') . ': ' . mb_substr($sm, 0, 180), 'crit'];
                             break;
                         }
@@ -1606,9 +2161,17 @@ if (!function_exists('get_user_devices')) {
     }
 
     function get_user_devices($pdo, $user_id) {
-        $stmt = $pdo->prepare("SELECT * FROM devices WHERE user_id = ?");
-        $stmt->execute([$user_id]);
-        return $stmt->fetchAll();
+        // Vlastné zariadenia + zariadenia, ku ktorým admin povolil prístup (RBAC).
+        try {
+            if (function_exists('elvo_device_access_table')) elvo_device_access_table($pdo);
+            $stmt = $pdo->prepare("SELECT d.* FROM devices d LEFT JOIN device_access da ON da.device_id = d.id AND da.user_id = ? WHERE d.user_id = ? OR da.user_id IS NOT NULL ORDER BY d.id");
+            $stmt->execute([(int)$user_id, (int)$user_id]);
+            return $stmt->fetchAll();
+        } catch (Throwable $e) {
+            $stmt = $pdo->prepare("SELECT * FROM devices WHERE user_id = ?");
+            $stmt->execute([$user_id]);
+            return $stmt->fetchAll();
+        }
     }
 }
 
@@ -1652,8 +2215,9 @@ if (!function_exists('elvo_report_data')) {
             if ($all_devices) {
                 $devices = $pdo->query("SELECT * FROM devices ORDER BY id")->fetchAll();
             } else {
-                $st = $pdo->prepare("SELECT * FROM devices WHERE user_id = ? ORDER BY id");
-                $st->execute([$user_id]);
+                if (function_exists('elvo_device_access_table')) elvo_device_access_table($pdo);
+                $st = $pdo->prepare("SELECT d.* FROM devices d LEFT JOIN device_access da ON da.device_id = d.id AND da.user_id = ? WHERE d.user_id = ? OR da.user_id IS NOT NULL ORDER BY d.id");
+                $st->execute([(int)$user_id, (int)$user_id]);
                 $devices = $st->fetchAll();
             }
         } catch (Throwable $e) { /* žiadne zariadenia */ }
@@ -2164,17 +2728,49 @@ if (!function_exists('elvo_refresh_device_status')) {
     }
 }
 
-// CM5 -> cloud: volitelny zdielany token (env CM5_API_TOKEN).
-// Ked nie je nastaveny, spravanie sa nemeni (stare boxy funguju dalej).
+// Strojové API (CM5, cloud sync, report-ip): token (env CM5_API_TOKEN)
+// a voliteľný zoznam IP adries siete/zariadení (env CM5_ALLOWED_IPS = "1.2.3.4,10.0.0.0/24").
+// Token sa prijíma v hlavičke X-CM5-Token, Authorization: Bearer <token> alebo v JSON poli "token".
+// Ak je CM5_API_TOKEN nastavený, musí sedieť presne. Ak na serveri nastavený nie je,
+// API je otvorené pre boxy (inak sa box nikdy nepripojí a zariadenie je stále offline).
+if (!function_exists('elvo_cm5_ip_ok')) {
+    function elvo_cm5_ip_ok() {
+        $allow = trim((string)(getenv('CM5_ALLOWED_IPS') ?: ''));
+        if ($allow === '') return true;
+        $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+        if ($ip === '') return false;
+        foreach (array_filter(array_map('trim', explode(',', $allow))) as $rule) {
+            if ($rule === $ip) return true;
+            if (strpos($rule, '/') !== false) {
+                [$net, $bits] = explode('/', $rule, 2);
+                $bits = (int)$bits;
+                if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
+                    && filter_var($net, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
+                    && $bits >= 0 && $bits <= 32) {
+                    $mask = $bits === 0 ? 0 : ((-1 << (32 - $bits)) & 0xFFFFFFFF);
+                    if ((ip2long($ip) & $mask) === (ip2long($net) & $mask)) return true;
+                }
+            }
+        }
+        return false;
+    }
+}
 if (!function_exists('elvo_cm5_token_ok')) {
     function elvo_cm5_token_ok() {
-        $expected = (string)(getenv('CM5_API_TOKEN') ?: '');
+        if (!elvo_cm5_ip_ok()) return false;
+        $expected = trim((string)(getenv('CM5_API_TOKEN') ?: ''));
+        // Token nie je na serveri nastavený → kompatibilný režim (box nemá čo poslať).
         if ($expected === '') return true;
-        $given = (string)($_SERVER['HTTP_X_CM5_TOKEN'] ?? '');
+        if (strlen($expected) < 24) return false;
+        $given = trim((string)($_SERVER['HTTP_X_CM5_TOKEN'] ?? ''));
+        if ($given === '') {
+            $auth = trim((string)($_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '')));
+            if (preg_match('/^Bearer\s+(.+)$/i', $auth, $m)) $given = trim((string)$m[1]);
+        }
         if ($given === '') {
             $raw = file_get_contents('php://input');
             $j = json_decode((string)$raw, true);
-            if (is_array($j) && isset($j['token'])) $given = (string)$j['token'];
+            if (is_array($j) && isset($j['token'])) $given = trim((string)$j['token']);
         }
         return $given !== '' && hash_equals($expected, $given);
     }
@@ -2189,7 +2785,7 @@ if (preg_match('#^/api/device/(\d+)(?:/|$)#', $path, $mDevGuard)) {
         send_json(['status' => 'error', 'message' => 'Neprihlásený používateľ'], 401);
     }
     try {
-        $gSt = $pdo->prepare("SELECT d.user_id AS owner_id, u.role AS role FROM devices d LEFT JOIN users u ON u.id = ? WHERE d.id = ? LIMIT 1");
+        $gSt = $pdo->prepare("SELECT d.user_id AS owner_id, d.name AS device_name, u.role AS role FROM devices d LEFT JOIN users u ON u.id = ? WHERE d.id = ? LIMIT 1");
         $gSt->execute([(int)$_SESSION['user_id'], $guardDevId]);
         $gRow = $gSt->fetch();
         if (!$gRow) {
@@ -2200,11 +2796,16 @@ if (preg_match('#^/api/device/(\d+)(?:/|$)#', $path, $mDevGuard)) {
         $gPriv  = elvo_role_manages($gRole);
         if (!$gPriv && $gRole === 'editor') $gPriv = elvo_editor_can_edit($pdo, $guardDevId);
         $gMine  = ($gOwner !== null && (int)$gOwner === (int)$_SESSION['user_id']);
-        // zariadenie bez user_id → setup
-        $gUnclaimed = ($gOwner === null);
-        if (!$gPriv && !$gMine && !$gUnclaimed) {
+        // zariadenie bez user_id → setup (len admin/editor; bežný používateľ nie)
+        $gUnclaimed = ($gOwner === null && ($gRole === 'admin' || $gRole === 'editor'));
+        // RBAC: cudzie zariadenie len s výslovne povoleným prístupom
+        $gGranted = (!$gPriv && !$gMine && !$gUnclaimed && $gRole !== 'editor')
+            ? elvo_user_can_access_device($pdo, (int)$_SESSION['user_id'], $guardDevId) : false;
+        if (!$gPriv && !$gMine && !$gUnclaimed && !$gGranted) {
             send_json(['status' => 'error', 'message' => 'Nemáte prístup k tomuto zariadeniu'], 403);
         }
+        // audit log prístupu k zariadeniu cez API
+        elvo_access_log($pdo, $guardDevId, (string)($gRow['device_name'] ?? ''), $path);
     } catch (Exception $eG) {
         send_json(['status' => 'error', 'message' => 'Chyba overenia prístupu'], 500);
     }
@@ -2226,7 +2827,8 @@ if (preg_match('#\.(json|js|css|woff2?|ttf|svg|ico|pdf|woff)$#i', $path)) {
         if (!file_exists($static_file)) continue;
         // ochrana proti path traversal
         $static_real = realpath($static_file);
-        if ($static_real === false || $static_base === false || strpos($static_real, $static_base) !== 0) continue;
+        $static_pref = $static_base !== false ? rtrim($static_base, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR : '';
+        if ($static_real === false || $static_pref === '' || strpos($static_real, $static_pref) !== 0) continue;
         {
             $mime_types = [
                 'json' => 'application/json', 'js' => 'application/javascript', 'css' => 'text/css',
@@ -2270,7 +2872,8 @@ if (preg_match('#\.(png|jpg|jpeg|gif)$#i', $path)) {
     foreach ($possible_img_paths as $img_path) {
         if (!file_exists($img_path)) continue;
         $img_real = realpath($img_path);
-        if ($img_real === false || $img_base === false || strpos($img_real, $img_base) !== 0) continue;
+        $img_pref = $img_base !== false ? rtrim($img_base, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR : '';
+        if ($img_real === false || $img_pref === '' || strpos($img_real, $img_pref) !== 0) continue;
         {
             $ext = strtolower(pathinfo($img_path, PATHINFO_EXTENSION));
             $mime_types = ['png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'gif' => 'image/gif'];
@@ -2511,8 +3114,8 @@ if (!function_exists('elvo_okte_prices_from_internet')) {
             curl_setopt($ch, CURLOPT_TIMEOUT, 8);
             curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
             curl_setopt($ch, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
             curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
             if ($userAgent !== '') curl_setopt($ch, CURLOPT_USERAGENT, $userAgent);
             curl_setopt($ch, CURLOPT_HTTPHEADER, ['Accept: application/json']);
@@ -2525,7 +3128,7 @@ if (!function_exists('elvo_okte_prices_from_internet')) {
             $hdr = "Accept: application/json\r\n" . ($userAgent !== '' ? 'User-Agent: ' . $userAgent . "\r\n" : '');
             $ctx = stream_context_create([
                 'http' => ['method' => 'GET', 'header' => $hdr, 'timeout' => 8],
-                'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
+                'ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'allow_self_signed' => false],
             ]);
             $body = @file_get_contents($url, false, $ctx);
         }
@@ -2623,8 +3226,8 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '',
             curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
             curl_setopt($ch, CURLOPT_HTTP_VERSION, $elvoHttpVer);
             curl_setopt($ch, CURLOPT_TCP_KEEPALIVE, 1);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
             curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
             curl_setopt($ch, CURLOPT_USERAGENT, $userAgent);
             curl_setopt($ch, CURLOPT_HTTPHEADER, ['Accept: application/json', 'Accept-Language: sk,cs;q=0.9,en;q=0.8']);
@@ -2642,7 +3245,7 @@ function fetch_okte_prices($date_from = null, $date_to = null, $cache_bust = '',
         }
     }
     if ($raw === null && ini_get('allow_url_fopen')) {
-        $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => "User-Agent: " . $userAgent . "\r\nAccept: application/json\r\n", 'timeout' => 4], 'ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
+        $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => "User-Agent: " . $userAgent . "\r\nAccept: application/json\r\n", 'timeout' => 4], 'ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'allow_self_signed' => false]]);
         $response = @file_get_contents($url, false, $ctx);
         if ($response) {
             $raw = json_decode($response, true);
@@ -2873,18 +3476,150 @@ elseif ($path === '/editor/perm' && $method === 'POST') {
     header("Location: " . $base_path . "/"); exit;
 }
 
+// --- USERS: všetci používatelia a ich prístupy (iba admin) ---
+elseif ($path === '/users' && $method === 'GET') {
+    if (!isset($_SESSION['user_id'])) { header("Location: " . $base_path . "/login"); exit; }
+    if (($_SESSION['role'] ?? '') !== 'admin') { header("Location: " . $base_path . "/"); exit; }
+    elvo_device_access_table($pdo);
+    $uUsers = [];
+    try {
+        $uUsers = $pdo->query("SELECT id, username, email, role, created_at, email_verified FROM users ORDER BY id ASC")->fetchAll();
+    } catch (Throwable $e) {
+        try { $uUsers = $pdo->query("SELECT id, username, email, role, created_at FROM users ORDER BY id ASC")->fetchAll(); } catch (Throwable $e2) { /* ignore */ }
+    }
+    $uDevices = [];
+    try {
+        $uDevices = $pdo->query("SELECT d.id, d.name, d.serial_number, d.user_id, u.username AS owner_name FROM devices d LEFT JOIN users u ON u.id = d.user_id ORDER BY d.name ASC")->fetchAll();
+    } catch (Throwable $e) { /* ignore */ }
+    $uAccess = [];
+    try {
+        foreach ($pdo->query("SELECT user_id, device_id FROM device_access")->fetchAll() as $r) {
+            $uAccess[(int)$r['user_id']][] = (int)$r['device_id'];
+        }
+    } catch (Throwable $e) { /* ignore */ }
+    $uLastLogin = [];
+    try {
+        foreach ($pdo->query("SELECT user_id, MAX(last_login) AS ll FROM login_devices GROUP BY user_id")->fetchAll() as $r) {
+            $uLastLogin[(int)$r['user_id']] = (string)($r['ll'] ?? '');
+        }
+    } catch (Throwable $e) { /* ignore */ }
+    render_template('users.html', [
+        'users' => $uUsers,
+        'devices' => $uDevices,
+        'device_access' => $uAccess,
+        'last_logins' => $uLastLogin,
+        'csrf' => elvo_admin_csrf(),
+        'unlock_locked' => elvo_admin_edit_locked(),
+        'flash' => get_flash_messages(),
+    ]);
+}
+
+// --- USERS: povolenie / odobratie prístupu k cudziemu zariadeniu (iba admin) ---
+elseif ($path === '/users/access' && $method === 'POST') {
+    if (!isset($_SESSION['user_id']) || ($_SESSION['role'] ?? '') !== 'admin') { header("Location: " . $base_path . "/"); exit; }
+    if (!hash_equals(elvo_admin_csrf(), (string)($_POST['csrf'] ?? ''))) {
+        flash('Neplatný token — skús znova.', 'error');
+        header("Location: " . $base_path . "/users"); exit;
+    }
+    if (elvo_admin_edit_locked()) {
+        flash('Najprv zadaj admin kód (hore na stránke).', 'error');
+        header("Location: " . $base_path . "/users"); exit;
+    }
+    $aUid = (int)($_POST['user_id'] ?? 0);
+    $aDid = (int)($_POST['device_id'] ?? 0);
+    $aAct = (string)($_POST['action'] ?? '');
+    if ($aUid > 0 && $aDid > 0 && in_array($aAct, ['add', 'remove'], true)) {
+        elvo_device_access_table($pdo);
+        try {
+            if ($aAct === 'add') {
+                $stU = $pdo->prepare("SELECT id FROM users WHERE id = ? LIMIT 1");
+                $stU->execute([$aUid]);
+                $stD = $pdo->prepare("SELECT id FROM devices WHERE id = ? LIMIT 1");
+                $stD->execute([$aDid]);
+                if ($stU->fetch() && $stD->fetch()) {
+                    $pdo->prepare("INSERT INTO device_access (device_id, user_id, created_at) VALUES (?, ?, ?)")->execute([$aDid, $aUid, date('Y-m-d H:i:s')]);
+                    flash('Prístup k zariadeniu bol povolený.', 'success');
+                    elvo_sec_log($pdo, 'access_changed', 'add user#' . $aUid . ' device#' . $aDid);
+                }
+            } else {
+                $pdo->prepare("DELETE FROM device_access WHERE device_id = ? AND user_id = ?")->execute([$aDid, $aUid]);
+                flash('Prístup k zariadeniu bol odobratý.', 'success');
+                elvo_sec_log($pdo, 'access_changed', 'remove user#' . $aUid . ' device#' . $aDid);
+            }
+        } catch (Throwable $e) {
+            flash('Zmena prístupu zlyhala (už povolené alebo chyba DB).', 'error');
+        }
+    }
+    header("Location: " . $base_path . "/users"); exit;
+}
+
+// --- KILL SWITCH: odhlási všetkých, zneplatní relácie a bránové cookie, zamkne appku ---
+elseif ($path === '/security/kill' && $method === 'POST') {
+    if (!isset($_SESSION['user_id']) || ($_SESSION['role'] ?? '') !== 'admin') { header("Location: " . $base_path . "/"); exit; }
+    if (!hash_equals(elvo_admin_csrf(), (string)($_POST['csrf'] ?? ''))) {
+        flash('Neplatný token — skús znova.', 'error');
+        header("Location: " . $base_path . "/security"); exit;
+    }
+    if (strtoupper(trim((string)($_POST['confirm'] ?? ''))) !== 'KILL') {
+        flash('Pre potvrdenie napíš KILL.', 'error');
+        header("Location: " . $base_path . "/security"); exit;
+    }
+    $elvoKillRec = elvo_kill_recovery_code();
+    if ($elvoKillRec === '') {
+        flash('Kill Switch nie je nastavený: chýba env ELVO_RECOVERY_CODE. Najprv ho nastav, inak by sa appka nedala odomknúť.', 'error');
+        header("Location: " . $base_path . "/security"); exit;
+    }
+    if (!hash_equals($elvoKillRec, trim((string)($_POST['code'] ?? '')))) {
+        elvo_sec_log($pdo, 'kill_denied', 'bad recovery code');
+        flash('Nesprávny recovery kód.', 'error');
+        header("Location: " . $base_path . "/security"); exit;
+    }
+    elvo_ks_set($pdo, 'kill_at', (string)time());
+    elvo_ks_set($pdo, 'kill_locked', '1');
+    elvo_sec_log($pdo, 'kill_switch', 'admin#' . (int)$_SESSION['user_id']);
+    // zruš aktuálnu reláciu; ostatné zneplatní zmena epochy + cookie brány
+    $_SESSION = [];
+    if (ini_get('session.use_cookies')) {
+        $spk = session_get_cookie_params();
+        setcookie(session_name(), '', ['expires' => time() - 42000, 'path' => ($spk['path'] ?: '/'), 'secure' => !empty($spk['secure']), 'httponly' => true, 'samesite' => 'Lax']);
+    }
+    @session_destroy();
+    header("Location: " . $base_path . "/");
+    exit;
+}
+
+// --- SECURITY: podozrenia, AI boti, skenery, audit log (iba admin) ---
+elseif ($path === '/security' && $method === 'GET') {
+    if (!isset($_SESSION['user_id'])) { header("Location: " . $base_path . "/login"); exit; }
+    if (($_SESSION['role'] ?? '') !== 'admin') { header("Location: " . $base_path . "/"); exit; }
+    $secDays = (int)($_GET['days'] ?? 30);
+    if (!in_array($secDays, [7, 30, 90], true)) $secDays = 30;
+    $auditOk = null;
+    if (isset($_GET['verify'])) $auditOk = elvo_sec_log_verify($pdo);
+    render_template('security.html', [
+        'days' => $secDays,
+        'sec' => elvo_security_stats($pdo, $secDays),
+        'audit_ok' => $auditOk,
+        'csrf' => elvo_admin_csrf(),
+        'sign_pubkey' => function_exists('elvo_sec_ed_public') ? elvo_sec_ed_public() : '',
+        'flash' => get_flash_messages(),
+    ]);
+}
+
 // --- NÁVŠTEVNOSŤ + PERFORMANCE (iba admin) ---
 elseif ($path === '/navstevnost' && $method === 'GET') {
     if (!isset($_SESSION['user_id'])) { header("Location: " . $base_path . "/login"); exit; }
     if (($_SESSION['role'] ?? '') !== 'admin') { header("Location: " . $base_path . "/"); exit; }
     $vDays = (int)($_GET['days'] ?? 14);
     if (!in_array($vDays, [7, 14, 30], true)) $vDays = 14;
+    // V nastaveniach (Návštevnosť) ostávajú len účty s rolou INOU ako bežný používateľ.
+    // Všetci používatelia vrátane roly „user“ sú v sekcii Users.
     $vUsers = [];
     try {
-        $vUsers = $pdo->query("SELECT id, username, email, role, created_at, email_verified FROM users ORDER BY id ASC")->fetchAll();
+        $vUsers = $pdo->query("SELECT id, username, email, role, created_at, email_verified FROM users WHERE COALESCE(role, 'user') != 'user' ORDER BY id ASC")->fetchAll();
     } catch (Throwable $e) {
         // staršia databáza bez stĺpca email_verified
-        try { $vUsers = $pdo->query("SELECT id, username, email, role, created_at FROM users ORDER BY id ASC")->fetchAll(); } catch (Throwable $e2) { /* tabuľka nemusí existovať */ }
+        try { $vUsers = $pdo->query("SELECT id, username, email, role, created_at FROM users WHERE COALESCE(role, 'user') != 'user' ORDER BY id ASC")->fetchAll(); } catch (Throwable $e2) { /* tabuľka nemusí existovať */ }
     }
     // doplnkové údaje k profilom (bez mena, e-mailu a hesla)
     $vDevCount = [];
@@ -2924,14 +3659,16 @@ elseif ($path === '/navstevnost' && $method === 'GET') {
 
 // zmena roly účtu (admin, po odomknutí)
 elseif ($path === '/navstevnost/role' && $method === 'POST') {
+    $vBack = (string)($_POST['back'] ?? '');
+    $vTarget = ($vBack === '/users') ? '/users' : '/navstevnost';
     if (!isset($_SESSION['user_id']) || ($_SESSION['role'] ?? '') !== 'admin') { header("Location: " . $base_path . "/"); exit; }
     if (!hash_equals(elvo_admin_csrf(), (string)($_POST['csrf'] ?? ''))) {
         flash('Neplatný token — skús znova.', 'error');
-        header("Location: " . $base_path . "/navstevnost"); exit;
+        header("Location: " . $base_path . $vTarget); exit;
     }
     if (elvo_admin_edit_locked()) {
         flash('Najprv zadaj admin kód (hore na stránke).', 'error');
-        header("Location: " . $base_path . "/navstevnost"); exit;
+        header("Location: " . $base_path . $vTarget); exit;
     }
     $vUid = (int)($_POST['user_id'] ?? 0);
     $vNewRole = (string)($_POST['role'] ?? '');
@@ -2940,22 +3677,33 @@ elseif ($path === '/navstevnost/role' && $method === 'POST') {
             flash('Vlastný admin účet si nemôžeš zablokovať.', 'error');
         } else {
             $pdo->prepare("UPDATE users SET role = ? WHERE id = ?")->execute([$vNewRole, $vUid]);
+            elvo_sec_log($pdo, 'role_changed', 'user#' . $vUid . ' -> ' . $vNewRole);
             flash('Rola účtu bola zmenená na ' . elvo_role_label($vNewRole) . '.', 'success');
         }
     }
-    header("Location: " . $base_path . "/navstevnost"); exit;
+    header("Location: " . $base_path . $vTarget); exit;
 }
 
 // odomknutie / zamknutie úprav admina
 elseif ($path === '/admin/unlock' && $method === 'POST') {
     if (!isset($_SESSION['user_id'])) { header("Location: " . $base_path . "/login"); exit; }
     $vBack = (string)($_POST['back'] ?? '/');
-    if ($vBack === '' || $vBack[0] !== '/' || strpos($vBack, '//') === 0) $vBack = '/';
+    if ($vBack === '' || $vBack[0] !== '/' || strpos($vBack, '//') === 0 || strpos($vBack, '\\') !== false || preg_match('/[\x00-\x1f\x7f]/', $vBack)) $vBack = '/';
     if (($_SESSION['role'] ?? '') !== 'admin') { header("Location: " . $base_path . $vBack); exit; }
-    if (hash_equals(elvo_admin_edit_code(), trim((string)($_POST['code'] ?? '')))) {
+    $elvoAec = elvo_admin_edit_code();
+    $elvoAeGuard = 'adminedit:' . (int)$_SESSION['user_id'];
+    if ($elvoAec === '') {
+        flash('Admin kód nie je nastavený (env ADMIN_EDIT_CODE).', 'error');
+    } elseif (function_exists('elvo_sec_guard_blocked') && elvo_sec_guard_blocked($pdo, $elvoAeGuard, 5)) {
+        flash('Priveľa pokusov o admin kód. Skús to znova o 15 minút.', 'error');
+        elvo_sec_log($pdo, 'admin_edit_failed', 'rate limit user#' . (int)$_SESSION['user_id']);
+    } elseif (hash_equals($elvoAec, trim((string)($_POST['code'] ?? '')))) {
+        if (function_exists('elvo_sec_guard_clear')) elvo_sec_guard_clear($pdo, $elvoAeGuard);
         $_SESSION['admin_edit_until'] = time() + 1800;
         flash('Úpravy sú odomknuté na 30 minút.', 'success');
     } else {
+        if (function_exists('elvo_sec_guard_fail')) elvo_sec_guard_fail($pdo, $elvoAeGuard, 900);
+        elvo_sec_log($pdo, 'admin_edit_failed', 'bad code user#' . (int)$_SESSION['user_id']);
         flash('Nesprávny admin kód.', 'error');
     }
     header("Location: " . $base_path . $vBack); exit;
@@ -2963,7 +3711,7 @@ elseif ($path === '/admin/unlock' && $method === 'POST') {
 elseif ($path === '/admin/lock' && $method === 'POST') {
     if (!isset($_SESSION['user_id'])) { header("Location: " . $base_path . "/login"); exit; }
     $vBack = (string)($_POST['back'] ?? '/');
-    if ($vBack === '' || $vBack[0] !== '/' || strpos($vBack, '//') === 0) $vBack = '/';
+    if ($vBack === '' || $vBack[0] !== '/' || strpos($vBack, '//') === 0 || strpos($vBack, '\\') !== false || preg_match('/[\x00-\x1f\x7f]/', $vBack)) $vBack = '/';
     unset($_SESSION['admin_edit_until']);
     flash('Úpravy sú znova zamknuté.', 'success');
     header("Location: " . $base_path . $vBack); exit;
@@ -3160,9 +3908,44 @@ elseif (preg_match('#^/auth/(google|apple|microsoft)(/callback)?$#', $path, $mOa
         header('Location: ' . $base_path . '/login');
         exit;
     }
+    try {
+        $oauthUser = elvo_promote_admin_if_listed($pdo, $oauthUser);
+    } catch (Throwable $e) { /* best effort */ }
+
+    // Admin, ktorý nemá vypnutú 2FA, musí aj po OAuth zadať e-mailový kód.
+    if (!elvo_skip_login_2fa($oauthUser)) {
+        $oauthCode2 = strval(random_int(100000, 999999));
+        $_SESSION['pending_login'] = [
+            'user_id' => (int)$oauthUser['id'],
+            'username' => (string)$oauthUser['username'],
+            'email' => (string)$oauthUser['email'],
+            'role' => (string)($oauthUser['role'] ?? 'admin'),
+            'code_hash' => password_hash($oauthCode2, PASSWORD_DEFAULT),
+            'expires' => time() + 600,
+            'attempts' => 0,
+            'device_hash' => hash('sha256', 'oauth:' . $oauthProv . ':' . ($_SERVER['HTTP_USER_AGENT'] ?? '-')),
+            'stay' => false,
+        ];
+        $oauthMailSent = false;
+        require_once __DIR__ . '/mail_helper.php';
+        try {
+            $oauthUnsub = bin2hex(random_bytes(16));
+            $_SESSION['pending_login']['unsub_token'] = function_exists('elvo_sec_mail_token_hash') ? elvo_sec_mail_token_hash($oauthUnsub) : hash('sha256', $oauthUnsub);
+            $oauthUnsubUrl = $base_path . '/device-logout?token=' . $oauthUnsub . '&login=1';
+            $oauthMailSent = send_elvo_email((string)$oauthUser['email'], 'Overovací kód: ' . $oauthCode2 . ' | ElvoControll', 'Prihlásenie do vášho účtu',
+                elvo_mail_tpl_code($oauthCode2, $oauthUnsubUrl), '#6366f1');
+        } catch (Exception $eOm) { $oauthMailSent = false; }
+        $_SESSION['pending_login']['mail_ok'] = (bool)$oauthMailSent;
+        if (!$oauthMailSent) { error_log('[OAUTH] Mail s kódom sa nepodarilo odoslať na ' . (string)$oauthUser['email']); }
+        header('Location: ' . $base_path . '/verify-login');
+        exit;
+    }
 
     elvo_oauth_login($pdo, $oauthUser, $oauthProv);
-    try { elvo_promote_admin_if_listed($pdo, $oauthUser); } catch (Throwable $e) { /* best effort */ }
+    try {
+        $oauthUser = elvo_promote_admin_if_listed($pdo, $oauthUser);
+        $_SESSION['role'] = (string)($oauthUser['role'] ?? ($_SESSION['role'] ?? 'user'));
+    } catch (Throwable $e) { /* best effort */ }
     flash('Vitajte, ' . htmlspecialchars((string)$oauthUser['username']) . '! (prihlásenie cez ' . ucfirst($oauthProv) . ')', 'success');
     header('Location: ' . $base_path . '/');
     exit;
@@ -3172,15 +3955,27 @@ elseif ($path === '/login') {
     // max 3 zlé pokusy → 30 min blok
     $attempt_key = 'login_att_' . md5(strtolower(trim($_POST['email'] ?? '')) . '|' . ($_SERVER['REMOTE_ADDR'] ?? '-'));
     $attempts = $_SESSION[$attempt_key] ?? ['count' => 0, 'until' => 0];
-    // Turnstile sa ukáže len keď sú kľúče
-    // (TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY v premenných prostredia hostingu).
-    $elvo_ts_site = elvo_turnstile_enabled() ? (elvo_turnstile_keys()['site'] ?? '') : '';
+    // Turnstile sa ukáže, keď sú nastavené kľúče (turnstile_keys.php, env alebo config.php).
+    $elvo_ts_k = elvo_turnstile_keys();
+    $elvo_ts_site = ($elvo_ts_k['site'] !== '' && $elvo_ts_k['secret'] !== '') ? $elvo_ts_k['site'] : '';
     if ($method === 'POST') {
         // formulár chránime rovnako ako bránu
         if (elvo_turnstile_enabled() && !elvo_turnstile_ok()) {
+            elvo_sec_log($pdo, 'turnstile_failed', 'login ' . strtolower(trim((string)($_POST['email'] ?? ''))));
             flash('Overenie proti robotom zlyhalo — obnov stránku a skús znova.', 'error');
             require_once __DIR__ . '/oauth_helper.php';
             render_template('prihlasenie.html', ['flash' => get_flash_messages(), 'ts_site' => $elvo_ts_site, 'oauth' => elvo_oauth_available()]);
+            exit;
+        }
+        // DB limit neúspešných prihlásení (nezávislý od session — zmažanie cookie ho neobíde)
+        $lgEmail = strtolower(trim((string)($_POST['email'] ?? '')));
+        $lgIp = (string)($_SERVER['REMOTE_ADDR'] ?? '0');
+        $lgKeyAcct = 'login:' . hash('sha256', $lgEmail . '|' . $lgIp);
+        $lgKeyIp = 'loginip:' . hash('sha256', $lgIp);
+        if (elvo_sec_guard_blocked($pdo, $lgKeyAcct, 3) || elvo_sec_guard_blocked($pdo, $lgKeyIp, 10)) {
+            elvo_sec_log($pdo, 'login_locked', $lgEmail);
+            flash('Priveľa neúspešných pokusov. Skúste znova neskôr.', 'error');
+            render_template('prihlasenie.html', ['flash' => get_flash_messages(), 'ts_site' => $elvo_ts_site, 'oauth' => (function_exists('elvo_oauth_available') ? elvo_oauth_available() : [])]);
             exit;
         }
         // 3 zlé kódy → 30 min blok
@@ -3206,17 +4001,9 @@ elseif ($path === '/login') {
             $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ?");
             $stmt->execute([$email]);
             $user = $stmt->fetch();
-            // demo účet sa nikdy neblokuje — pri prihlásení má vždy rolu 'demo'
-            if ($user && strtolower(trim((string)($user['email'] ?? ''))) === 'demo@elvosolar.sk'
-                && strtolower(trim((string)($user['role'] ?? ''))) === 'blocked') {
-                $user['role'] = 'demo';
-                try { $pdo->prepare("UPDATE users SET role = 'demo' WHERE id = ?")->execute([(int)$user['id']]); } catch (Exception $e) { /* ignore */ }
-            }
             $user_role = $user['role'] ?? '';
-            // admin, manažér, editor, bežný používateľ aj demo
-            // Blokované sú len neznáme/zablokované roly — demo nikdy.
-            $is_demo_account = strtolower(trim((string)($user['email'] ?? ''))) === 'demo@elvosolar.sk';
-            $role_allowed = $is_demo_account || in_array($user_role, ['admin', 'editor', 'user', 'demo'], true);
+            // Povolené sú len známe roly; 'blocked' a ostatné sa neprihlásia.
+            $role_allowed = in_array($user_role, ['admin', 'editor', 'user', 'demo'], true);
             
             if ($user && $role_allowed && password_verify($password, $user['password_hash'])) {
                 // Až PO overení hesla: povolený e-mail (ADMIN_EMAILS, predvolene
@@ -3227,6 +4014,12 @@ elseif ($path === '/login') {
                 $user = elvo_ensure_some_admin($pdo, $user);
                 $user_role = $user['role'] ?? $user_role;
                 unset($_SESSION[$attempt_key]);
+                elvo_sec_guard_clear($pdo, $lgKeyAcct);
+                elvo_sec_guard_clear($pdo, $lgKeyIp);
+                // starý hash (nižšia cena bcryptu) sa pri úspešnom prihlásení potichu posilní
+                if (elvo_sec_needs_rehash($user['password_hash'] ?? '')) {
+                    try { $pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ?")->execute([elvo_sec_hash_password($password), (int)$user['id']]); } catch (Throwable $eRh) { /* ostane starý hash */ }
+                }
                 // Overený e-mail / admin / demo → prihlásenie bez kódu z mailu (2FA sa preskočí)
                 if (elvo_skip_login_2fa($user)) {
                     try {
@@ -3241,7 +4034,10 @@ elseif ($path === '/login') {
                     $_SESSION['email'] = (string)($user['email'] ?? $email);
                     $_SESSION['role'] = (string)($user_role ?: ($user['role'] ?? 'user'));
                     $_SESSION['last_activity'] = time();
-                    $_SESSION['stay_logged_in'] = isset($_POST['stay_logged_in']);
+                    $_SESSION['kill_epoch'] = elvo_kill_at($pdo);
+                    $_SESSION['session_ver'] = (int)elvo_user_session_ver($pdo, (int)$user['id']);
+                    elvo_sec_log($pdo, 'login_ok', (string)($user['email'] ?? $email));
+                    // (odstránené: trvalé prihlásenie)
                     header("Location: " . $base_path . "/");
                     exit;
                 }
@@ -3257,14 +4053,14 @@ elseif ($path === '/login') {
                         'expires' => time() + 600,
                         'attempts' => 0,
                         'device_hash' => $device_hash,
-                        'stay' => isset($_POST['stay_logged_in'])
+                        'stay' => false
                     ];
                     $mail_sent = false;
                     {
                         require_once __DIR__ . '/mail_helper.php';
                         // token na odhlásenie zariadenia z mailu (24 h)
                         $unsub_token = bin2hex(random_bytes(16));
-                        $_SESSION['pending_login']['unsub_token'] = hash('sha256', $unsub_token);
+                        $_SESSION['pending_login']['unsub_token'] = function_exists('elvo_sec_mail_token_hash') ? elvo_sec_mail_token_hash($unsub_token) : hash('sha256', $unsub_token);
                         $unsub_url = $base_path . '/device-logout?token=' . $unsub_token . '&login=1';
                         $mail_sent = send_elvo_email($email, 'Overovací kód: ' . $code . ' | ElvoControll', 'Prihlásenie do vášho účtu',
                             elvo_mail_tpl_code($code, $unsub_url), '#6366f1');
@@ -3281,6 +4077,9 @@ elseif ($path === '/login') {
                 $attempts['count']++;
                 if ($attempts['count'] >= 3) { $attempts['until'] = time() + 1800; $attempts['count'] = 0; }
                 $_SESSION[$attempt_key] = $attempts;
+                elvo_sec_guard_fail($pdo, $lgKeyAcct, 3600);
+                elvo_sec_guard_fail($pdo, $lgKeyIp, 3600);
+                if ($lgEmail !== '') elvo_sec_log($pdo, 'login_failed', $lgEmail);
                 // účet bez povolenej roly → hláška
                 if ($user && password_verify($password, $user['password_hash'])) {
                     flash("Tento účet je zablokovaný (rola „" . htmlspecialchars($user_role) . "„). Kontaktujte správcu.", 'error');
@@ -3349,11 +4148,11 @@ elseif ($path === '/verify-login') {
             $_SESSION['email'] = $pl['email'] ?? '';
             $_SESSION['role'] = $pl['role'] ?? '';
             $_SESSION['last_activity'] = time();
-            $_SESSION['stay_logged_in'] = !empty($pl['stay']);
-            // Úspešné zadanie kódu z e-mailu = e-mail je overený
-            try {
-                $pdo->prepare("UPDATE users SET email_verified = 1 WHERE id = ?")->execute([$pl['user_id']]);
-            } catch (Throwable $e) { /* stĺpec nemusí existovať */ }
+            $_SESSION['kill_epoch'] = elvo_kill_at($pdo);
+            $_SESSION['session_ver'] = (int)elvo_user_session_ver($pdo, (int)$pl['user_id']);
+            // (odstránené: trvalé prihlásenie)
+            // POZOR: email_verified sa tu NESMIE prepnúť na 1 — v tomto systéme 1 znamená
+            // "2FA vypnutá". Automatické prepnutie by po prvom dobrom kóde adminovi natrvalo vyplo 2FA.
             unset($_SESSION['pending_login']);
             header("Location: " . $base_path . "/");
             exit;
@@ -3371,6 +4170,11 @@ elseif ($path === '/verify-login') {
 
 // --- ZNOVU POSLAT KOD ---
 elseif ($path === '/verify-login/resend' && $method === 'GET') {
+    if (!elvo_throttle($pdo, 'vresend:' . (string)($_SERVER['REMOTE_ADDR'] ?? '0'), 5, 900)) {
+        flash('Priveľa žiadostí o nový kód. Skús to znova o 15 minút.', 'error');
+        header("Location: " . $base_path . "/verify-login");
+        exit;
+    }
     if (isset($_SESSION['pending_login'])) {
         $code = strval(random_int(100000, 999999));
         $_SESSION['pending_login']['code_hash'] = password_hash($code, PASSWORD_DEFAULT);
@@ -3381,7 +4185,7 @@ elseif ($path === '/verify-login/resend' && $method === 'GET') {
             require_once __DIR__ . '/mail_helper.php';
             try {
                 $unsub_token2 = bin2hex(random_bytes(16));
-                $_SESSION['pending_login']['unsub_token'] = hash('sha256', $unsub_token2);
+                $_SESSION['pending_login']['unsub_token'] = function_exists('elvo_sec_mail_token_hash') ? elvo_sec_mail_token_hash($unsub_token2) : hash('sha256', $unsub_token2);
                 $unsub_url2 = $base_path . '/device-logout?token=' . $unsub_token2 . '&login=1';
                 $mail_sent2 = send_elvo_email($_SESSION['pending_login']['email'], 'Nový kód: ' . $code . ' | ElvoControll', 'Nový overovací kód',
                     elvo_mail_tpl_code($code, '', 'Požiadali ste o nový kód. Starý prestal platiť.'), '#6366f1');
@@ -3394,11 +4198,30 @@ elseif ($path === '/verify-login/resend' && $method === 'GET') {
 }
 
 elseif ($path === '/register') {
+    if (!ELVO_ALLOW_REGISTRATION) {
+        flash('Registrácia je vypnutá. Účet vytvára administrátor.', 'error');
+        header("Location: " . $base_path . "/login");
+        exit;
+    }
     if ($method === 'POST') {
         $username = trim($_POST['username'] ?? '');
         $email = trim($_POST['email'] ?? '');
         $password = $_POST['password'] ?? '';
-        $hashed = password_hash($password, PASSWORD_BCRYPT);
+        $pwErrsReg = (is_string($password) && function_exists('elvo_sec_password_errors'))
+            ? elvo_sec_password_errors($password, $email, $username) : [];
+        if (strlen($username) < 2 || strlen($username) > 50
+            || !filter_var($email, FILTER_VALIDATE_EMAIL)
+            || !is_string($password) || $pwErrsReg) {
+            flash($pwErrsReg ? implode(' ', $pwErrsReg) : 'Meno 2–50 znakov, platný e-mail a silné heslo podľa podmienok.', 'error');
+            header("Location: " . $base_path . "/register");
+            exit;
+        }
+        if (!elvo_throttle($pdo, 'reg:' . ($_SERVER['REMOTE_ADDR'] ?? '0'), 5, 3600)) {
+            flash('Priveľa pokusov o registráciu. Skús to neskôr.', 'error');
+            header("Location: " . $base_path . "/register");
+            exit;
+        }
+        $hashed = function_exists('elvo_sec_hash_password') ? elvo_sec_hash_password($password) : password_hash($password, PASSWORD_BCRYPT);
         
         try {
             // Admin práva dostane LEN e-mail z ADMIN_EMAILS (predvolene
@@ -3413,6 +4236,8 @@ elseif ($path === '/register') {
             $_SESSION['email'] = $email;
             $_SESSION['role'] = $role;
             $_SESSION['last_activity'] = time();
+            $_SESSION['kill_epoch'] = elvo_kill_at($pdo);
+            $_SESSION['session_ver'] = (int)elvo_user_session_ver($pdo, (int)$_SESSION['user_id']);
             flash('Účet vytvorený. Vitajte, ' . htmlspecialchars($username) . '!', 'success');
             // Vitajte email
             require_once __DIR__ . '/mail_helper.php';
@@ -3432,22 +4257,29 @@ elseif ($path === '/register') {
 }
 
 elseif ($path === '/logout') {
+    $_SESSION = [];
+    if (ini_get('session.use_cookies')) {
+        $elvo_sp = session_get_cookie_params();
+        setcookie(session_name(), '', ['expires' => time() - 42000, 'path' => ($elvo_sp['path'] ?: '/'), 'secure' => !empty($elvo_sp['secure']), 'httponly' => true, 'samesite' => 'Lax']);
+    }
     session_destroy();
     header("Location: " . $base_path . "/login");
     exit;
 }
 
 elseif ($path === '/setup' || $path === '/setup.html') {
-    // setup len pre admina
-    if (isset($_SESSION['user_id'])) {
-        $stmtRole = $pdo->prepare("SELECT role FROM users WHERE id = ?");
-        $stmtRole->execute([$_SESSION['user_id']]);
-        $roleRow = $stmtRole->fetch();
-        $setupRole = (string)($roleRow['role'] ?? '');
-        if (!$roleRow || (!elvo_role_manages($setupRole) && $setupRole !== 'editor')) {
-            header("Location: " . $base_path . "/dashboard");
-            exit;
-        }
+    // setup len pre prihlaseneho admina/editora
+    if (!isset($_SESSION['user_id'])) {
+        header("Location: " . $base_path . "/login");
+        exit;
+    }
+    $stmtRole = $pdo->prepare("SELECT role FROM users WHERE id = ?");
+    $stmtRole->execute([$_SESSION['user_id']]);
+    $roleRow = $stmtRole->fetch();
+    $setupRole = (string)($roleRow['role'] ?? '');
+    if (!$roleRow || (!elvo_role_manages($setupRole) && $setupRole !== 'editor')) {
+        header("Location: " . $base_path . "/dashboard");
+        exit;
     }
     render_template('setup.html');
 }
@@ -3627,11 +4459,13 @@ elseif ($path === '/api/admin/terminal-command' && $method === 'POST') {
             $stmtU->execute([$cmd, $devId]);
             send_json(['status' => 'success', 'message' => "Príkaz '$cmd' bol zapísaný do zariadenia."]);
         } catch (Exception $e2) {
-            send_json(['status' => 'error', 'message' => 'Chyba databázy: ' . $e2->getMessage()], 500);
+            error_log('[TERMINAL] ' . $e2->getMessage());
+            send_json(['status' => 'error', 'message' => 'Chyba databázy'], 500);
         }
         exit;
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'message' => 'Chyba databázy: ' . $e->getMessage()], 500);
+        error_log('[TERMINAL] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'Chyba databázy'], 500);
     }
 }
 
@@ -3683,7 +4517,8 @@ elseif (preg_match('#^/api/device/(\d+)/reset$#', $path, $mRst) && $method === '
             'message' => 'Zariadenie bolo vymazane z databazy' . ($rstWipeQueued ? ' a zariadenie dostalo pokyn vycistit svoju databazu.' : '.'),
         ]);
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'message' => 'Chyba: ' . $e->getMessage()], 500);
+        error_log('[API] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'Chyba databázy'], 500);
     }
 }
 
@@ -3731,7 +4566,8 @@ elseif ($path === '/api/admin/devices/update' && $method === 'POST') {
             'message' => 'Pokyn na aktualizáciu odoslaný pre ' . $upQueued . ' zariadení.',
         ]);
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'message' => 'Chyba: ' . $e->getMessage()], 500);
+        error_log('[API] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'Chyba databázy'], 500);
     }
 }
 
@@ -3805,7 +4641,8 @@ elseif (preg_match('#^/api/device/(\d+)/remove$#', $path, $mRem) && $method === 
         } catch (Exception $eC) { /* ignore */ }
         send_json(['status' => 'success', 'removed' => $dev_id, 'pending' => true, 'reason' => $reason, 'name' => $dev['name'], 'message' => 'Odoslaný pokyn na odstránenie. Zariadenie sa odstráni z DB až po potvrdení vymazania.']);
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'message' => $e->getMessage()]);
+        error_log('[API] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'Chyba databázy']);
     }
 }
 
@@ -3863,7 +4700,8 @@ elseif (preg_match('#^/api/device/(\d+)/set-power$#', $path, $matches) && $metho
             ? "Návrat na {$pct} % odoslaný do CM5 (cez WiFi)."
             : "Príkaz na {$pct} % odoslaný do CM5 (cez WiFi). Over výsledok v Enspire o pár sekúnd."]);
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'message' => 'Chyba: ' . $e->getMessage()], 500);
+        error_log('[API] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'Chyba databázy'], 500);
     }
 }
 
@@ -3875,7 +4713,7 @@ elseif (preg_match('#^/api/device/(\d+)/led$#', $path, $matches) && $method === 
     $data = get_json_input();
     $devId = intval($matches[1]);
     $mode = strtolower(trim($data['mode'] ?? 'off'));
-    if (!in_array($mode, ['off', 'flashlight', 'white', 'color', 'info_on', 'info_off'], true)) { $mode = 'off'; }
+    if (!in_array($mode, ['off', 'flashlight', 'white', 'color', 'info_on', 'info_off', 'brightness'], true)) { $mode = 'off'; }
     $brightness = max(0, min(100, intval($data['brightness'] ?? 100)));
     $channels = [];
     foreach (['r', 'g', 'b', 'w'] as $ch) {
@@ -3911,8 +4749,9 @@ elseif (preg_match('#^/api/device/(\d+)/led$#', $path, $matches) && $method === 
         // CM5 ho vyzdvihne do 5 s
         $stmtU = $pdo->prepare("UPDATE devices SET admin_command = ? WHERE id = ?");
         $stmtU->execute([$cmd, $target_id]);
-        // posledný príkaz pre dashboard (info_on/info_off nemení stav baterky)
+        // posledný príkaz pre dashboard (info_on/info_off/brightness nemení stav baterky)
         $isInfoMode = ($mode === 'info_on' || $mode === 'info_off');
+        $isBrightMode = ($mode === 'brightness');
         $prevOn = false;
         try {
             $stP = $pdo->prepare("SELECT `value` FROM system_settings WHERE `key` = ? LIMIT 1");
@@ -3921,7 +4760,7 @@ elseif (preg_match('#^/api/device/(\d+)/led$#', $path, $matches) && $method === 
             if ($rowP) { $prev = json_decode((string)$rowP['value'], true); $prevOn = !empty($prev['on']); }
         } catch (Exception $eP) { /* ignore */ }
         elvo_set_setting($pdo, 'led_state_' . $target_id, json_encode([
-            'on' => $isInfoMode ? $prevOn : ($mode !== 'off'),
+            'on' => ($isInfoMode || $isBrightMode) ? $prevOn : ($mode !== 'off'),
             'brightness' => $brightness,
             'at' => date('c'),
         ]));
@@ -3932,10 +4771,12 @@ elseif (preg_match('#^/api/device/(\d+)/led$#', $path, $matches) && $method === 
             'brightness' => $brightness,
             'message' => $isInfoMode
                 ? ($mode === 'info_on' ? 'LED informácia zapnutá (do 5 s).' : 'LED informácia vypnutá (do 5 s).')
-                : ($mode === 'off' ? 'Svetlo vypnuté.' : 'Svetlo zapnuté (do 5 s).')
+                : ($isBrightMode ? 'Jas LED pásku nastavený na ' . $brightness . ' % (do 5 s).'
+                : ($mode === 'off' ? 'Svetlo vypnuté.' : 'Svetlo zapnuté (do 5 s).'))
         ]);
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'message' => 'Chyba: ' . $e->getMessage()], 500);
+        error_log('[API] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'Chyba databázy'], 500);
     }
 }
 
@@ -3984,7 +4825,8 @@ elseif (preg_match('#^/api/device/(\d+)/net-check$#', $path, $matches) && $metho
             'message' => 'Zariadenie dostalo pokyn overit konfiguraciu.',
         ]);
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'message' => 'Chyba: ' . $e->getMessage()], 500);
+        error_log('[API] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'Chyba databázy'], 500);
     }
 }
 
@@ -4013,7 +4855,8 @@ elseif (preg_match('#^/api/device/(\d+)/last-cmd-result$#', $path, $matches) && 
             send_json(['status' => 'no_result']);
         }
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'message' => $e->getMessage()]);
+        error_log('[API] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'Chyba databázy']);
     }
 }
 
@@ -4428,6 +5271,7 @@ elseif ($path === '/api/mqtt/states' && $method === 'GET') {
 }
 
 elseif ($path === '/api/okte/prices' && $method === 'GET') {
+    if (empty($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
     // VZDY pytaj dnes + zajtra. OKTE zajtrajsie ceny zverejnuje POCAS dna
     // (nie presne o 13:00). Stary kod sa pred 13:00 pytal len na dnesok,
     // takze zajtrajsie data v appke chybali.
@@ -4733,13 +5577,16 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                     ])]);
             } catch (Exception $eRcv) { /* ignore */ }
             elvo_cm5_poll_note($pdo, $serial, 'delivered');
+            // Podpísaný príkaz: zariadenie overí Ed25519 podpis skôr, než príkaz vykoná
+            $elvoCmdSig = elvo_sign_command_payload($serial, $cmd);
             send_json([
                 'status' => 'success',
                 'command' => $action,
                 'config' => $cfg,
                 'control' => $pollControl,
                 'command_id' => intval($dRow['id']),
-                'id' => intval($dRow['id'])
+                'id' => intval($dRow['id']),
+                'signature' => $elvoCmdSig
             ]);
         }
     } catch (Exception $eD) { /* ignore */ }
@@ -4779,7 +5626,8 @@ elseif (preg_match('#^/api/device/(\d+)/cm5-status$#', $path, $matches) && $meth
             'last_cmd_result' => $cRes,
         ]);
     } catch (Throwable $eC) {
-        send_json(['status' => 'error', 'message' => $eC->getMessage()], 500);
+        error_log('[CM5-STATUS] ' . $eC->getMessage());
+        send_json(['status' => 'error', 'message' => 'Chyba databázy'], 500);
     }
 }
 
@@ -4846,7 +5694,8 @@ elseif ($path === '/api/cm5/result' && $method === 'POST') {
                 ->execute(['last_cmd_result_dev_' . intval($dev['id']), $payload ?? '{}']);
             send_json(['status' => 'success']);
         } catch (Exception $e2) {
-            send_json(['status' => 'error', 'message' => $e2->getMessage()]);
+            error_log('[CM5-RESULT] ' . $e2->getMessage());
+            send_json(['status' => 'error', 'message' => 'Chyba databázy']);
         }
     }
 }
@@ -5026,7 +5875,8 @@ elseif ($path === '/api/cloud/sync-telemetry' && $method === 'POST') {
             } catch (Exception $eX) { /* staršia schéma bez týchto stĺpcov */ }
             send_json(['status' => 'success', 'device_id' => $device_id, 'control' => $ctrl]);
         } catch (Exception $e) {
-            send_json(['status' => 'error', 'message' => $e->getMessage()]);
+            error_log('[API] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'Chyba databázy']);
         }
     }
     send_json(['status' => 'error', 'message' => 'Ziadne zariadenie v DB']);
@@ -5083,6 +5933,31 @@ elseif ($path === '/api/setup/verify-customer' && $method === 'POST') {
     }
 }
 
+// --- SYSTEM STATUS (setup: beží server a ozýva sa CM5?) ---
+elseif ($path === '/api/system/status' && $method === 'GET') {
+    if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
+    $sysStRole = (string)($_SESSION['role'] ?? '');
+    if ($sysStRole !== 'admin' && $sysStRole !== 'editor') {
+        send_json(['status' => 'error', 'message' => 'Nepovolený prístup'], 403);
+    }
+    $sysTotal = 0;
+    $sysOnline = 0;
+    try {
+        $sysDevs = $pdo->query("SELECT * FROM devices")->fetchAll();
+        $sysTotal = count($sysDevs);
+        foreach ($sysDevs as $sysDev) {
+            if (!empty(elvo_device_online_now($pdo, $sysDev)['online'])) $sysOnline++;
+        }
+    } catch (Exception $e) { /* status nesmie rozbit setup */ }
+    send_json([
+        'status' => 'success',
+        'server' => 'online',
+        'time' => date('c'),
+        'devices_total' => $sysTotal,
+        'devices_online' => $sysOnline,
+    ]);
+}
+
 // --- USER CLAIM DEVICE ---
 elseif ($path === '/api/user/me' && $method === 'GET') {
     if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
@@ -5097,8 +5972,9 @@ elseif ($path === '/api/user/me' && $method === 'GET') {
 elseif ($path === '/api/user/devices' && $method === 'GET') {
     if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
     try {
-        $stmt = $pdo->prepare("SELECT d.*, (SELECT MAX(timestamp) FROM telemetry t WHERE t.device_id = d.id) AS last_telemetry FROM devices d WHERE d.user_id = ? ORDER BY d.id");
-        $stmt->execute([$_SESSION['user_id']]);
+        if (function_exists('elvo_device_access_table')) elvo_device_access_table($pdo);
+        $stmt = $pdo->prepare("SELECT d.*, (SELECT MAX(timestamp) FROM telemetry t WHERE t.device_id = d.id) AS last_telemetry FROM devices d LEFT JOIN device_access da ON da.device_id = d.id AND da.user_id = ? WHERE d.user_id = ? OR da.user_id IS NOT NULL ORDER BY d.id");
+        $stmt->execute([(int)$_SESSION['user_id'], (int)$_SESSION['user_id']]);
         $devs = $stmt->fetchAll();
     } catch (Exception $e) {
         $stmt = $pdo->prepare("SELECT * FROM devices WHERE user_id = ? ORDER BY id");
@@ -5170,21 +6046,32 @@ elseif ($path === '/api/user/notifications' && $method === 'POST') {
 
 elseif ($path === '/api/user/change-password' && $method === 'POST') {
     if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
+    if (!elvo_throttle($pdo, 'chgpw:' . (int)$_SESSION['user_id'], 5, 900)) {
+        send_json(['status' => 'error', 'message' => 'Priveľa pokusov o zmenu hesla. Skús to znova o 15 minút.'], 429);
+    }
     $data = json_decode(file_get_contents('php://input'), true);
     $cur = $data['current_password'] ?? '';
     $new = $data['new_password'] ?? '';
-    if (strlen($new) < 6) send_json(['status' => 'error', 'message' => 'Nové heslo musí mať aspoň 6 znakov'], 400);
+    $pwErrsChg = (is_string($new) && function_exists('elvo_sec_password_errors'))
+        ? elvo_sec_password_errors($new, (string)($_SESSION['email'] ?? ''), (string)($_SESSION['username'] ?? '')) : [];
+    if (!is_string($new) || $pwErrsChg) send_json(['status' => 'error', 'message' => $pwErrsChg ? implode(' ', $pwErrsChg) : 'Nové heslo musí mať aspoň 10 znakov.'], 400);
     $stmt = $pdo->prepare("SELECT password_hash FROM users WHERE id = ?");
     $stmt->execute([$_SESSION['user_id']]);
     $u = $stmt->fetch();
     if (!$u || !password_verify($cur, $u['password_hash'])) send_json(['status' => 'error', 'message' => 'Súčasné heslo je nesprávne'], 400);
     $stmt = $pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ?");
-    $stmt->execute([password_hash($new, PASSWORD_BCRYPT), $_SESSION['user_id']]);
+    $stmt->execute([function_exists('elvo_sec_hash_password') ? elvo_sec_hash_password($new) : password_hash($new, PASSWORD_BCRYPT), $_SESSION['user_id']]);
+    $_SESSION['session_ver'] = (int)elvo_user_session_ver($pdo, (int)$_SESSION['user_id'], true);
+    session_regenerate_id(true);
+    elvo_sec_log($pdo, 'password_changed', 'user#' . (int)$_SESSION['user_id']);
     send_json(['status' => 'success', 'message' => 'Heslo úspešne zmenené']);
 }
 
 elseif ($path === '/api/user/test-email' && $method === 'POST') {
     if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
+    if (!elvo_throttle($pdo, 'testmail:' . (int)$_SESSION['user_id'], 3, 900)) {
+        send_json(['status' => 'error', 'message' => 'Priveľa testovacích e-mailov. Skús to znova o 15 minút.'], 429);
+    }
     $stmt = $pdo->prepare("SELECT email, username FROM users WHERE id = ?");
     $stmt->execute([$_SESSION['user_id']]);
     $u = $stmt->fetch();
@@ -5199,95 +6086,51 @@ elseif ($path === '/api/user/test-email' && $method === 'POST') {
     $lastErr = $GLOBALS['elvo_mail_last_error'] ?? '';
     $channel = $GLOBALS['elvo_mail_channel'] ?? '';
     if ($ok) {
-        $via = $channel === 'smtp' ? 'SMTP schránky (config.mail.php)' : 'mail() cez poštový server hostingu';
-        $sender = defined('MAIL_FROM') && MAIL_FROM !== '' ? MAIL_FROM : 'info@elvosolar.sk';
+        $via = 'Microsoft Graph (' . (function_exists('graph_sender') ? graph_sender() : 'app@elvosolar.sk') . ')';
+        $sender = function_exists('graph_sender') ? graph_sender() : 'app@elvosolar.sk';
         send_json(['status' => 'success', 'message' => 'Test email odoslaný na ' . $u['email'] . ' cez ' . $via . ', odosielateľ ' . $sender . '. Ak neprišiel, skontroluj spam.']);
     }
-    if ($lastErr !== '') send_json(['status' => 'error', 'message' => 'Odoslanie zlyhalo: ' . $lastErr]);
-    $smtpUser = defined('SMTP_USER') ? trim((string)SMTP_USER) : '';
-    $smtpPass = defined('SMTP_PASS') ? trim((string)SMTP_PASS) : '';
-    if ($smtpUser === '' || $smtpPass === '') {
-        send_json(['status' => 'error', 'message' => 'Odoslanie zlyhalo a údaje schránky nie sú vyplnené — doplň config.mail.php (smtp_user, smtp_pass) alebo skontroluj logy hostingu.']);
-    }
-    send_json(['status' => 'error', 'message' => 'Odoslanie zlyhalo — skontroluj prihlasovacie údaje schránky v config.mail.php a logy hostingu.']);
+    send_json(['status' => 'error', 'message' => 'Odoslanie zlyhalo: ' . ($lastErr !== '' ? $lastErr : 'Microsoft Graph nie je nastavený — doplň graph_* údaje v config.mail.php alebo env GRAPH_*.')]);
 }
 
 elseif ($path === '/api/user/mail-diag' && $method === 'GET') {
-    // Diagnostika mailov: ukáže, čo appka na hostingu naozaj načítala (bez hesla).
+    // Diagnostika mailov: stav Microsoft Graph (bez tajomstiev).
     if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
     $diagRole = (string)($_SESSION['role'] ?? '');
     if ($diagRole !== 'admin') {
-        send_json(['status' => 'error', 'message' => 'Diagnostika je len pre admina a manažéra'], 403);
+        send_json(['status' => 'error', 'message' => 'Diagnostika je len pre admina'], 403);
     }
     require_once __DIR__ . '/mail_helper.php';
 
     $diagFiles = [];
-    foreach (['config.mail.php', 'config.local.php', 'mail_helper.php'] as $diagF) {
+    foreach (['config.mail.php', 'config.local.php', 'mail_helper.php', 'graph_mail.php'] as $diagF) {
         $diagFiles[$diagF] = is_file(__DIR__ . '/' . $diagF);
     }
-
-    $diagUser = defined('SMTP_USER') ? trim((string)SMTP_USER) : '';
-    $diagPass = defined('SMTP_PASS') ? trim((string)SMTP_PASS) : '';
-    $diagUserMasked = '';
-    if ($diagUser !== '') {
-        $diagAt = strpos($diagUser, '@');
-        $diagUserMasked = $diagAt === false
-            ? substr($diagUser, 0, 2) . '***'
-            : substr($diagUser, 0, 2) . '***' . substr($diagUser, $diagAt);
-    }
-
-    // Skúška spojenia so SMTP (bez hesla) — odhalí blokovaný port alebo zlé SSL.
-    $diagProbe = ['ok' => false, 'banner' => '', 'ehlo' => '', 'error' => ''];
-    $diagHost = defined('SMTP_HOST') ? (string)SMTP_HOST : '';
-    $diagPort = defined('SMTP_PORT') ? (int)SMTP_PORT : 0;
-    $diagEnc  = defined('SMTP_ENCRYPTION') ? strtolower((string)SMTP_ENCRYPTION) : 'ssl';
-    if ($diagHost !== '' && $diagPort > 0 && function_exists('stream_socket_client')) {
-        $diagTarget = ($diagEnc === 'ssl' ? 'ssl://' : '') . $diagHost . ':' . $diagPort;
-        $diagCtx = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true]]);
-        $diagErrno = 0; $diagErrstr = '';
-        $diagSock = @stream_socket_client($diagTarget, $diagErrno, $diagErrstr, 5, STREAM_CLIENT_CONNECT, $diagCtx);
-        if ($diagSock) {
-            stream_set_timeout($diagSock, 5);
-            $diagProbe['banner'] = trim((string)fgets($diagSock, 512));
-            @fwrite($diagSock, "EHLO elvocontroll.local\r\n");
-            $diagEhlo = '';
-            while (($diagLine = fgets($diagSock, 512)) !== false) {
-                $diagEhlo .= $diagLine;
-                if (strlen($diagLine) > 3 && substr($diagLine, 3, 1) === ' ') break;
-            }
-            $diagProbe['ehlo'] = trim($diagEhlo);
-            $diagProbe['ok'] = strpos($diagProbe['banner'], '220') === 0;
-            @fwrite($diagSock, "QUIT\r\n");
-            fclose($diagSock);
-        } else {
-            $diagProbe['error'] = $diagErrstr . ' (' . $diagErrno . ')';
-        }
-    }
-
+    if (is_file(__DIR__ . '/graph_mail.php')) require_once __DIR__ . '/graph_mail.php';
+    $graphOk = function_exists('graph_available') && graph_available();
+    $graphCfg = function_exists('graph_load_config') ? graph_load_config() : [];
+    $diagMask = static function (string $v): string {
+        $v = trim($v);
+        if ($v === '') return '';
+        $at = strpos($v, '@');
+        return substr($v, 0, 4) . '***' . ($at !== false ? substr($v, $at) : '');
+    };
     $diagHints = [];
-    if (!$diagFiles['config.mail.php']) $diagHints[] = 'Na hostingu nie je config.mail.php — appka ide na predvolené hodnoty.';
-    if ($diagUser === '' || $diagPass === '') $diagHints[] = 'smtp_user/smtp_pass nie sú vyplnené → posiela sa cez mail() hostingu, ktorý správy často ticho zahodí.';
-    if (!extension_loaded('openssl')) $diagHints[] = 'PHP nemá openssl — SSL na porte 465 nebude fungovať, skús 587 + tls alebo mail().';
-    if ($diagProbe['error'] !== '') $diagHints[] = 'SMTP server neodpovedá: ' . $diagProbe['error'];
-    if (defined('MAIL_FROM') && $diagUser !== '' && strcasecmp((string)MAIL_FROM, $diagUser) !== 0) {
-        $diagHints[] = 'mail_from (' . MAIL_FROM . ') sa líši od schránky — odosielateľom bude ' . $diagUser . '.';
-    }
+    if (!$graphOk) $diagHints[] = 'Microsoft Graph nie je nastavený — doplň graph_tenant_id, graph_client_id, graph_client_secret, graph_sender v config.mail.php alebo env GRAPH_*.';
+    if (!$diagFiles['graph_mail.php']) $diagHints[] = 'Chýba súbor graph_mail.php.';
+    if (!extension_loaded('openssl') && !function_exists('curl_init')) $diagHints[] = 'PHP nemá openssl ani curl — Microsoft Graph cez HTTPS nebude fungovať.';
 
     send_json(['status' => 'success', 'diag' => [
-        'config_files'    => $diagFiles,
-        'mail_from'       => defined('MAIL_FROM') ? (string)MAIL_FROM : '',
-        'smtp_host'       => $diagHost,
-        'smtp_port'       => $diagPort,
-        'smtp_encryption' => $diagEnc,
-        'smtp_user'       => $diagUserMasked,
-        'smtp_pass_set'   => $diagPass !== '',
-        'use_smtp'        => defined('USE_SMTP') ? (bool)USE_SMTP : false,
-        'openssl'         => extension_loaded('openssl'),
-        'mail_function'   => function_exists('mail'),
-        'sendmail_path'   => (string)ini_get('sendmail_path'),
-        'smtp_probe'      => $diagProbe,
-        'last_error'      => (string)($GLOBALS['elvo_mail_last_error'] ?? ''),
-        'hints'           => $diagHints,
+        'config_files'     => $diagFiles,
+        'graph_configured' => $graphOk,
+        'graph_sender'     => (string)($graphCfg['sender'] ?? ''),
+        'graph_tenant'     => $diagMask((string)($graphCfg['tenant_id'] ?? '')),
+        'graph_client'     => $diagMask((string)($graphCfg['client_id'] ?? '')),
+        'graph_secret_set' => trim((string)($graphCfg['client_secret'] ?? '')) !== '',
+        'openssl'          => extension_loaded('openssl'),
+        'curl'             => function_exists('curl_init'),
+        'last_error'       => (string)($GLOBALS['elvo_mail_last_error'] ?? ''),
+        'hints'            => $diagHints,
     ]]);
 }
 
@@ -5296,41 +6139,42 @@ elseif ($path === '/forgot-password' && $method === 'GET') {
 }
 
 elseif ($path === '/forgot-password' && $method === 'POST') {
+    if (!elvo_throttle($pdo, 'pw:' . ($_SERVER['REMOTE_ADDR'] ?? '0'), 3, 900)) {
+        flash('Priveľa pokusov. Skús to znova o 15 minút.', 'error');
+        header("Location: " . $base_path . "/forgot-password");
+        exit;
+    }
     $email = trim($_POST['email'] ?? '');
     $stmt = $pdo->prepare("SELECT id, username FROM users WHERE email = ?");
     $stmt->execute([$email]);
     $u = $stmt->fetch();
-    if (!$u) {
-        flash('Ak tento email existuje, kód bol odoslaný.', 'success');
-        header("Location: " . $base_path . "/forgot-password");
-        exit;
-    }
+    // Ochrana proti enumerácii účtov: krok 2 aj hláška sú rovnaké pre existujúci aj neexistujúci email.
     $code = strval(random_int(100000, 999999));
     $_SESSION['pw_reset'] = [
-        'user_id' => $u['id'],
+        'user_id' => $u ? (int)$u['id'] : 0,
         'email' => $email,
         'code_hash' => password_hash($code, PASSWORD_DEFAULT),
         'expires' => time() + 600,
         'attempts' => 0,
     ];
+    $_SESSION['reset_email'] = $email;
     $_SESSION['reset_step'] = 2;
-    $mail_sent = false;
-    require_once __DIR__ . '/mail_helper.php';
-    try {
-        $mail_sent = send_elvo_email($email, 'Obnovenie hesla | ElvoControll', 'Kód na obnovenie hesla',
-            '<p style="margin:0 0 16px 0;font-size:14px;color:#cbd5e1;line-height:1.7;">Zabudli ste heslo? Nie je problém. Zadajte tento kód v aplikácii:</p>' .
-            '<div style="margin:0 0 20px 0;padding:22px 24px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);border-radius:16px;text-align:center;">' .
-            '<div style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:2.5px;margin-bottom:10px;">Kód na obnovenie hesla</div>' .
-            '<div style="font-size:38px;font-weight:800;letter-spacing:12px;color:#fbbf24;font-family:monospace;">' . $code . '</div>' .
-            '</div>' .
-            '<p style="margin:0;font-size:12px;color:#64748b;">Platnosť: 10 minút. Ak ste o obnovenie nežiadali, ignorujte tento email.</p>',
-            '#f59e0b');
-    } catch (Exception $me) { $mail_sent = false; }
-    if (!$mail_sent) {
-        flash('E-mail sa nepodarilo odoslať. Skús to znova o chvíľu.', 'error');
-    } else {
-        flash('Kód bol odoslaný na váš email.', 'success');
+    if ($u) {
+        $mail_sent = false;
+        require_once __DIR__ . '/mail_helper.php';
+        try {
+            $mail_sent = send_elvo_email($email, 'Obnovenie hesla | ElvoControll', 'Kód na obnovenie hesla',
+                '<p style="margin:0 0 16px 0;font-size:14px;color:#cbd5e1;line-height:1.7;">Zabudli ste heslo? Nie je problém. Zadajte tento kód v aplikácii:</p>' .
+                '<div style="margin:0 0 20px 0;padding:22px 24px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);border-radius:16px;text-align:center;">' .
+                '<div style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:2.5px;margin-bottom:10px;">Kód na obnovenie hesla</div>' .
+                '<div style="font-size:38px;font-weight:800;letter-spacing:12px;color:#fbbf24;font-family:monospace;">' . $code . '</div>' .
+                '</div>' .
+                '<p style="margin:0;font-size:12px;color:#64748b;">Platnosť: 10 minút. Ak ste o obnovenie nežiadali, ignorujte tento email.</p>',
+                '#f59e0b');
+        } catch (Exception $me) { $mail_sent = false; }
+        if (!$mail_sent) { error_log('[FORGOT] Odoslanie kódu zlyhalo pre user#' . (int)$u['id']); }
     }
+    flash('Ak účet s týmto emailom existuje, bol naň odoslaný overovací kód.', 'success');
     header("Location: " . $base_path . "/forgot-password");
     exit;
 }
@@ -5352,17 +6196,20 @@ elseif ($path === '/verify-reset-code' && $method === 'POST') {
         header("Location: " . $base_path . "/forgot-password");
         exit;
     }
-    if (!$code || !password_verify($code, $rs['code_hash'])) {
+    if (!$code || (int)($rs['user_id'] ?? 0) <= 0 || !password_verify($code, $rs['code_hash'])) {
         $_SESSION['pw_reset']['attempts'] = ($rs['attempts'] ?? 0) + 1;
         flash('Nesprávny kód.', 'error');
         header("Location: " . $base_path . "/forgot-password");
         exit;
     }
-    if (strlen($new) < 6) { flash('Heslo musí mať aspoň 6 znakov.', 'error'); header("Location: " . $base_path . "/forgot-password"); exit; }
+    $pwErrsRst = (is_string($new) && function_exists('elvo_sec_password_errors'))
+        ? elvo_sec_password_errors($new, (string)($rs['email'] ?? '')) : [];
+    if (!is_string($new) || $pwErrsRst) { flash($pwErrsRst ? implode(' ', $pwErrsRst) : 'Heslo musí mať aspoň 10 znakov.', 'error'); header("Location: " . $base_path . "/forgot-password"); exit; }
     if ($new !== $conf) { flash('Heslá sa nezhodujú.', 'error'); header("Location: " . $base_path . "/forgot-password"); exit; }
     $stmt = $pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ?");
-    $stmt->execute([password_hash($new, PASSWORD_BCRYPT), $rs['user_id']]);
-    unset($_SESSION['pw_reset'], $_SESSION['reset_step']);
+    $stmt->execute([function_exists('elvo_sec_hash_password') ? elvo_sec_hash_password($new) : password_hash($new, PASSWORD_BCRYPT), $rs['user_id']]);
+    elvo_user_session_ver($pdo, (int)$rs['user_id'], true);
+    unset($_SESSION['pw_reset'], $_SESSION['reset_step'], $_SESSION['reset_email']);
     flash('Heslo bolo úspešne zmenené. Prihláste sa novým heslom.', 'success');
     header("Location: " . $base_path . "/login");
     exit;
@@ -5381,8 +6228,9 @@ elseif ($path === '/api/user/me' && $method === 'GET') {
 elseif ($path === '/api/user/devices' && $method === 'GET') {
     if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
     try {
-        $stmt = $pdo->prepare("SELECT d.*, (SELECT MAX(timestamp) FROM telemetry t WHERE t.device_id = d.id) AS last_telemetry FROM devices d WHERE d.user_id = ? ORDER BY d.id");
-        $stmt->execute([$_SESSION['user_id']]);
+        if (function_exists('elvo_device_access_table')) elvo_device_access_table($pdo);
+        $stmt = $pdo->prepare("SELECT d.*, (SELECT MAX(timestamp) FROM telemetry t WHERE t.device_id = d.id) AS last_telemetry FROM devices d LEFT JOIN device_access da ON da.device_id = d.id AND da.user_id = ? WHERE d.user_id = ? OR da.user_id IS NOT NULL ORDER BY d.id");
+        $stmt->execute([(int)$_SESSION['user_id'], (int)$_SESSION['user_id']]);
         $devs = $stmt->fetchAll();
     } catch (Exception $e) {
         $stmt = $pdo->prepare("SELECT * FROM devices WHERE user_id = ? ORDER BY id");
@@ -5409,16 +6257,24 @@ elseif ($path === '/api/user/devices' && $method === 'GET') {
 
 elseif ($path === '/api/user/change-password' && $method === 'POST') {
     if (!isset($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
+    if (!elvo_throttle($pdo, 'chgpw:' . (int)$_SESSION['user_id'], 5, 900)) {
+        send_json(['status' => 'error', 'message' => 'Priveľa pokusov o zmenu hesla. Skús to znova o 15 minút.'], 429);
+    }
     $data = json_decode(file_get_contents('php://input'), true);
     $cur = $data['current_password'] ?? '';
     $new = $data['new_password'] ?? '';
-    if (strlen($new) < 6) send_json(['status' => 'error', 'message' => 'Nové heslo musí mať aspoň 6 znakov'], 400);
+    $pwErrsChg = (is_string($new) && function_exists('elvo_sec_password_errors'))
+        ? elvo_sec_password_errors($new, (string)($_SESSION['email'] ?? ''), (string)($_SESSION['username'] ?? '')) : [];
+    if (!is_string($new) || $pwErrsChg) send_json(['status' => 'error', 'message' => $pwErrsChg ? implode(' ', $pwErrsChg) : 'Nové heslo musí mať aspoň 10 znakov.'], 400);
     $stmt = $pdo->prepare("SELECT password_hash FROM users WHERE id = ?");
     $stmt->execute([$_SESSION['user_id']]);
     $u = $stmt->fetch();
     if (!$u || !password_verify($cur, $u['password_hash'])) send_json(['status' => 'error', 'message' => 'Súčasné heslo je nesprávne'], 400);
     $stmt = $pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ?");
-    $stmt->execute([password_hash($new, PASSWORD_BCRYPT), $_SESSION['user_id']]);
+    $stmt->execute([function_exists('elvo_sec_hash_password') ? elvo_sec_hash_password($new) : password_hash($new, PASSWORD_BCRYPT), $_SESSION['user_id']]);
+    $_SESSION['session_ver'] = (int)elvo_user_session_ver($pdo, (int)$_SESSION['user_id'], true);
+    session_regenerate_id(true);
+    elvo_sec_log($pdo, 'password_changed', 'user#' . (int)$_SESSION['user_id']);
     send_json(['status' => 'success', 'message' => 'Heslo úspešne zmenené']);
 }
 
@@ -5427,41 +6283,42 @@ elseif ($path === '/forgot-password' && $method === 'GET') {
 }
 
 elseif ($path === '/forgot-password' && $method === 'POST') {
+    if (!elvo_throttle($pdo, 'pw:' . ($_SERVER['REMOTE_ADDR'] ?? '0'), 3, 900)) {
+        flash('Priveľa pokusov. Skús to znova o 15 minút.', 'error');
+        header("Location: " . $base_path . "/forgot-password");
+        exit;
+    }
     $email = trim($_POST['email'] ?? '');
     $stmt = $pdo->prepare("SELECT id, username FROM users WHERE email = ?");
     $stmt->execute([$email]);
     $u = $stmt->fetch();
-    if (!$u) {
-        flash('Ak tento email existuje, kód bol odoslaný.', 'success');
-        header("Location: " . $base_path . "/forgot-password");
-        exit;
-    }
+    // Ochrana proti enumerácii účtov: krok 2 aj hláška sú rovnaké pre existujúci aj neexistujúci email.
     $code = strval(random_int(100000, 999999));
     $_SESSION['pw_reset'] = [
-        'user_id' => $u['id'],
+        'user_id' => $u ? (int)$u['id'] : 0,
         'email' => $email,
         'code_hash' => password_hash($code, PASSWORD_DEFAULT),
         'expires' => time() + 600,
         'attempts' => 0,
     ];
+    $_SESSION['reset_email'] = $email;
     $_SESSION['reset_step'] = 2;
-    $mail_sent = false;
-    require_once __DIR__ . '/mail_helper.php';
-    try {
-        $mail_sent = send_elvo_email($email, 'Obnovenie hesla | ElvoControll', 'Kód na obnovenie hesla',
-            '<p style="margin:0 0 16px 0;font-size:14px;color:#cbd5e1;line-height:1.7;">Zabudli ste heslo? Nie je problém. Zadajte tento kód v aplikácii:</p>' .
-            '<div style="margin:0 0 20px 0;padding:22px 24px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);border-radius:16px;text-align:center;">' .
-            '<div style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:2.5px;margin-bottom:10px;">Kód na obnovenie hesla</div>' .
-            '<div style="font-size:38px;font-weight:800;letter-spacing:12px;color:#fbbf24;font-family:monospace;">' . $code . '</div>' .
-            '</div>' .
-            '<p style="margin:0;font-size:12px;color:#64748b;">Platnosť: 10 minút. Ak ste o obnovenie nežiadali, ignorujte tento email.</p>',
-            '#f59e0b');
-    } catch (Exception $me) { $mail_sent = false; }
-    if (!$mail_sent) {
-        flash('E-mail sa nepodarilo odoslať. Skús to znova o chvíľu.', 'error');
-    } else {
-        flash('Kód bol odoslaný na váš email.', 'success');
+    if ($u) {
+        $mail_sent = false;
+        require_once __DIR__ . '/mail_helper.php';
+        try {
+            $mail_sent = send_elvo_email($email, 'Obnovenie hesla | ElvoControll', 'Kód na obnovenie hesla',
+                '<p style="margin:0 0 16px 0;font-size:14px;color:#cbd5e1;line-height:1.7;">Zabudli ste heslo? Nie je problém. Zadajte tento kód v aplikácii:</p>' .
+                '<div style="margin:0 0 20px 0;padding:22px 24px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);border-radius:16px;text-align:center;">' .
+                '<div style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:2.5px;margin-bottom:10px;">Kód na obnovenie hesla</div>' .
+                '<div style="font-size:38px;font-weight:800;letter-spacing:12px;color:#fbbf24;font-family:monospace;">' . $code . '</div>' .
+                '</div>' .
+                '<p style="margin:0;font-size:12px;color:#64748b;">Platnosť: 10 minút. Ak ste o obnovenie nežiadali, ignorujte tento email.</p>',
+                '#f59e0b');
+        } catch (Exception $me) { $mail_sent = false; }
+        if (!$mail_sent) { error_log('[FORGOT] Odoslanie kódu zlyhalo pre user#' . (int)$u['id']); }
     }
+    flash('Ak účet s týmto emailom existuje, bol naň odoslaný overovací kód.', 'success');
     header("Location: " . $base_path . "/forgot-password");
     exit;
 }
@@ -5483,17 +6340,20 @@ elseif ($path === '/verify-reset-code' && $method === 'POST') {
         header("Location: " . $base_path . "/forgot-password");
         exit;
     }
-    if (!$code || !password_verify($code, $rs['code_hash'])) {
+    if (!$code || (int)($rs['user_id'] ?? 0) <= 0 || !password_verify($code, $rs['code_hash'])) {
         $_SESSION['pw_reset']['attempts'] = ($rs['attempts'] ?? 0) + 1;
         flash('Nesprávny kód.', 'error');
         header("Location: " . $base_path . "/forgot-password");
         exit;
     }
-    if (strlen($new) < 6) { flash('Heslo musí mať aspoň 6 znakov.', 'error'); header("Location: " . $base_path . "/forgot-password"); exit; }
+    $pwErrsRst = (is_string($new) && function_exists('elvo_sec_password_errors'))
+        ? elvo_sec_password_errors($new, (string)($rs['email'] ?? '')) : [];
+    if (!is_string($new) || $pwErrsRst) { flash($pwErrsRst ? implode(' ', $pwErrsRst) : 'Heslo musí mať aspoň 10 znakov.', 'error'); header("Location: " . $base_path . "/forgot-password"); exit; }
     if ($new !== $conf) { flash('Heslá sa nezhodujú.', 'error'); header("Location: " . $base_path . "/forgot-password"); exit; }
     $stmt = $pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ?");
-    $stmt->execute([password_hash($new, PASSWORD_BCRYPT), $rs['user_id']]);
-    unset($_SESSION['pw_reset'], $_SESSION['reset_step']);
+    $stmt->execute([function_exists('elvo_sec_hash_password') ? elvo_sec_hash_password($new) : password_hash($new, PASSWORD_BCRYPT), $rs['user_id']]);
+    elvo_user_session_ver($pdo, (int)$rs['user_id'], true);
+    unset($_SESSION['pw_reset'], $_SESSION['reset_step'], $_SESSION['reset_email']);
     flash('Heslo bolo úspešne zmenené. Prihláste sa novým heslom.', 'success');
     header("Location: " . $base_path . "/login");
     exit;
@@ -5504,7 +6364,10 @@ elseif ($path === '/device-logout' && $method === 'GET') {
     $isLogin = !empty($_GET['login']);
     // 1) Zrusit beziaci pending login (2FA)
     if ($isLogin && isset($_SESSION['pending_login']) && !empty($_SESSION['pending_login']['unsub_token'])) {
-        if ($token && hash_equals($_SESSION['pending_login']['unsub_token'], $token)) {
+        $tokenCalc = function_exists('elvo_sec_mail_token_hash') ? elvo_sec_mail_token_hash($token) : hash('sha256', $token);
+        $tokenOld  = hash('sha256', $token);
+        if ($token && (hash_equals((string)$_SESSION['pending_login']['unsub_token'], $tokenCalc)
+            || hash_equals((string)$_SESSION['pending_login']['unsub_token'], $tokenOld))) {
             unset($_SESSION['pending_login']);
             flash('Prihlásenie z tohto zariadenia bolo zrušené. Ak ste to neboli vy, okamžite si zmeňte heslo.', 'success');
             header("Location: " . $base_path . "/login");
@@ -5531,12 +6394,17 @@ elseif ($path === '/device-logout' && $method === 'GET') {
 elseif ($path === '/api/setup/send-owner-password' && $method === 'POST') {
     $elvoSpData = get_json_input();
     $elvoSpEmail = strtolower(trim((string)($elvoSpData['email'] ?? '')));
-    $elvoSpIsSetup = (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') === '1');
-    if (!$elvoSpIsSetup && !elvo_role_manages($_SESSION['role'] ?? '')) {
+    // E-mail cez appku smie spustiť LEN prihlásený admin alebo editor.
+    // Hlavička X-Elvo-Setup sama o sebe prístup neotvára (dá sa poslať z curl).
+    $elvoSpRole = (string)($_SESSION['role'] ?? '');
+    if (empty($_SESSION['user_id']) || (!elvo_role_manages($elvoSpRole) && $elvoSpRole !== 'editor')) {
         send_json(['status' => 'error', 'message' => 'Nepovoleny pristup'], 403);
     }
     if ($elvoSpEmail === '' || !filter_var($elvoSpEmail, FILTER_VALIDATE_EMAIL)) {
         send_json(['status' => 'error', 'message' => 'Zadaj platny e-mail zakaznika.'], 400);
+    }
+    if (!elvo_throttle($pdo, 'ownerpw:' . $elvoSpEmail, 3, 900)) {
+        send_json(['status' => 'error', 'message' => 'Priveľa pokusov o odoslanie hesla. Skús to znova o 15 minút.'], 429);
     }
     try {
         $rowSp = elvo_find_user_by_email($pdo, $elvoSpEmail);
@@ -5546,7 +6414,7 @@ elseif ($path === '/api/setup/send-owner-password' && $method === 'POST') {
         send_json([
             'status' => 'error',
             'exists' => null,
-            'message' => 'Databaza uctov neodpovedala (' . $eSp->getMessage() . '). Skus to znova.',
+            'message' => 'Databáza účtov neodpovedala. Skús to znova.',
         ], 500);
     }
     if (!$rowSp) {
@@ -5582,7 +6450,7 @@ elseif ($path === '/api/setup/send-owner-password' && $method === 'POST') {
         send_json([
             'status' => 'error',
             'mail_sent' => false,
-            'message' => 'Subor mail_helper.php sa nedá načítať: ' . $eL->getMessage(),
+            'message' => 'Nepodarilo sa načítať mail_helper.php.',
         ], 500);
     }
     if (!function_exists('send_elvo_email')) {
@@ -5618,8 +6486,8 @@ elseif ($path === '/api/setup/verify-owner-password' && $method === 'POST') {
     $elvoVpData = get_json_input();
     $elvoVpEmail = strtolower(trim((string)($elvoVpData['email'] ?? '')));
     $elvoVpCode = trim((string)($elvoVpData['code'] ?? ''));
-    $elvoVpIsSetup = (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') === '1');
-    if (!$elvoVpIsSetup && !elvo_role_manages($_SESSION['role'] ?? '')) {
+    $elvoVpRole = (string)($_SESSION['role'] ?? '');
+    if (empty($_SESSION['user_id']) || (!elvo_role_manages($elvoVpRole) && $elvoVpRole !== 'editor')) {
         send_json(['status' => 'error', 'message' => 'Nepovoleny pristup'], 403);
     }
     if ($elvoVpEmail === '' || $elvoVpCode === '') {
@@ -5647,8 +6515,8 @@ elseif ($path === '/api/setup/verify-owner-password' && $method === 'POST') {
 elseif ($path === '/api/setup/check-owner' && $method === 'POST') {
     $elvoChkData = get_json_input();
     $elvoChkEmail = strtolower(trim((string)($elvoChkData['email'] ?? '')));
-    $elvoChkIsSetup = (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') === '1');
-    if (!$elvoChkIsSetup && !elvo_role_manages($_SESSION['role'] ?? '')) {
+    $elvoChkRole = (string)($_SESSION['role'] ?? '');
+    if (empty($_SESSION['user_id']) || (!elvo_role_manages($elvoChkRole) && $elvoChkRole !== 'editor')) {
         send_json(['status' => 'error', 'message' => 'Nepovolený prístup'], 403);
     }
     if ($elvoChkEmail === '' || !filter_var($elvoChkEmail, FILTER_VALIDATE_EMAIL)) {
@@ -5661,7 +6529,7 @@ elseif ($path === '/api/setup/check-owner' && $method === 'POST') {
         send_json([
             'status' => 'error',
             'exists' => null,
-            'message' => 'Databaza uctov neodpovedala (' . $eChk->getMessage() . '). Skus to znova.',
+            'message' => 'Databáza účtov neodpovedala. Skús to znova.',
         ], 500);
     }
     if (!$rowChk) {
@@ -5681,11 +6549,28 @@ elseif ($path === '/api/setup/check-owner' && $method === 'POST') {
 }
 
 elseif ($path === '/api/user/claim-device' && $method === 'POST') {
+    // Bez prihlásenej session (self-heal z CM5) musí byť platný strojový token.
+    if (empty($_SESSION['user_id']) && !elvo_cm5_token_ok()) {
+        send_json(['status' => 'error', 'message' => 'Neautorizované'], 401);
+    }
     $data = get_json_input();
     $user_id = $_SESSION['user_id'] ?? 0;
     // Setup (CM5 cez X-Elvo-Setup) posiela e-mail zákazníka — zariadenie patrí JEMU,
     // nie adminovi, ktorý setup práve robí. Preto má owner_email prednosť.
+    // Hlavička X-Elvo-Setup sa nesmie brať ako dôkaz sama o sebe: platí len s CM5 tokenom
+    // alebo pre prihláseného admina/editora (inak by bežný používateľ priradil zariadenie cudziemu účtu).
     $elvoIsSetupCall = (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') === '1');
+    if ($elvoIsSetupCall && !elvo_cm5_token_ok()) {
+        $elvoClaimRole = '';
+        if (!empty($_SESSION['user_id'])) {
+            try {
+                $stCR = $pdo->prepare("SELECT role FROM users WHERE id = ? LIMIT 1");
+                $stCR->execute([(int)$_SESSION['user_id']]);
+                $elvoClaimRole = (string)($stCR->fetchColumn() ?: '');
+            } catch (Throwable $eCR) { /* neznáma rola */ }
+        }
+        if (!in_array($elvoClaimRole, ['admin', 'editor'], true)) $elvoIsSetupCall = false;
+    }
     // owner_email z CM5 (platí pre presne tento účet)
     if (!empty($data['owner_email']) && ($elvoIsSetupCall || !$user_id)) {
         try {
@@ -5726,7 +6611,7 @@ elseif ($path === '/api/user/claim-device' && $method === 'POST') {
     // z DB — najprv z riadku, ktorý CM5 práve hlási (report-ip plní last_seen), inak
     // z jediného existujúceho riadku so serialom. Bez toho príkaz zo skúšky 2 nikdy
     // netrafí riadok, ktorý CM5 číta.
-    if ($serial === '' && (($_SERVER['HTTP_X_ELVO_SETUP'] ?? '') === '1')) {
+    if ($serial === '' && $elvoIsSetupCall) {
         try {
             $liveRow = false;
             try {
@@ -5858,7 +6743,8 @@ elseif ($path === '/api/user/claim-device' && $method === 'POST') {
 
         send_json(['status' => 'success', 'name' => $name, 'user_id' => $user_id, 'serial' => $serial, 'device_serial' => $out_serial, 'device_id' => $final_dev_id ? $final_dev_id : null]);
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'message' => $e->getMessage()]);
+        error_log('[CLAIM] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'Zariadenie sa nepodarilo uložiť'], 500);
     }
 }
 
@@ -5876,10 +6762,33 @@ elseif ($path === '/healthcheck' || $path === '/health') {
 
 // --- SMARTLOGGER TEST ENDPOINT ---
 elseif ($path === '/api/smartlogger/test' && $method === 'POST') {
+    if (empty($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
+    // Test SmartLoggera (spojenie do LAN) smie robiť len admin alebo editor.
+    $elvoSlSt = $pdo->prepare("SELECT role FROM users WHERE id = ? LIMIT 1");
+    $elvoSlSt->execute([(int)$_SESSION['user_id']]);
+    $elvoSlRole = (string)($elvoSlSt->fetchColumn() ?: '');
+    if (!in_array($elvoSlRole, ['admin', 'editor'], true)) {
+        send_json(['status' => 'error', 'message' => 'Nepovolený prístup'], 403);
+    }
+    if (function_exists('elvo_throttle') && !elvo_throttle($pdo, 'sltest:' . (int)$_SESSION['user_id'], 30, 60)) {
+        send_json(['status' => 'error', 'message' => 'Priveľa testov. Skús to znova o minútu.'], 429);
+    }
     $data = get_json_input();
     $mode = $data['mode'] ?? 'tcp';
     $ip = trim($data['ip'] ?? '192.168.8.10');
     $port = intval($data['port'] ?? 502);
+    // SSRF ochrana: server smie skúšať spojiť LEN súkromné adresy lokálnej siete (SmartLogger je v LAN).
+    // Loopback, link-local (169.254.x — cloud metadata), verejné IP a hostname sú zamietnuté.
+    $elvoSlPrivate = (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false)
+        && (preg_match('/^10\./', $ip) || preg_match('/^192\.168\./', $ip)
+            || preg_match('/^172\.(1[6-9]|2[0-9]|3[0-1])\./', $ip)
+            || preg_match('/^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./', $ip));
+    if (!$elvoSlPrivate) {
+        send_json(['status' => 'error', 'message' => 'Neplatná IP adresa SmartLoggera — povolené sú len súkromné adresy lokálnej siete (10.x, 172.16–31.x, 192.168.x, 100.64–127.x).'], 400);
+    }
+    if ($port < 1 || $port > 65535) {
+        send_json(['status' => 'error', 'message' => 'Neplatný port.'], 400);
+    }
     $unit_id = intval($data['unit_id'] ?? $data['slave_id'] ?? 0);
     $rtu_port = trim($data['rtu_port'] ?? '/dev/ttyAMA3');
     $baud = intval($data['baud'] ?? 9600);
@@ -5973,6 +6882,10 @@ elseif ($path === '/api/smartlogger/test' && $method === 'POST') {
 
 // --- SAVE SMARTLOGGER CONFIG TO CLOUD DB ---
 elseif ($path === '/api/system/save-smartlogger' && $method === 'POST') {
+    $elvoSsRole = (string)($_SESSION['role'] ?? '');
+    if (empty($_SESSION['user_id']) || (!elvo_role_manages($elvoSsRole) && $elvoSsRole !== 'editor')) {
+        send_json(['status' => 'error', 'message' => 'Nepovolený prístup'], 403);
+    }
     $data = get_json_input();
     $ip = trim($data['ip'] ?? '');
     $port = intval($data['port'] ?? 502);
@@ -6024,15 +6937,20 @@ elseif (preg_match('#^/api/device/([0-9]+)/power-limits$#', $path, $matches) && 
 elseif ($path === '/api/alerts' && $method === 'GET') {
     if (!isset($_SESSION['user_id'])) { send_json(['status' => 'error', 'error' => 'unauthorized']); exit; }
     try {
-        $stmt = $pdo->prepare("SELECT id FROM devices WHERE user_id = ?");
-        $stmt->execute([$_SESSION['user_id']]);
+        // Vlastné zariadenia aj zariadenia sprístupnené cez device_access.
+        if (function_exists('elvo_device_access_table')) elvo_device_access_table($pdo);
+        $stmt = $pdo->prepare("SELECT DISTINCT d.id FROM devices d
+            LEFT JOIN device_access da2 ON da2.device_id = d.id AND da2.user_id = ?
+            WHERE d.user_id = ? OR da2.user_id IS NOT NULL");
+        $stmt->execute([$_SESSION['user_id'], $_SESSION['user_id']]);
         $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
         eval_device_alerts($pdo, array_map('intval', $ids));
         $a = $pdo->prepare("SELECT da.id, da.device_id, da.alert_key, da.title, da.body, da.severity, da.first_seen, da.last_seen, da.resolved_at, d.name AS dev_name
             FROM device_alerts da JOIN devices d ON d.id = da.device_id
-            WHERE d.user_id = ? AND da.first_seen > DATE_SUB(NOW(), INTERVAL 24 HOUR)
+            WHERE (d.user_id = ? OR EXISTS (SELECT 1 FROM device_access dax WHERE dax.device_id = d.id AND dax.user_id = ?))
+              AND da.first_seen > DATE_SUB(NOW(), INTERVAL 24 HOUR)
             ORDER BY da.resolved_at IS NULL DESC, da.severity = 'crit' DESC, da.last_seen DESC LIMIT 30");
-        $a->execute([$_SESSION['user_id']]);
+        $a->execute([$_SESSION['user_id'], $_SESSION['user_id']]);
         $alerts = [];
         foreach ($a->fetchAll() as $r) {
             $alerts[] = [
@@ -6049,7 +6967,8 @@ elseif ($path === '/api/alerts' && $method === 'GET') {
         }
         send_json(['status' => 'success', 'alerts' => $alerts]);
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'error' => $e->getMessage()]);
+        error_log('[ALERTS] ' . $e->getMessage());
+        send_json(['status' => 'error', 'error' => 'Chyba databázy']);
     }
 }
 
@@ -6059,15 +6978,26 @@ elseif ($path === '/admin-recovery' && $method === 'POST') {
     $key = trim($data['key'] ?? '');
     $newpass = (string)($data['new_password'] ?? '');
     $email = trim($data['email'] ?? '');
-    // kľúč z env ADMIN_RECOVERY_KEY
-    $expected = getenv('ADMIN_RECOVERY_KEY') ?: 'ELVO-RESCUE-2026';
-    if ($key !== $expected) {
+    // kľúč LEN z env ADMIN_RECOVERY_KEY — žiadny verejný fallback
+    $expected = trim((string)(getenv('ADMIN_RECOVERY_KEY') ?: ''));
+    if ($expected === '') {
+        send_json(['status' => 'error', 'message' => 'Admin recovery nie je nakonfigurovaný (nastav ADMIN_RECOVERY_KEY).'], 503);
+    }
+    $recGuardKey = 'recovery:' . ($_SERVER['REMOTE_ADDR'] ?? '0');
+    if (function_exists('elvo_sec_guard_blocked') && elvo_sec_guard_blocked($pdo, $recGuardKey, 5)) {
+        send_json(['status' => 'error', 'message' => 'Priveľa pokusov o obnovu hesla.'], 429);
+    }
+    if (!hash_equals($expected, $key)) {
+        if (function_exists('elvo_sec_guard_fail')) elvo_sec_guard_fail($pdo, $recGuardKey, 3600);
+        if (function_exists('elvo_sec_log')) elvo_sec_log($pdo, 'recovery_failed', $email);
         error_log('[RECOVERY] Zly pokus o recovery (zlý kľúč) z IP ' . ($_SERVER['REMOTE_ADDR'] ?? '-'));
         send_json(['status' => 'error', 'message' => 'Neplatný kľúč.'], 403);
     }
-    if (strlen($newpass) < 8) {
-        send_json(['status' => 'error', 'message' => 'Heslo musí mať aspoň 8 znakov.'], 400);
+    $pwErrsRec = function_exists('elvo_sec_password_errors') ? elvo_sec_password_errors($newpass, $email) : [];
+    if ($pwErrsRec) {
+        send_json(['status' => 'error', 'message' => implode(' ', $pwErrsRec)], 400);
     }
+    if (function_exists('elvo_sec_guard_clear')) elvo_sec_guard_clear($pdo, $recGuardKey);
     try {
         // Najdi admina (podla emailu alebo prvého admina v DB)
         if ($email !== '') {
@@ -6078,9 +7008,10 @@ elseif ($path === '/admin-recovery' && $method === 'POST') {
             $stmt->execute();
         }
         $admin = $stmt->fetch();
-        $hash = password_hash($newpass, PASSWORD_DEFAULT);
+        $hash = function_exists('elvo_sec_hash_password') ? elvo_sec_hash_password($newpass) : password_hash($newpass, PASSWORD_DEFAULT);
         if ($admin) {
             $pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ?")->execute([$hash, $admin['id']]);
+            elvo_user_session_ver($pdo, (int)$admin['id'], true);
             send_json(['status' => 'success', 'message' => 'Heslo admina bolo resetované. Prihlás sa novým heslom.']);
         } else {
             // Žiadny admin neexistuje -> vytvor
@@ -6090,7 +7021,8 @@ elseif ($path === '/admin-recovery' && $method === 'POST') {
             send_json(['status' => 'success', 'message' => 'Admin účet vytvorený (' . $email . '). Prihlás sa novým heslom.']);
         }
     } catch (Exception $e) {
-        send_json(['status' => 'error', 'message' => 'DB chyba: ' . $e->getMessage()], 500);
+        error_log('[RECOVERY] ' . $e->getMessage());
+        send_json(['status' => 'error', 'message' => 'DB chyba'], 500);
     }
 }
 
@@ -6199,9 +7131,16 @@ elseif ($path === '/api/push/vapid' && $method === 'GET') {
 
 // --- PUSH SUBSCRIBE (ulozenie subscription do push_subs) ---
 elseif ($path === '/api/push/subscribe' && $method === 'POST') {
+    // Prihlásenie over PRED databázou — inak by chyba DB (catch) vrátila falošné "success" bez prihlásenia.
+    $uid = intval($_SESSION['user_id'] ?? 0);
+    if ($uid <= 0) { send_json(['status' => 'error', 'error' => 'not_logged_in'], 401); }
     $data = get_json_input();
     $endpoint = substr($data['endpoint'] ?? '', 0, 500);
     if ($endpoint === '') { send_json(['status' => 'error', 'error' => 'missing endpoint']); exit; }
+    require_once __DIR__ . '/push_helper.php';
+    if (!elvo_push_endpoint_ok($endpoint)) {
+        send_json(['status' => 'error', 'error' => 'invalid_endpoint', 'message' => 'Neplatná adresa push služby.'], 400);
+    }
     try {
         $pdo->exec("CREATE TABLE IF NOT EXISTS push_subs (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -6213,22 +7152,28 @@ elseif ($path === '/api/push/subscribe' && $method === 'POST') {
             UNIQUE KEY uq_endpoint (endpoint)
         )");
         try { $pdo->exec("ALTER TABLE push_subs ADD COLUMN ua VARCHAR(200) DEFAULT ''"); } catch (Exception $e) { /* uz existuje */ }
-        $uid = isset($_SESSION['user_id']) ? intval($_SESSION['user_id']) : 0;
-        // bez prihlásenia by push nechodil
-        if ($uid <= 0) { send_json(['status' => 'error', 'error' => 'not_logged_in'], 401); }
+        // Cudzí odber sa nesmie prepísať (prevzatie notifikácií iného účtu)
+        $stOwn = $pdo->prepare("SELECT user_id FROM push_subs WHERE endpoint = ? LIMIT 1");
+        $stOwn->execute([$endpoint]);
+        $ownUid = $stOwn->fetchColumn();
+        if ($ownUid !== false && (int)$ownUid !== $uid) {
+            send_json(['status' => 'error', 'error' => 'endpoint_taken'], 403);
+        }
         $ua = substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 200);
         $pdo->prepare("INSERT INTO push_subs (user_id, endpoint, sub_json, ua) VALUES (?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), sub_json = VALUES(sub_json), ua = VALUES(ua)")
-            ->execute([$uid, $endpoint, json_encode($data), $ua]);
+            ON DUPLICATE KEY UPDATE sub_json = VALUES(sub_json), ua = VALUES(ua)")
+            ->execute([$uid, $endpoint, (function_exists('elvo_sec_encrypt') ? elvo_sec_encrypt(json_encode($data)) : json_encode($data)), $ua]);
     } catch (Exception $e) { /* ignore */ }
     send_json(['status' => 'success']);
 }
 
 // --- PUSH UNSUBSCRIBE (zariadenie sa odhlasilo) ---
 elseif ($path === '/api/push/unsubscribe' && $method === 'POST') {
+    $uidUn = intval($_SESSION['user_id'] ?? 0);
+    if (!$uidUn) send_json(['status' => 'error', 'error' => 'not_logged_in'], 401);
     $data = get_json_input();
     $endpoint = substr($data['endpoint'] ?? '', 0, 500);
-    try { $pdo->prepare("DELETE FROM push_subs WHERE endpoint = ?")->execute([$endpoint]); } catch (Exception $e) {}
+    try { $pdo->prepare("DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?")->execute([$endpoint, $uidUn]); } catch (Exception $e) {}
     send_json(['status' => 'success']);
 }
 
@@ -6455,10 +7400,13 @@ elseif ($path === '/api/cron/notifications' && ($method === 'POST' || $method ==
     $secret = trim((string)(getenv('CRON_SECRET') ?: ''));
     $given = trim((string)($_SERVER['HTTP_X_CRON_KEY'] ?? ($_GET['key'] ?? '')));
     // Lokálny cron_worker.php beží v tom istom kontajneri → spojenie z loopbacku.
-    // (Z vonku má požiadavka vždy inú REMOTE_ADDR, takže to nejde zneužiť.)
+    // Ak je CRON_SECRET nastavený, vyžaduje sa VŽDY (aj z loopbacku).
+    // Loopback bez tajného kľúča platí len pre priame lokálne volanie bez proxy hlavičiek
+    // (cez cloudflared/nginx by inak mal REMOTE_ADDR = 127.0.0.1 aj cudzí útočník).
     $fromLoopback = in_array((string)($_SERVER['REMOTE_ADDR'] ?? ''), ['127.0.0.1', '::1'], true);
+    $viaProxy = !empty($_SERVER['HTTP_X_FORWARDED_FOR']) || !empty($_SERVER['HTTP_CF_CONNECTING_IP']) || !empty($_SERVER['HTTP_X_REAL_IP']) || !empty($_SERVER['HTTP_CF_RAY']);
     $secretOk = ($secret !== '' && hash_equals($secret, $given));
-    if (!$secretOk && !$fromLoopback) {
+    if (!$secretOk && !($secret === '' && $fromLoopback && !$viaProxy)) {
         send_json(['status' => 'error', 'message' => 'Neautorizované — nastav CRON_SECRET a pošli X-Cron-Key'], 403);
     }
     require_once __DIR__ . '/mail_helper.php';
@@ -6561,7 +7509,7 @@ elseif ($path === '/api/cron/notifications' && ($method === 'POST' || $method ==
         $url = 'https://isot.okte.sk/api/v1/dam/results?deliveryDayFrom=' . date('Y-m-d') . '&deliveryDayTo=' . date('Y-m-d');
         $ctx = stream_context_create([
             'http' => ['method' => 'GET', 'header' => "Accept: application/json\r\nUser-Agent: ElvoControll/1.0\r\n", 'timeout' => 8, 'ignore_errors' => true],
-            'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
+            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'allow_self_signed' => false],
         ]);
         $resp = @file_get_contents($url, false, $ctx);
         $raw = $resp ? json_decode($resp, true) : null;

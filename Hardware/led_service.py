@@ -83,6 +83,7 @@ Farby a význam:
   ČERVENÁ ticho svieti           = porucha striedača (inverter_fault)
   JANTÁROVÁ ticho svieti         = varovanie: vysoká teplota / nízke SOC
   MODRÁ 2× blik                  = bez dát / prvé spustenie
+  RUŽOVÁ 2× blik                = prebieha test 2 / overenie konfigurácie (test)
 
 Rýchla kontrola:
   curl -s localhost/api/led/status
@@ -202,6 +203,11 @@ STATE_TABLE = {
     "ok": dict(
         color=GREEN, effect="solid", label="OK",
         meaning="Zelená ticho svieti = všetko v poriadku, komunikácia beží.",
+    ),
+    "test": dict(
+        color=MAGENTA, effect="blink", blink=(2, 0.25, 0.25, 0.8),
+        label="Test / overenie",
+        meaning="Ružová 2× blik = zariadenie práve vykonáva skúšku 2 (cez web) alebo overenie konfigurácie.",
     ),
     "warn": dict(
         color=AMBER, effect="solid", label="Varovanie",

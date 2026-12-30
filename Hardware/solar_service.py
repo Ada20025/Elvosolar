@@ -1089,7 +1089,7 @@ class SolarBackgroundService:
                              params={"deliveryDayFrom": d0, "deliveryDayTo": d1},
                              headers={"Accept": "application/json",
                                       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
-                             timeout=8, verify=False)
+                             timeout=8, verify=(os.environ.get("OKTE_TLS_INSECURE") != "1"))
             # OKTE vracia bud obal s "results", alebo rovno zoznam poloziek.
             # Predtym sa na zoznam volalo .get() -> "'list' object has no attribute 'get'".
             data = r.json() if r.status_code == 200 else None
@@ -1245,10 +1245,20 @@ class SolarBackgroundService:
 
         url = url_row[0]['value']
         headers = {
-            "User-Agent": "Mozilla/5.0 (Linux; Android 10)",
+            "User-Agent": "ElvoControll-CM5/1.0",
             "Accept": "application/json",
             "Content-Type": "application/json"
         }
+        _cm5_tok = (os.environ.get("CM5_API_TOKEN") or "").strip()
+        if not _cm5_tok:
+            try:
+                _tok_rows = db_execute("SELECT value FROM system_settings WHERE key = 'cm5_api_token' LIMIT 1")
+                if _tok_rows and _tok_rows[0].get('value'):
+                    _cm5_tok = str(_tok_rows[0]['value']).strip()
+            except Exception:
+                pass
+        if _cm5_tok:
+            headers["X-CM5-Token"] = _cm5_tok
 
         try:
             resp = requests.post(url, json=payload, headers=headers, timeout=6)

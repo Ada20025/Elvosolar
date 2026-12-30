@@ -7,8 +7,10 @@ from modbus_compat import pm_call
 # =============================================================================
 
 from fastapi import FastAPI, HTTPException, Depends, Cookie, Response, Request
-from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, StreamingResponse
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, StreamingResponse, JSONResponse
+import base64
+import hmac
+import secrets
 from pydantic import BaseModel
 import uvicorn
 import threading
@@ -22,6 +24,7 @@ import datetime
 import serial
 import traceback
 import subprocess
+import ipaddress
 
 import urllib3
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -36,6 +39,81 @@ logging.getLogger("LED").setLevel(logging.INFO)
 from Config import DEVICE_DB, PORT, WEB_PORT
 
 CLOUD_SERVER_URL = os.environ.get("CLOUD_SERVER_URL", "https://app.elvosolar.sk")
+CLOUD_UA = os.environ.get("CLOUD_USER_AGENT", "ElvoControll-CM5/1.0")
+CLOUD_API_TOKEN = (os.environ.get("CM5_API_TOKEN") or "").strip()
+
+
+def _cloud_api_token():
+    """Token pre cloud: env CM5_API_TOKEN, inak hodnota z lokalnej DB (system_settings.cm5_api_token)."""
+    if CLOUD_API_TOKEN:
+        return CLOUD_API_TOKEN
+    try:
+        rows = db_execute("SELECT value FROM system_settings WHERE key = 'cm5_api_token' LIMIT 1")
+        if rows and rows[0].get('value'):
+            return str(rows[0]['value']).strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _cloud_headers():
+    """Hlavičky pre strojové API: vlastný User-Agent (bot filter blokuje python-requests)
+    a dlhý API token X-CM5-Token, ak je nastavený CM5_API_TOKEN (env alebo DB)."""
+    h = {"User-Agent": CLOUD_UA}
+    _tok = _cloud_api_token()
+    if _tok:
+        h["X-CM5-Token"] = _tok
+    return h
+
+
+def _cloud_verify():
+    """TLS overovanie cloudu je zapnuté. Núdzovo sa dá vypnúť env CLOUD_TLS_INSECURE=1.
+    Voliteľne CLOUD_CA_BUNDLE = cesta k vlastnému CA balíku."""
+    if (os.environ.get("CLOUD_TLS_INSECURE") or "").strip() == "1":
+        return False
+    bundle = (os.environ.get("CLOUD_CA_BUNDLE") or "").strip()
+    if bundle and os.path.isfile(bundle):
+        return bundle
+    return True
+
+
+def _verify_cloud_command(data, serial_num):
+    """Overí Ed25519 podpis príkazu z cloudu.
+
+    Ak nie je nastavená env CLOUD_SIGN_PUBKEY (base64 raw 32B verejný kľúč), správa
+    sa overuje ako doteraz (spätná kompatibilita). Ak je nastavená, príkaz sa vykoná
+    len s platným podpisom servera, správnym serialom a čerstvým časom.
+    Podpis: serial . '|' . ts . '|' . config_raw, alg ed25519.
+    """
+    pub_b64 = (os.environ.get("CLOUD_SIGN_PUBKEY") or "").strip()
+    if not pub_b64:
+        return True, "signature check off"
+    sig = data.get("signature") or {}
+    if not isinstance(sig, dict) or sig.get("alg") != "ed25519":
+        return False, "chýba podpis"
+    if str(sig.get("device") or "") != str(serial_num):
+        return False, "podpis pre iné zariadenie"
+    try:
+        ts = int(sig.get("ts") or 0)
+    except Exception:
+        ts = 0
+    try:
+        window = int(os.environ.get("CLOUD_SIGN_TS_WINDOW", "900"))
+    except Exception:
+        window = 900
+    if ts <= 0 or abs(int(time.time()) - ts) > window:
+        return False, "starý alebo neplatný čas podpisu"
+    raw = str(sig.get("config_raw") or "")
+    val = str(sig.get("value") or "")
+    try:
+        import base64
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        pk = Ed25519PublicKey.from_public_bytes(base64.b64decode(pub_b64))
+        msg = (str(serial_num) + "|" + str(ts) + "|" + raw).encode("utf-8")
+        pk.verify(base64.b64decode(val), msg)
+        return True, "ok"
+    except Exception as e:
+        return False, "neplatný podpis (%s)" % (e,)
 
 app = FastAPI(
     title="Industrial IoT Core Server (Waveshare CM5)",
@@ -44,6 +122,14 @@ app = FastAPI(
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _valid_ip(value):
+    """Vráti očistenú IP adresu (IPv4/IPv6) alebo '' ak hodnota nie je platná IP."""
+    try:
+        return str(ipaddress.ip_address(str(value).strip()))
+    except Exception:
+        return ''
 
 
 def _read_code_build():
@@ -158,7 +244,7 @@ class RenameDeviceRequest(BaseModel):
 
 class TerminalCommandRequest(BaseModel):
     command: str
-    token: str
+    token: str = ""  # nepouziva sa (chrani middleware X-CM5-Token / Basic auth)
 
 class AiSettingsRequest(BaseModel):
     battery_capacity_kwh: float = 10.0
@@ -217,18 +303,127 @@ class HolidayModeRequest(BaseModel):
 # =============================================================================
 # MIDDLEWARE & PRIPOJENIE DATABÁZY
 # =============================================================================
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 try:
     init_db()
 except Exception as e:
     print(f"Varovanie: Chyba pri inicializácii DB: {e}")
+
+# =============================================================================
+# LOKÁLNA AUTENTIFIKÁCIA API
+#  - /api/* vyžaduje hlavičku X-CM5-Token (náhodný token boxu z DB) alebo
+#    HTTP Basic s heslom admina.
+#  - Stranky boxu dostanú token vložený iba počas prvého setupu (box nie je
+#    spárovaný) alebo po prihlásení heslom admina. Po spárovaní je token
+#    z vonku nedostupný.
+#  - CORS je zámerne vypnuté (stránka aj API sú na tej istej adrese).
+# =============================================================================
+_LOCAL_API_TOKEN = ""
+
+
+def _load_local_api_token():
+    global _LOCAL_API_TOKEN
+    if _LOCAL_API_TOKEN:
+        return _LOCAL_API_TOKEN
+    token = ""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("INSERT OR IGNORE INTO system_settings (key, value) VALUES ('local_api_token', ?)", (secrets.token_hex(32),))
+        conn.commit()
+        cursor.execute("SELECT value FROM system_settings WHERE key = 'local_api_token'")
+        row = cursor.fetchone()
+        conn.close()
+        token = str(row[0]) if row and row[0] else ""
+    except Exception:
+        token = ""
+    _LOCAL_API_TOKEN = token or secrets.token_hex(32)
+    return _LOCAL_API_TOKEN
+
+
+def _is_claimed_box():
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT value FROM system_settings WHERE key = 'is_claimed'")
+        row = cursor.fetchone()
+        conn.close()
+        return bool(row and row[0] == '1')
+    except Exception:
+        return True  # pri chybe radsej zamknute
+
+
+def _basic_admin_ok(request):
+    auth = (request.headers.get("authorization") or "").strip()
+    if not auth.lower().startswith("basic "):
+        return False
+    try:
+        raw = base64.b64decode(auth[6:].strip()).decode("utf-8")
+    except Exception:
+        return False
+    user, _, pw = raw.partition(":")
+    if not user or not pw:
+        return False
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT username, password FROM users WHERE role = 'admin' ORDER BY id DESC LIMIT 1")
+        row = cursor.fetchone()
+        conn.close()
+        if not row:
+            return False
+        return hmac.compare_digest(str(user), str(row[0] or "")) and verify_password(str(row[1] or ""), pw)
+    except Exception:
+        return False
+
+
+def _token_ok(request):
+    given = (request.headers.get("x-cm5-token") or "").strip()
+    if given and hmac.compare_digest(given, _load_local_api_token()):
+        return True
+    return _basic_admin_ok(request)
+
+
+def _html_with_api_token(html_text):
+    tok = _load_local_api_token()
+    snippet = (
+        "<script>window.__CM5_TOKEN=" + json.dumps(tok) + ";"
+        "(function(){var _f=window.fetch.bind(window);"
+        "window.fetch=function(u,o){o=o||{};var h=new Headers(o.headers||{});"
+        "if(!h.has('X-CM5-Token'))h.set('X-CM5-Token',window.__CM5_TOKEN);"
+        "o.headers=h;if(!o.credentials)o.credentials='same-origin';return _f(u,o);};})();</script>"
+    )
+    low = html_text.lower()
+    pos = low.find("</head>")
+    if pos >= 0:
+        return html_text[:pos] + snippet + html_text[pos:]
+    return snippet + html_text
+
+
+def _local_page(request, html_text):
+    """Stranka boxu: pred sparovanim je otvorena (prvy setup), po sparovani pyta heslo admina."""
+    if _is_claimed_box() and not _basic_admin_ok(request):
+        return JSONResponse(
+            {"status": "error", "message": "Prihlás sa heslom správcu (HTTP Basic)."},
+            status_code=401,
+            headers={"WWW-Authenticate": 'Basic realm="ElvoControll"', "Cache-Control": "no-store"},
+        )
+    resp = HTMLResponse(content=_html_with_api_token(html_text))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
+
+
+@app.middleware("http")
+async def _local_api_auth(request: Request, call_next):
+    path = request.url.path or "/"
+    # CSRF: zapisove poziadavky z cudzej stranky zamietni
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = (request.headers.get("origin") or "").strip().lower()
+        host = (request.headers.get("host") or "").strip().lower()
+        if origin and origin not in ("http://" + host, "https://" + host):
+            return JSONResponse({"status": "error", "message": "Zamietnute (cudzi povod poziadavky)"}, status_code=403)
+    if path.startswith("/api/") and not _token_ok(request):
+        return JSONResponse({"status": "error", "message": "Neautorizované"}, status_code=401)
+    return await call_next(request)
 
 # Spustenie hlavnej komunikačnej služby striedača
 bg_service = SolarBackgroundService()
@@ -567,6 +762,7 @@ def api_discover_network(port: int = 205, timeout: float = 0.3):
 def setup_network_route(smartlogger_ip):
     """Prida host route na SmartLogger - NIKDY nedava default gateway cez SmartLogger!"""
     try:
+        smartlogger_ip = _valid_ip(smartlogger_ip)
         if not smartlogger_ip:
             return
         # PRIDAJ LEN HOST ROUTE (nie subnet, nie cez gateway)
@@ -609,12 +805,17 @@ def setup_network_route(smartlogger_ip):
 def api_save_smartlogger():
     """Ulozi IP SmartLoggera pre modbus TCP komunikaciu."""
     data = get_json_input()
-    ip = data.get('ip', '')
-    port = data.get('port', 205)
+    ip = _valid_ip(data.get('ip', ''))
+    try:
+        port = int(data.get('port', 205))
+    except (TypeError, ValueError):
+        port = 205
+    if not 1 <= port <= 65535:
+        port = 205
     device_id = data.get('device_id', 0)
-    
+
     if not ip:
-        return {"status": "error", "message": "IP adresa je povinna"}
+        return {"status": "error", "message": "Neplatná alebo chýbajúca IP adresa"}
     
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -666,6 +867,8 @@ def api_save_smartlogger():
 
 
 def _modbus_tcp_read(ip, port, unit_id, reg_addr, count=2, timeout=2.0):
+    if not _valid_ip(ip):
+        return None
     """Pomocná funkcia - číta Modbus TCP registry."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(timeout)
@@ -867,7 +1070,7 @@ def api_announce():
         try:
             requests.post(f"{CLOUD_SERVER_URL}/api/device/announce",
                          json={'ip': my_ip, 'device': 'ElvoControll CM5'},
-                         timeout=5)
+                         headers=_cloud_headers(), timeout=5)
         except Exception:
             pass
         
@@ -890,7 +1093,7 @@ def get_devices_db_list():
     return DEVICE_DB
 
 @app.get("/wifi-config", response_class=HTMLResponse)
-def serve_wifi_config():
+def serve_wifi_config(request: Request):
     """Lokalna WiFi konfiguracia - funguje aj bez internetu (AP mode)."""
     html = """
     <!DOCTYPE html>
@@ -1009,7 +1212,7 @@ def serve_wifi_config():
     </body>
     </html>
     """
-    return HTMLResponse(content=html)
+    return _local_page(request, html)
 
 @app.get("/api/system/wifi/scan")
 def api_scan_wifi():
@@ -1041,17 +1244,32 @@ def api_system_status():
 def claim_device(data: ClaimDeviceRequest):
     conn = get_db_connection()
     cursor = conn.cursor()
+    cursor.execute("SELECT value FROM system_settings WHERE key = 'is_claimed'")
+    rowc = cursor.fetchone()
+    already_claimed = bool(rowc and rowc[0] == '1')
     cursor.execute("SELECT value FROM system_settings WHERE key = 'admin_key'")
     row = cursor.fetchone()
-    saved_key = row[0] if row else ""
-    
-    if saved_key and data.admin_key != saved_key:
+    saved_key = str(row[0]) if row and row[0] else ""
+
+    # Prvy setup (box este nie je sparovany) je otvoreny. Po sparovani treba spravny kluc.
+    if already_claimed and saved_key and not hmac.compare_digest(str(data.admin_key or ""), saved_key):
         conn.close()
         raise HTTPException(status_code=401, detail="Nesprávny párovací kľúč.")
 
     from database import hash_password
-    secured_password = hash_password(data.admin_password)
-    
+    # Prazdne heslo sa NIKDY neulozi: ponecha sa existujuce, inak sa vygeneruje nahodne.
+    _adm_pw_in = str(data.admin_password or "")
+    secured_password = ""
+    if _adm_pw_in:
+        secured_password = hash_password(_adm_pw_in)
+    else:
+        cursor.execute("SELECT password FROM users WHERE role = 'admin' ORDER BY id DESC LIMIT 1")
+        _adm_row = cursor.fetchone()
+        if _adm_row and _adm_row[0]:
+            secured_password = str(_adm_row[0])
+        else:
+            secured_password = hash_password(secrets.token_urlsafe(24))
+
     cursor.execute("DELETE FROM users WHERE role = 'admin'")
     cursor.execute("INSERT INTO users (username, email, password, role) VALUES (?, ?, ?, 'admin')", (data.admin_username, data.admin_username, secured_password))
     cursor.execute("DELETE FROM system_settings WHERE key = 'comm_mode'")
@@ -1216,6 +1434,9 @@ def get_third_party_devices_api():
 @app.post("/api/devices/third-party")
 def save_third_party_device_api(data: ThirdPartyDeviceRequest):
     try:
+        ip_clean = _valid_ip(data.ip_address) if (data.ip_address or '').strip() else ''
+        if (data.ip_address or '').strip() and not ip_clean:
+            return {"status": "error", "message": "Neplatná IP adresa"}
         conn = get_db_connection()
         cursor = conn.cursor()
         params_str = json.dumps(data.trigger_params)
@@ -1223,7 +1444,7 @@ def save_third_party_device_api(data: ThirdPartyDeviceRequest):
             INSERT INTO third_party_devices 
             (name, category, protocol, ip_address, channel, power_w, is_enabled, smart_trigger, trigger_params)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (data.name.strip(), data.category, data.protocol, data.ip_address.strip(), data.channel, data.power_w, 1 if data.is_enabled else 0, data.smart_trigger, params_str))
+        """, (data.name.strip(), data.category, data.protocol, ip_clean, data.channel, data.power_w, 1 if data.is_enabled else 0, data.smart_trigger, params_str))
         conn.commit()
         dev_id = cursor.lastrowid
         conn.close()
@@ -1310,12 +1531,10 @@ def clear_notifications_api():
 # =============================================================================
 @app.post("/api/system/terminal-execute")
 def execute_terminal_command(data: TerminalCommandRequest):
-    if data.token != "cm5_master_secure_9921":
-        return {"status": "error", "message": "Prístup zamietnutý."}
-        
-    cmd = data.command.strip()
+    # Iba pevny zoznam prikazov. Ziadny shell, ziadny natvrdo token (chrani middleware).
+    cmd = (data.command or "").strip()
     log_message(f"[TERMINAL COMMAND]: {cmd}")
-    
+
     if cmd == "restart_services":
         bg_service.paused = True
         time.sleep(0.5)
@@ -1325,29 +1544,35 @@ def execute_terminal_command(data: TerminalCommandRequest):
         bg_service.ser = None
         bg_service.paused = False
         return {"status": "success", "message": "Rozhrania reštartované."}
-        
+
     elif cmd == "reboot_pi":
-        threading.Thread(target=lambda: (time.sleep(1), os.system("sudo reboot"))).start()
+        threading.Thread(target=lambda: (time.sleep(1), os.system("sudo reboot")), daemon=True).start()
         return {"status": "success", "message": "Reštartujem CM5..."}
-        
+
     elif cmd == "clear_logs":
         SYSTEM_LOGS.clear()
         bg_service.terminal_logs.clear()
         return {"status": "success", "message": "Logy vymazané."}
-        
-    else:
-        try:
-            result = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=8)
-            output = result.stdout if result.stdout else result.stderr
-            return {"status": "success", "message": output.strip()}
-        except Exception as e:
-            return {"status": "error", "message": f"Chyba shellu: {str(e)}"}
+
+    elif cmd == "factory_reset":
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM system_settings WHERE key = 'is_claimed'")
+        cursor.execute("INSERT INTO system_settings (key, value) VALUES ('is_claimed', '0')")
+        cursor.execute("DELETE FROM devices")
+        cursor.execute("DELETE FROM telemetry")
+        cursor.execute("DELETE FROM users WHERE role = 'admin'")
+        conn.commit()
+        conn.close()
+        return {"status": "success", "message": "Jednotka vymazaná."}
+
+    return {"status": "error", "message": "Nepovolený príkaz."}
 
 # =============================================================================
 # OBSLUHA VSTUPNÝCH STRÁNOK (PORTAL ENDPOINTS)
 # =============================================================================
 @app.get("/", response_class=HTMLResponse)
-def serve_portal():
+def serve_portal(request: Request):
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT value FROM system_settings WHERE key = 'is_claimed'")
@@ -1359,21 +1584,17 @@ def serve_portal():
         setup_path = os.path.join(BASE_DIR, "templates", "setup.html")
         if os.path.exists(setup_path):
             with open(setup_path, "r", encoding="utf-8") as f:
-                response = HTMLResponse(content=f.read())
-                response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-                return response
+                return _local_page(request, f.read())
         return "<h3>Chyba: setup.html chýba v šablónach.</h3>"
     else:
         return RedirectResponse(url=CLOUD_SERVER_URL + "/login", status_code=303)
 
 @app.get("/setup", response_class=HTMLResponse)
-def serve_setup():
+def serve_setup(request: Request):
     setup_path = os.path.join(BASE_DIR, "templates", "setup.html")
     if os.path.exists(setup_path):
         with open(setup_path, "r", encoding="utf-8") as f:
-            response = HTMLResponse(content=f.read())
-            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-            return response
+            return _local_page(request, f.read())
     return "<h3>Chyba: setup.html chýba v šablónach.</h3>"
 
 @app.get("/api/system/logs")
@@ -1384,7 +1605,7 @@ def get_system_logs_api():
     if len(combined) > 45: combined = combined[-45:]
     return {"logs": combined}
 
-@app.get("/api/system/reset")
+@app.post("/api/system/reset")
 def api_reset_system():
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -1554,7 +1775,7 @@ def cloud_sync_loop():
         log_message("[WIFI] WiFi nie je nakonfigurovane - spustam AP hotspot")
         ap_result = SystemService.start_ap_mode()
         if ap_result.get('status') == 'success':
-            log_message(f"[WIFI] AP hotspot: {ap_result.get('ssid')} / {ap_result.get('password')}")
+            log_message(f"[WIFI] AP hotspot: {ap_result.get('ssid')} (heslo je v nastaveniach boxu)")
             log_message(f"[WIFI] Pripojte sa na WiFi a otvorte http://192.168.4.1/wifi-config")
             led.anim_wifi_ap()  # Cyan puls - AP mode
         else:
@@ -1595,7 +1816,7 @@ def cloud_sync_loop():
             local_ip = _get_local_ip()
             try:
                 requests.post(CLOUD_SERVER_URL + "/api/report-ip",
-                    json={"ip": local_ip, "serial": serial_num}, timeout=10, verify=False)
+                    json={"ip": local_ip, "serial": serial_num}, headers=_cloud_headers(), timeout=10, verify=_cloud_verify())
             except: pass
 
             resp = None
@@ -1642,7 +1863,7 @@ def cloud_sync_loop():
                     resp = requests.post(CLOUD_SERVER_URL + "/api/cm5/poll",
                         json={"serial": serial_num, "smartlogger_sn": _sn_alive, "smartlogger_ok": _sl_ok,
                               "code_build": CODE_BUILD},
-                        timeout=15, verify=False)
+                        headers=_cloud_headers(), timeout=15, verify=_cloud_verify())
                     if resp.status_code == 200:
                         # Cloud odpovedal = internet funguje (LED nesvieti net_error)
                         try:
@@ -1655,7 +1876,18 @@ def cloud_sync_loop():
                         time.sleep(3)
                     continue
             if resp is None or resp.status_code != 200:
+                # Diagnostika: prečo sa box nedostane do cloudu (401 = nesedí token)
+                try:
+                    _perr = resp.status_code if resp is not None else 'bez odpovede'
+                    if getattr(cloud_sync_loop, '_last_poll_err', None) != _perr:
+                        cloud_sync_loop._last_poll_err = _perr
+                        log_message(f"[CLOUD SYNC] Poll zlyhal: {_perr} — cloud neprijal požiadavku (skontroluj CM5_API_TOKEN na serveri aj v boxe)")
+                except Exception:
+                    pass
                 continue
+            if getattr(cloud_sync_loop, '_last_poll_err', None):
+                cloud_sync_loop._last_poll_err = None
+                log_message("[CLOUD SYNC] Poll obnovený — cloud odpovedá")
             data = resp.json()
             # Riadiaci blok posiela cloud pri každom pollu (každých 5 s) — aplikuj
             # ho hneď, aby Vyp/Zap prešiel okamžite a nie až pri ďalšej telemetrii.
@@ -1705,7 +1937,7 @@ def cloud_sync_loop():
                                 "modbus_slave_id": _ms_sl,
                                 "has_battery": True, "owner_email": _get_cloud_username()}
                     _rsh = requests.post(CLOUD_SERVER_URL + "/api/user/claim-device",
-                        json=_payload, timeout=10, verify=False)
+                        json=_payload, headers=_cloud_headers(), timeout=10, verify=_cloud_verify())
                     _ok_sh = False
                     try:
                         _ok_sh = (_rsh.json().get('status') == 'success')
@@ -1717,7 +1949,7 @@ def cloud_sync_loop():
                     if not _ok_sh and _payload.get('owner_email'):
                         _payload.pop('owner_email', None)
                         _rsh2 = requests.post(CLOUD_SERVER_URL + "/api/user/claim-device",
-                            json=_payload, timeout=10, verify=False)
+                            json=_payload, headers=_cloud_headers(), timeout=10, verify=_cloud_verify())
                         try:
                             _ok_sh = (_rsh2.json().get('status') == 'success')
                         except Exception:
@@ -1737,6 +1969,18 @@ def cloud_sync_loop():
             config = data.get("config", {})
             command_id = data.get("command_id", 0)
             action = config.get("action", "")
+            # Podpísané príkazy: bez platného podpisu servera sa príkaz nevykoná
+            _sig_ok, _sig_reason = _verify_cloud_command(data, serial_num)
+            if not _sig_ok:
+                log_message(f"[CLOUD SYNC] Príkaz odmietnutý — {_sig_reason}")
+                try:
+                    requests.post(CLOUD_SERVER_URL + "/api/cm5/result",
+                        json={"serial": serial_num, "command_id": command_id,
+                              "result": {"status": "error", "message": "Odmietnuté: " + str(_sig_reason)}},
+                        headers=_cloud_headers(), timeout=10, verify=_cloud_verify())
+                except Exception:
+                    pass
+                continue
             log_message(f"[CLOUD SYNC] Prikaz: {action} (cmd_id={command_id})")
             try:
                 led.set_state("app")  # zelena = komunikacia s appkou/cloudom (nie zbernica)
@@ -1750,7 +1994,13 @@ def cloud_sync_loop():
                 conn = get_db_connection()
                 cursor = conn.cursor()
                 from database import hash_password
-                sec_pass = hash_password(config.get("admin_password", ""))
+                _cpw_in = str(config.get("admin_password") or "")
+                if _cpw_in:
+                    sec_pass = hash_password(_cpw_in)
+                else:
+                    cursor.execute("SELECT password FROM users WHERE role = 'admin' ORDER BY id DESC LIMIT 1")
+                    _c_row = cursor.fetchone()
+                    sec_pass = str(_c_row[0]) if (_c_row and _c_row[0]) else hash_password(secrets.token_urlsafe(24))
                 cursor.execute("DELETE FROM users WHERE role = 'admin'")
                 cursor.execute("INSERT INTO users (username, email, password, role) VALUES (?, ?, ?, 'admin')",
                     (config.get("admin_username", "admin"), config.get("admin_username", "admin"), sec_pass))
@@ -1923,7 +2173,7 @@ def cloud_sync_loop():
                                 try:
                                     requests.post(CLOUD_SERVER_URL + "/api/cm5/result",
                                         json={"serial": serial_num, "command_id": command_id, "result": result},
-                                        timeout=15, verify=False)
+                                        headers=_cloud_headers(), timeout=15, verify=_cloud_verify())
                                     break
                                 except Exception:
                                     if _retry < 2:
@@ -2131,7 +2381,7 @@ def cloud_sync_loop():
                 try:
                     import shutil, zipfile, io as _io
                     r_files = requests.get(CLOUD_SERVER_URL + "/api/cm5/hw-files",
-                                           params={"serial": serial_num}, timeout=20, verify=False)
+                                           params={"serial": serial_num}, headers=_cloud_headers(), timeout=20, verify=_cloud_verify())
                     data_files = r_files.json()
                     if data_files.get("status") != "success" or not data_files.get("files"):
                         result = {"status": "error", "message": "Balík súborov sa nepodarilo stiahnuť"}
@@ -2213,6 +2463,11 @@ def cloud_sync_loop():
             elif action == "net_check":
                 # OVERENIE KONFIGURACIE PO TESTE - realny stav Wi-Fi / internetu / LAN na SmartLogger
                 try:
+                    # medzikrok na zariadení: ružová 2× blik = beží overenie konfigurácie
+                    led.set_state("test", "Overenie konfigurácie")
+                except Exception:
+                    pass
+                try:
                     net_type = str(config.get('net_type', 'eth') or 'eth')
                     wanted_ssid = str(config.get('ssid', '') or '')
                     try:
@@ -2283,11 +2538,12 @@ def cloud_sync_loop():
                 try:
                     from serial_config_service import execute_test_power
                     try:
-                        led.set_state("bus")  # modra prechadzajuca = komunikacia so SmartLoggerom
+                        # medzikrok na zariadení: ružová 2× blik = beží skúška 2 / overenie
+                        led.set_state("test", "Skúška 2 / overenie výkonu")
                     except Exception:
                         pass
                     pct = float(config.get('pct', 0))
-                    sl_ip = str(config.get('ip', '') or '')
+                    sl_ip = _valid_ip(config.get('ip', ''))
                     sl_port = int(config.get('port', 502) or 502)
                     sl_unit = int(config.get('unit_id', 0) or 0)
                     # IP/port/unit z DB ak neprišli v príkaze
@@ -2297,6 +2553,7 @@ def cloud_sync_loop():
                             sl_ip = str(rows[0].get('smartlogger_ip') or '')
                             sl_port = int(rows[0].get('smartlogger_port') or 502)
                             sl_unit = int(rows[0].get('modbus_slave_id') or 0)
+                    sl_ip = _valid_ip(sl_ip)
                     if not sl_ip:
                         result = {"status": "error", "message": "SmartLogger IP nie je nastavená (urob setup)"}
                     else:
@@ -2318,11 +2575,12 @@ def cloud_sync_loop():
                 try:
                     from serial_config_service import execute_test_power
                     try:
-                        led.set_state("bus")  # modra prechadzajuca = komunikacia so SmartLoggerom
+                        # medzikrok na zariadení: ružová 2× blik = overenie / návrat hodnoty
+                        led.set_state("test", "Overenie / návrat výkonu")
                     except Exception:
                         pass
                     pct = float(config.get('pct', 0))
-                    sl_ip = str(config.get('ip', '') or '')
+                    sl_ip = _valid_ip(config.get('ip', ''))
                     sl_port = int(config.get('port', 502) or 502)
                     sl_unit = int(config.get('unit_id', 0) or 0)
                     if not sl_ip:
@@ -2331,6 +2589,7 @@ def cloud_sync_loop():
                             sl_ip = str(rows[0].get('smartlogger_ip') or '')
                             sl_port = int(rows[0].get('smartlogger_port') or 502)
                             sl_unit = int(rows[0].get('modbus_slave_id') or 0)
+                    sl_ip = _valid_ip(sl_ip)
                     if not sl_ip:
                         result = {"status": "error", "message": "SmartLogger IP nie je nastavená"}
                     else:
@@ -2362,7 +2621,7 @@ def cloud_sync_loop():
                     try:
                         requests.post(CLOUD_SERVER_URL + "/api/cm5/result",
                             json={"serial": serial_num, "command_id": command_id, "result": result},
-                            timeout=15, verify=False)
+                            headers=_cloud_headers(), timeout=15, verify=_cloud_verify())
                         break
                     except Exception:
                         if _retry < 2:
@@ -2398,6 +2657,13 @@ try:
     led.set_info_enabled(bool(_led_info_rows and str(_led_info_rows[0]['value']) == '1'))
 except Exception:
     pass
+try:
+    _led_br_rows = db_execute("SELECT value FROM system_settings WHERE key = 'led_brightness'")
+    if _led_br_rows and str(_led_br_rows[0]['value']).strip() != '':
+        led.set_brightness(int(float(_led_br_rows[0]['value'])))
+        log_message(f"[LED] Obnovený jas LED pásku: {led.status().get('brightness')} %")
+except Exception:
+    pass
 led.anim_boot()  # cervena - system sa spusta
 
 # Smart meter init
@@ -2424,6 +2690,17 @@ def apply_led_command(cfg: dict) -> dict:
     except (TypeError, ValueError):
         brightness = 100
     brightness = max(0, min(100, brightness))
+
+    # Jas LED pásku (zmena svietivosti bez zmeny farby/stavu) — drží sa v DB
+    if mode in ("brightness", "bright", "jas"):
+        led.set_brightness(brightness)
+        try:
+            db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('led_brightness', ?)",
+                       (str(brightness),))
+        except Exception:
+            pass
+        log_message(f"[LED] Jas LED pásku nastavený na {brightness} %")
+        return led.status()
 
     if mode in ("", "off", "vyp", "0", "false"):
         led.off()
@@ -2976,14 +3253,12 @@ class MqttConfigRequest(BaseModel):
 
 
 @app.get("/mqtt", response_class=HTMLResponse)
-def serve_mqtt_page():
+def serve_mqtt_page(request: Request):
     """Lokálna stránka pre SKÚŠKU KÁBLOM: isté príkazy ako z cloudu + diagnostika."""
     path_mqtt = os.path.join(BASE_DIR, "templates", "mqtt.html")
     if os.path.exists(path_mqtt):
         with open(path_mqtt, "r", encoding="utf-8") as f:
-            response = HTMLResponse(content=f.read())
-            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-            return response
+            return _local_page(request, f.read())
     return "<h3>Chyba: mqtt.html chýba v šablónach.</h3>"
 
 
@@ -3315,7 +3590,7 @@ def api_system_diagnostics():
 
     # 5) Cloud
     try:
-        r = requests.get(f"{CLOUD_SERVER_URL}/healthcheck", timeout=5, verify=False)
+        r = requests.get(f"{CLOUD_SERVER_URL}/healthcheck", headers=_cloud_headers(), timeout=5, verify=_cloud_verify())
         add("Cloud", r.status_code == 200,
             f"{CLOUD_SERVER_URL} → HTTP {r.status_code}",
             "" if r.status_code == 200 else "Cloud neodpovedá — skontroluj internet a adresu servera.")
