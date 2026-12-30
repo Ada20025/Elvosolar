@@ -2710,6 +2710,18 @@ def apply_led_command(cfg: dict) -> dict:
         log_message(f"[LED] Jas LED pásku nastavený na {brightness} %")
         return led.status()
 
+    if mode in ("on", "led_on", "status", "zap"):
+        # Zapnutý LED pásek = späť do normálneho stavu (zelená OK), jas ostáva
+        led.off()
+        led.set_brightness(brightness)
+        try:
+            db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('led_brightness', ?)",
+                       (str(brightness),))
+        except Exception:
+            pass
+        led.set_state("ok", force=True)
+        log_message(f"[LED] LED pásek zapnutý (jas {brightness} %)")
+        return led.status()
     if mode in ("", "off", "vyp", "0", "false"):
         led.off()
         return led.status()

@@ -805,20 +805,26 @@
                 <p class="hint" style="margin-bottom:12px;">Nastav jas LED pásku, baterku a informačnú LED. Príkaz sa pošle do CM5 do 5 s.</p>
                 <div class="field-stack">
                     <select id="ledDeviceSelect" class="input-styled" onchange="loadProfileLedState()"></select>
-                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:var(--text-secondary);margin-top:4px;">
-                        <span>Jas LED pásku</span>
-                        <span id="profileLedBrightnessVal" class="font-mono" style="color:#fbbf24;">100 %</span>
-                    </div>
-                    <input id="profileLedBrightness" type="range" min="5" max="100" step="5" value="100" oninput="onProfileLedBrightness(this.value)" style="width:100%;accent-color:#fbbf24;cursor:pointer;">
                     <div class="notif-item" style="margin-top:4px;">
                         <div class="txt">
-                            <b>LED informácia</b>
-                            <span>Modrá = SmartLogger, zelená = aplikácia</span>
+                            <b>LED pásek zapnutý</b>
+                            <span>Vypnuté = pásek nesvieti. Zapnuté = svieti stavovou farbou.</span>
                         </div>
-                        <div class="toggle-track on" id="trackLedInfo" onclick="toggleProfileLedInfo()"><div class="toggle-knob"></div></div>
+                        <div class="toggle-track on" id="trackLedPower" onclick="toggleProfileLedPower()"><div class="toggle-knob"></div></div>
                     </div>
-                    <div class="btn-row">
-                        <button type="button" class="btn-primary" id="profileLedTorchBtn" onclick="toggleProfileLedTorch()">Zapnúť baterku</button>
+                    <div id="profileLedBrightnessBox">
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:var(--text-secondary);margin-top:4px;">
+                            <span>Jas LED pásku</span>
+                            <span id="profileLedBrightnessVal" class="font-mono" style="color:#fbbf24;">100 %</span>
+                        </div>
+                        <input id="profileLedBrightness" type="range" min="5" max="100" step="5" value="100" oninput="onProfileLedBrightness(this.value)" onchange="onProfileLedBrightness(this.value)" style="width:100%;accent-color:#fbbf24;cursor:pointer;">
+                        <div class="notif-item" style="margin-top:4px;">
+                            <div class="txt">
+                                <b>LED informácia</b>
+                                <span>Modrá = SmartLogger, zelená = aplikácia</span>
+                            </div>
+                            <div class="toggle-track on" id="trackLedInfo" onclick="toggleProfileLedInfo()"><div class="toggle-knob"></div></div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1388,10 +1394,11 @@
     }
 
     /* ---------- ZARIADENIA ---------- */
-    let profileLedOn = false;
+    let profileLedOn = true;
     let profileLedBrightness = 100;
     let profileLedInfo = false;
-    let profileLedTimer = null;
+    let profileLedLastSent = -1;
+    let profileLedSerials = {};
 
     function profileLedDevId() {
         const sel = document.getElementById('ledDeviceSelect');
@@ -1407,12 +1414,10 @@
         const range = document.getElementById('profileLedBrightness');
         if (val) val.textContent = profileLedBrightness + ' %';
         if (range && parseInt(range.value, 10) !== profileLedBrightness) range.value = profileLedBrightness;
-        const torch = document.getElementById('profileLedTorchBtn');
-        if (torch) {
-            torch.textContent = profileLedOn ? 'Vypnúť baterku' : 'Zapnúť baterku';
-            torch.style.background = profileLedOn ? '#f59e0b' : '';
-            torch.style.borderColor = profileLedOn ? '#f59e0b' : '';
-        }
+        const power = document.getElementById('trackLedPower');
+        if (power) power.className = 'toggle-track ' + (profileLedOn ? 'on' : 'off');
+        const box = document.getElementById('profileLedBrightnessBox');
+        if (box) box.style.display = profileLedOn ? '' : 'none';
         const info = document.getElementById('trackLedInfo');
         if (info) info.className = 'toggle-track ' + (profileLedInfo ? 'on' : 'off');
         try { localStorage.setItem(profileLedStateKey(), JSON.stringify({ on: profileLedOn, brightness: profileLedBrightness })); } catch (e) {}
@@ -1425,7 +1430,7 @@
             const r = await fetch('/api/device/' + id + '/led', {
                 method: 'POST', credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ mode: mode, brightness: brightness })
+                body: JSON.stringify({ mode: mode, brightness: brightness, serial: profileLedSerials[id] || '' })
             });
             return await r.json();
         } catch (e) { return null; }
@@ -1434,38 +1439,44 @@
     async function loadProfileLedState() {
         const id = profileLedDevId();
         if (!id) return;
-        let on = false;
+        let on = true;
         let pct = 100;
         let inf = false;
         try {
             const saved = JSON.parse(localStorage.getItem(profileLedStateKey()) || 'null');
             if (saved && typeof saved === 'object') {
-                on = saved.on === true;
+                on = saved.on !== false;
                 pct = parseInt(saved.brightness, 10) || 100;
             }
             inf = localStorage.getItem(profileLedInfoKey()) === '1';
         } catch (e) {}
         try {
-            const r = await fetch('/api/device/' + id + '/data', { credentials: 'same-origin' });
+            const r = await fetch('/api/device/' + id + '/telemetry', { credentials: 'same-origin' });
             const d = await r.json();
-            if (d && d.status === 'success') {
+            if (d && d.status !== 'error') {
                 if (d.led_on !== null && d.led_on !== undefined) on = (d.led_on === true || Number(d.led_on) === 1);
                 if (d.led_brightness !== null && d.led_brightness !== undefined) pct = parseInt(d.led_brightness, 10) || pct;
                 if (d.led_info !== null && d.led_info !== undefined) inf = (d.led_info === true || Number(d.led_info) === 1);
             }
         } catch (e) {}
         profileLedInfo = inf;
+        profileLedLastSent = -1;
         try { localStorage.setItem(profileLedInfoKey(), inf ? '1' : '0'); } catch (e) {}
         updateProfileLedUi(on, pct);
     }
 
     function onProfileLedBrightness(v) {
         updateProfileLedUi(profileLedOn, v);
-        clearTimeout(profileLedTimer);
-        profileLedTimer = setTimeout(async function () {
-            const d = await sendProfileLed('brightness', profileLedBrightness);
-            if (!d || d.status !== 'success') showToast('Jas LED sa nepodarilo uložiť', true);
-        }, 250);
+        if (!profileLedOn) return;
+        const val = profileLedBrightness;
+        if (profileLedLastSent === val) return;
+        profileLedLastSent = val;
+        sendProfileLed('brightness', val).then(function (d) {
+            if (!d || d.status !== 'success') {
+                profileLedLastSent = -1;
+                showToast('Jas LED sa nepodarilo uložiť', true);
+            }
+        });
     }
 
     async function toggleProfileLedInfo() {
@@ -1482,13 +1493,14 @@
         }
     }
 
-    async function toggleProfileLedTorch() {
+    async function toggleProfileLedPower() {
         const nextOn = !profileLedOn;
+        profileLedLastSent = -1;
         updateProfileLedUi(nextOn, profileLedBrightness);
-        const d = await sendProfileLed(nextOn ? 'flashlight' : 'off', profileLedBrightness);
+        const d = await sendProfileLed(nextOn ? 'on' : 'off', profileLedBrightness);
         if (!d || d.status !== 'success') {
             updateProfileLedUi(!nextOn, profileLedBrightness);
-            showToast('Baterku sa nepodarilo prepnúť', true);
+            showToast('LED pásek sa nepodarilo prepnúť', true);
         }
     }
 
@@ -1501,6 +1513,8 @@
             const devArr = (data.status === 'success' && Array.isArray(data.devices)) ? data.devices : [];
             if (ledSel) {
                 if (devArr.length > 0) {
+                    profileLedSerials = {};
+                    devArr.forEach(function (d) { profileLedSerials[String(d.id)] = d.serial_number || ''; });
                     ledSel.innerHTML = devArr.map(function (d) {
                         return '<option value="' + escP(d.id) + '">' + escP(d.name || d.serial_number || ('Zariadenie ' + d.id)) + '</option>';
                     }).join('');

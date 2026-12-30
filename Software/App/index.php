@@ -4922,7 +4922,7 @@ elseif (preg_match('#^/api/device/(\d+)/led$#', $path, $matches) && $method === 
     $data = get_json_input();
     $devId = intval($matches[1]);
     $mode = strtolower(trim($data['mode'] ?? 'off'));
-    if (!in_array($mode, ['off', 'flashlight', 'white', 'color', 'info_on', 'info_off', 'brightness'], true)) { $mode = 'off'; }
+    if (!in_array($mode, ['off', 'on', 'led_on', 'status', 'flashlight', 'white', 'color', 'info_on', 'info_off', 'brightness'], true)) { $mode = 'off'; }
     $brightness = max(0, min(100, intval($data['brightness'] ?? 100)));
     $channels = [];
     foreach (['r', 'g', 'b', 'w'] as $ch) {
@@ -4958,10 +4958,11 @@ elseif (preg_match('#^/api/device/(\d+)/led$#', $path, $matches) && $method === 
         // CM5 ho vyzdvihne do 5 s
         $stmtU = $pdo->prepare("UPDATE devices SET admin_command = ? WHERE id = ?");
         $stmtU->execute([$cmd, $target_id]);
-        // posledný príkaz pre dashboard (info_on/info_off/brightness nemení stav baterky)
+        // posledný príkaz pre dashboard (info_on/info_off/brightness nemení stav LED pásku)
         $isInfoMode = ($mode === 'info_on' || $mode === 'info_off');
         $isBrightMode = ($mode === 'brightness');
-        $prevOn = false;
+        $isOnMode = in_array($mode, ['on', 'led_on', 'status'], true);
+        $prevOn = true;
         $prevInfo = null;
         try {
             $stP = $pdo->prepare("SELECT `value` FROM system_settings WHERE `key` = ? LIMIT 1");
@@ -4969,12 +4970,13 @@ elseif (preg_match('#^/api/device/(\d+)/led$#', $path, $matches) && $method === 
             $rowP = $stP->fetch();
             if ($rowP) {
                 $prev = json_decode((string)$rowP['value'], true);
-                $prevOn = !empty($prev['on']);
+                if (is_array($prev) && array_key_exists('on', $prev)) $prevOn = !empty($prev['on']);
                 $prevInfo = (is_array($prev) && array_key_exists('info', $prev)) ? (bool)$prev['info'] : null;
             }
         } catch (Exception $eP) { /* ignore */ }
+        $nextOn = ($isInfoMode || $isBrightMode) ? $prevOn : ($isOnMode ? true : ($mode !== 'off'));
         elvo_set_setting($pdo, 'led_state_' . $target_id, json_encode([
-            'on' => ($isInfoMode || $isBrightMode) ? $prevOn : ($mode !== 'off'),
+            'on' => $nextOn,
             'brightness' => $brightness,
             'info' => $isInfoMode ? ($mode === 'info_on') : $prevInfo,
             'at' => date('c'),
@@ -5235,6 +5237,7 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
     } catch (Throwable $eToday) { /* starsia schema — karta ostane bez cisla */ }
 
     send_json([
+        'status' => 'success',
         // REALNE DATA IBA - ziadne fake fallbacky (3840/84 boli fake)
         'total_live_power' => $latest ? (float)$latest['power_ac'] : 0,
         'avg_live_soc' => $latest ? (float)$latest['battery_soc'] : 0,
