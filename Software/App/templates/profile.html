@@ -3,11 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Môj profil | ElvoControll</title>
+    <title>Nastavenia | ElvoControll</title>
     <link rel="icon" type="image/png" href="/templates/ElvosolarLogo.png">
     <link rel="manifest" href="/manifest.json">
     <link rel="apple-touch-icon" href="/templates/ElvosolarLogoBlack.png">
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/templates/fonts.css">
     <script src="/templates/lucide.min.js"></script>
     <style>
         *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -15,6 +15,7 @@
             --bg-primary: #02040a;
             --bg-card: rgba(10, 15, 30, 0.45);
             --border-card: rgba(255, 255, 255, 0.07);
+            --border-color: rgba(255, 255, 255, 0.10);
             --text-primary: #f9fafb;
             --text-secondary: #9ca3af;
             --text-muted: #6b7280;
@@ -32,881 +33,1743 @@
         }
         .font-mono { font-family: 'JetBrains Mono', monospace; }
 
-        .profile-grid {
+        /* pozadie */
+        .bg-fve {
+            position: fixed; inset: 0;
+            background-image: url('/templates/Fotovoltika1.jpg');
+            background-size: cover; background-position: center;
+            opacity: .10; pointer-events: none; z-index: -1;
+        }
+
+        /* horna lista */
+        .topbar {
+            position: sticky; top: 0; z-index: 100;
+            background: rgba(2, 4, 10, .82);
+            backdrop-filter: blur(25px);
+            border-bottom: 1px solid var(--border-card);
+        }
+        .topbar-in {
+            max-width: 1240px; margin: 0 auto;
+            display: flex; justify-content: space-between; align-items: center;
+            gap: 14px; height: 64px; padding: 0 24px;
+        }
+        .topbar-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+        .topbar-left img { height: 30px; width: auto; border-radius: 8px; display: block; }
+        .backlink {
+            display: flex; align-items: center; gap: 6px;
+            text-decoration: none; color: var(--text-muted);
+            font-size: 12px; font-weight: 700; transition: color .2s;
+            white-space: nowrap;
+        }
+        .backlink:hover { color: var(--text-primary); }
+        .vline { color: var(--text-muted); }
+        .page-title { font-size: 14px; font-weight: 800; white-space: nowrap; }
+        .logout-btn {
+            display: flex; align-items: center; gap: 6px;
+            padding: 8px 16px; border-radius: 10px;
+            background: rgba(244,63,94,.08); border: 1px solid rgba(244,63,94,.2);
+            color: var(--accent-warn); font-size: 11px; font-weight: 800;
+            text-decoration: none; white-space: nowrap;
+        }
+
+        /* rozlozenie: sidebar + obsah */
+        .shell {
+            max-width: 1240px; margin: 0 auto;
+            padding: 28px 24px 56px;
             display: grid;
-            grid-template-columns: 1fr 1fr;
+            grid-template-columns: 250px minmax(0, 1fr);
             gap: 24px;
             align-items: start;
         }
-        @media (max-width: 800px) {
-            .profile-grid { grid-template-columns: 1fr; }
+        .sidebar {
+            display: flex; flex-direction: column; gap: 6px;
+            background: linear-gradient(160deg, rgba(12,18,34,.72), rgba(5,8,17,.86));
+            border: 1px solid var(--border-card);
+            border-radius: 20px;
+            padding: 14px;
+            position: sticky; top: 88px;
+            box-shadow: 0 16px 40px rgba(0,0,0,.35);
         }
+        .side-label {
+            font-size: 9px; font-weight: 800; letter-spacing: 2px;
+            text-transform: uppercase; color: var(--text-muted);
+            padding: 4px 10px 8px;
+        }
+        .side-item {
+            display: flex; align-items: center; gap: 10px;
+            padding: 11px 12px;
+            border-radius: 12px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: var(--text-secondary);
+            font-family: inherit; font-size: 12.5px; font-weight: 700;
+            text-align: left; cursor: pointer;
+            transition: background .18s, color .18s, border-color .18s;
+            width: 100%;
+        }
+        .side-item svg { width: 16px; height: 16px; flex-shrink: 0; }
+        .side-item:hover { background: rgba(255,255,255,.04); color: var(--text-primary); }
+        .side-item.active {
+            background: rgba(16,185,129,.12);
+            border-color: rgba(16,185,129,.28);
+            color: #a7f3d0;
+        }
+        .side-item.active svg { color: var(--accent-battery); }
+        .side-item .badge {
+            margin-left: auto; font-size: 9px; font-weight: 800;
+            color: var(--text-muted); background: rgba(255,255,255,.05);
+            border-radius: 20px; padding: 2px 7px;
+        }
+        .side-foot {
+            margin-top: 10px; padding: 12px;
+            border-top: 1px solid var(--border-card);
+            display: flex; align-items: center; gap: 10px;
+        }
+        .side-foot .mini-ava {
+            width: 34px; height: 34px; border-radius: 50%;
+            background: linear-gradient(135deg, #6366f1, #3b82f6);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 13px; font-weight: 900; color: #fff; flex-shrink: 0;
+            overflow: hidden;
+        }
+        .side-foot .mini-ava img { width: 100%; height: 100%; object-fit: cover; }
+        .side-foot .who { min-width: 0; }
+        .side-foot .who b { display: block; font-size: 11px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .side-foot .who span { display: block; font-size: 9.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        /* karty a sekcie */
+        .panes { min-width: 0; }
+        .pane { display: none; flex-direction: column; gap: 18px; animation: paneIn .22s ease; }
+        .pane.active { display: flex; }
+        @keyframes paneIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+        .pane-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+        .pane-head h2 { font-size: 19px; font-weight: 900; letter-spacing: -.4px; }
+        .pane-head p { font-size: 12px; color: var(--text-muted); margin-top: 4px; line-height: 1.6; }
 
         .glass-card {
-            background: linear-gradient(135deg, rgba(10, 15, 30, 0.7) 0%, rgba(5, 7, 15, 0.8) 100%);
+            background: linear-gradient(135deg, rgba(10,15,30,.72) 0%, rgba(5,7,15,.84) 100%);
             border: 1px solid var(--border-card);
-            border-top: 1px solid rgba(255, 255, 255, 0.12);
+            border-top: 1px solid rgba(255,255,255,.12);
             border-radius: 20px;
             padding: 20px;
             backdrop-filter: blur(25px);
-            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
-            margin-bottom: 0;
-            position: relative;
-            overflow: hidden;
+            box-shadow: 0 12px 40px rgba(0,0,0,.35);
         }
-
         .card-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 20px;
-            padding-bottom: 12px;
+            display: flex; justify-content: space-between; align-items: center;
+            gap: 10px; margin-bottom: 16px; padding-bottom: 12px;
             border-bottom: 1px solid var(--border-card);
         }
-
         .card-title {
-            font-size: 13px;
-            font-weight: 800;
-            letter-spacing: 0.5px;
-            color: var(--text-primary);
+            font-size: 12px; font-weight: 800; letter-spacing: .6px;
             text-transform: uppercase;
-            display: flex;
-            align-items: center;
-            gap: 8px;
+            display: flex; align-items: center; gap: 8px;
         }
+        .hint { font-size: 10.5px; color: var(--text-muted); line-height: 1.65; }
 
         .input-styled {
             width: 100%;
-            background: rgba(0, 0, 0, 0.25);
+            background: rgba(0,0,0,.25);
             border: 1px solid var(--border-card);
             border-radius: 12px;
             padding: 12px 16px;
-            font-size: 13px;
-            font-weight: 600;
+            font-size: 13px; font-weight: 600;
             color: var(--text-primary);
-            font-family: 'Plus Jakarta Sans', sans-serif;
-            outline: none;
-            transition: all 0.2s;
+            font-family: inherit;
+            outline: none; transition: border-color .2s, box-shadow .2s;
         }
-        .input-styled:focus {
-            border-color: var(--accent-battery);
-            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15);
-        }
+        .input-styled:focus { border-color: var(--accent-battery); box-shadow: 0 0 0 3px rgba(16,185,129,.15); }
+        .field-stack { display: flex; flex-direction: column; gap: 10px; }
 
         .btn-primary {
-            width: 100%;
-            padding: 12px;
+            padding: 12px 18px;
             border-radius: 12px;
             background: linear-gradient(135deg, var(--accent-battery), var(--accent-grid));
-            color: white;
-            font-size: 12px;
-            font-weight: 800;
-            border: none;
-            cursor: pointer;
-            transition: all 0.2s;
-            font-family: 'Plus Jakarta Sans', sans-serif;
+            color: #fff; font-size: 12px; font-weight: 800;
+            border: none; cursor: pointer;
+            font-family: inherit; transition: opacity .2s, transform .2s;
         }
-        .btn-primary:hover { opacity: 0.9; transform: translateY(-1px); }
-
-        .btn-purple {
-            width: 100%;
-            padding: 12px;
-            border-radius: 12px;
-            background: linear-gradient(135deg, #8b5cf6, #a855f7);
-            color: white;
-            font-size: 12px;
-            font-weight: 800;
-            border: none;
-            cursor: pointer;
-            transition: all 0.2s;
-            font-family: 'Plus Jakarta Sans', sans-serif;
-        }
-
-        /* Toggle switch */
-        .toggle-track {
-            position: relative;
-            width: 44px;
-            height: 24px;
-            border-radius: 12px;
-            cursor: pointer;
-            transition: all 0.3s;
-            flex-shrink: 0;
-        }
-        .toggle-track.on { background: var(--accent-battery); }
-        .toggle-track.off { background: rgba(255,255,255,0.1); border: 1px solid var(--border-card); }
-        .toggle-knob {
-            position: absolute;
-            width: 18px;
-            height: 18px;
-            border-radius: 50%;
-            top: 3px;
-            transition: all 0.3s;
-        }
-        .toggle-track.on .toggle-knob { background: white; margin-left: 23px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); }
-        .toggle-track.off .toggle-knob { background: #4b5563; margin-left: 3px; }
-
-        /* Vyber kanala notifikacie (Oboje/Iba push/Iba email/Ziadne) */
-        .channel-select {
-            background: rgba(255,255,255,0.06);
+        .btn-primary:hover { opacity: .92; transform: translateY(-1px); }
+        .btn-primary:active { transform: none; }
+        .btn-ghost {
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 9px 14px; border-radius: 10px;
+            background: rgba(255,255,255,.04);
             border: 1px solid var(--border-card);
             color: var(--text-primary);
-            font-size: 11px;
-            font-weight: 700;
-            padding: 6px 8px;
-            border-radius: 10px;
-            cursor: pointer;
-            flex-shrink: 0;
-            outline: none;
+            font-size: 11px; font-weight: 800;
+            text-decoration: none; cursor: pointer;
+            font-family: inherit;
+        }
+        .btn-add {
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 8px 13px; border-radius: 10px;
+            background: rgba(16,185,129,.10);
+            border: 1px solid rgba(16,185,129,.3);
+            color: var(--accent-battery);
+            font-size: 10.5px; font-weight: 800;
+            text-decoration: none; white-space: nowrap;
+        }
+
+        /* ucet */
+        .account-card { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+        .avatar-container { position: relative; width: 84px; height: 84px; cursor: pointer; flex-shrink: 0; }
+        .avatar-container:hover .avatar-overlay { opacity: 1; }
+        .avatar-overlay {
+            position: absolute; inset: 0; border-radius: 50%;
+            background: rgba(0,0,0,.6);
+            display: flex; align-items: center; justify-content: center;
+            opacity: 0; transition: opacity .2s;
+        }
+        .avatar-img {
+            width: 84px; height: 84px; border-radius: 50%;
+            object-fit: cover; border: 2px solid var(--accent-battery);
+        }
+        .avatar-letter {
+            width: 84px; height: 84px; border-radius: 50%;
+            background: linear-gradient(135deg, #6366f1, #3b82f6);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 32px; font-weight: 900; color: #fff;
+            border: 2px solid var(--accent-battery);
+        }
+        .account-meta { min-width: 0; flex: 1; }
+        .account-meta h3 { font-size: 17px; font-weight: 900; margin-bottom: 3px; }
+        .account-meta .mail { font-size: 11.5px; color: var(--text-secondary); word-break: break-all; }
+        .account-meta .since { font-size: 9.5px; color: var(--text-muted); margin-top: 5px; }
+
+        /* notifikacie */
+        .notif-item {
+            display: flex; align-items: center; gap: 12px; justify-content: space-between;
+            padding: 13px 15px;
+            background: rgba(255,255,255,.02);
+            border: 1px solid var(--border-card);
+            border-radius: 14px;
+            transition: background .2s;
+        }
+        .notif-item:hover { background: rgba(255,255,255,.04); }
+        .notif-item .txt { min-width: 0; }
+        .notif-item .txt b { display: block; font-size: 12px; font-weight: 700; }
+        .notif-item .txt span { display: block; font-size: 10px; color: var(--text-muted); margin-top: 2px; line-height: 1.5; }
+        .notif-list { display: flex; flex-direction: column; gap: 9px; }
+
+        .channel-select {
+            background: rgba(255,255,255,.06);
+            border: 1px solid var(--border-card);
+            color: var(--text-primary);
+            font-size: 11px; font-weight: 700;
+            padding: 7px 9px; border-radius: 10px;
+            cursor: pointer; flex-shrink: 0; outline: none;
+            font-family: inherit;
         }
         .channel-select option { background: #0f172a; color: #e2e8f0; }
 
-        /* Avatar upload */
-        .avatar-container {
-            position: relative;
-            width: 90px;
-            height: 90px;
-            cursor: pointer;
+        .toggle-track {
+            position: relative; width: 44px; height: 24px;
+            border-radius: 12px; cursor: pointer;
+            transition: all .3s; flex-shrink: 0;
         }
-        .avatar-container:hover .avatar-overlay { opacity: 1; }
-        .avatar-overlay {
-            position: absolute;
-            inset: 0;
-            border-radius: 50%;
-            background: rgba(0,0,0,0.6);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            opacity: 0;
-            transition: opacity 0.2s;
+        .toggle-track.on { background: var(--accent-battery); }
+        .toggle-track.off { background: rgba(255,255,255,.1); border: 1px solid var(--border-card); }
+        .toggle-knob {
+            position: absolute; width: 18px; height: 18px;
+            border-radius: 50%; top: 3px; transition: all .3s;
         }
-        .avatar-img {
-            width: 90px;
-            height: 90px;
-            border-radius: 50%;
-            object-fit: cover;
-            border: 2px solid var(--accent-battery);
-        }
-        .avatar-letter {
-            width: 90px;
-            height: 90px;
-            border-radius: 50%;
-            background: linear-gradient(135deg, #6366f1, #3b82f6);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 34px;
-            font-weight: 900;
-            color: white;
-            border: 2px solid var(--accent-battery);
-        }
+        .toggle-track.on .toggle-knob { background: #fff; margin-left: 23px; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+        .toggle-track.off .toggle-knob { background: #4b5563; margin-left: 3px; }
 
-        /* Notification item */
-        .notif-item {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 14px 16px;
-            background: rgba(255,255,255,0.02);
-            border: 1px solid var(--border-card);
-            border-radius: 14px;
-            transition: background 0.2s;
-        }
-        .notif-item:hover { background: rgba(255,255,255,0.04); }
+        .push-state { font-size: 10.5px; color: var(--text-muted); margin: 0 0 12px; line-height: 1.6; }
+        .btn-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+        .btn-row .btn-primary { flex: 1; min-width: 150px; padding: 10px; }
 
-        /* Device row */
+        /* zariadenia */
         .device-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 14px 16px;
-            background: rgba(255,255,255,0.02);
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            padding: 13px 15px;
+            background: rgba(255,255,255,.02);
             border: 1px solid var(--border-card);
             border-radius: 14px;
-            transition: background 0.2s;
+            transition: background .2s;
         }
-        .device-row:hover { background: rgba(255,255,255,0.04); }
-
-        .pulse-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            display: inline-block;
-        }
+        .device-row:hover { background: rgba(255,255,255,.04); }
+        .pulse-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
         .pulse-dot.online { background: var(--accent-battery); box-shadow: 0 0 10px var(--accent-battery); }
         .pulse-dot.offline { background: var(--accent-warn); }
+        .dev-list { display: flex; flex-direction: column; gap: 9px; }
+        .empty-note { text-align: center; color: var(--text-muted); font-size: 11px; padding: 16px; }
 
+        /* vzhlad */
+        .theme-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+        .theme-grid.four { grid-template-columns: repeat(4, 1fr); }
+        .accent-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+        .accent-dot {
+            height: 42px; border-radius: 12px; cursor: pointer;
+            border: 2px solid transparent; transition: transform .18s, border-color .18s;
+            box-shadow: 0 4px 14px rgba(0,0,0,.25);
+        }
+        .accent-dot:hover { transform: scale(1.06); }
+        @media (max-width: 480px) {
+            .accent-grid { grid-template-columns: repeat(4, 1fr); }
+            .theme-grid.four { grid-template-columns: repeat(2, 1fr); }
+        }
+        .theme-btn {
+            padding: 14px 8px; border-radius: 12px;
+            border: 2px solid var(--border-color);
+            background: transparent;
+            color: var(--text-primary);
+            font-family: inherit; font-size: 11px; font-weight: 800;
+            cursor: pointer; transition: all .2s;
+        }
+        .theme-btn:hover { border-color: rgba(255,255,255,.2); }
+
+        .msg-box { margin-top: 12px; font-size: 11px; font-weight: 700; text-align: center; border-radius: 10px; padding: 10px; }
         .hidden { display: none !important; }
+        .no-motion *, .no-motion *::before, .no-motion *::after { animation: none !important; transition: none !important; }
+
+        /* mobil: sidebar hore ako zalozky */
+        @media (max-width: 900px) {
+            .shell { grid-template-columns: 1fr; padding: 18px 16px 40px; gap: 16px; }
+            .sidebar {
+                position: static;
+                flex-direction: row;
+                overflow-x: auto;
+                padding: 10px;
+                gap: 8px;
+                border-radius: 16px;
+                scrollbar-width: none;
+            }
+            .sidebar::-webkit-scrollbar { display: none; }
+            .side-label, .side-foot, .side-item .badge { display: none; }
+            .side-item {
+                width: auto; white-space: nowrap;
+                padding: 9px 13px; font-size: 11.5px;
+            }
+            .topbar-in { padding: 0 16px; height: 58px; }
+            .page-title, .vline { display: none; }
+            .glass-card { padding: 16px; }
+            .account-card { gap: 14px; }
+        }
+        @media (max-width: 420px) {
+            .avatar-container, .avatar-img, .avatar-letter { width: 64px; height: 64px; }
+            .avatar-letter { font-size: 24px; }
+        }
     </style>
+<script>
+/* ELVO-APPEARANCE-INLINE */
+(function () {
+    'use strict';
+    if (window.ElvoAppearance) return;
+
+    var ACCENTS = {
+        auto:   { name: 'Auto',      color: '',        second: '' },
+        green:  { name: 'Zelená',    color: '#10b981', second: '#3b82f6' },
+        blue:   { name: 'Modrá',     color: '#3b82f6', second: '#06b6d4' },
+        violet: { name: 'Fialová',   color: '#8b5cf6', second: '#6366f1' },
+        amber:  { name: 'Oranžová',  color: '#f59e0b', second: '#f97316' },
+        rose:   { name: 'Ružová',    color: '#f43f5e', second: '#ec4899' },
+        cyan:   { name: 'Tyrkysová', color: '#06b6d4', second: '#22d3ee' }
+    };
+
+    var CSS = [
+        'html.elvo-no-motion *, html.elvo-no-motion *::before, html.elvo-no-motion *::after,',
+        'html.no-motion *, html.no-motion *::before, html.no-motion *::after {',
+        '  animation: none !important; transition: none !important; scroll-behavior: auto !important;',
+        '}',
+        'html.elvo-compact .glass-card, html.elvo-compact .card { padding: 14px !important; }',
+        'html.elvo-compact .device-row, html.elvo-compact .notif-item { padding: 9px 11px !important; }',
+        'html.elvo-compact .pane { gap: 12px !important; }',
+        'html.elvo-compact .metric-card { padding: 10px !important; }',
+        'html.elvo-compact .card-header { margin-bottom: 11px; padding-bottom: 9px; }',
+        'html:not(.elvo-light) { color-scheme: dark; }',
+        'html:not(.elvo-light) ::selection { background: rgba(255,255,255,.22); }',
+        'html:not(.elvo-light) ::-webkit-scrollbar { width: 10px; height: 10px; }',
+        'html:not(.elvo-light) ::-webkit-scrollbar-track { background: transparent; }',
+        'html:not(.elvo-light) ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 10px; }',
+        'html { -webkit-tap-highlight-color: transparent; accent-color: var(--accent-battery, #10b981); }',
+        'html.elvo-contrast { --text-secondary: #e2e8f0; --text-muted: #cbd5e1;',
+        '  --border-card: rgba(255,255,255,.24); --border-color: rgba(255,255,255,.3); }',
+        'html.elvo-contrast .glass-card, html.elvo-contrast .notif-item,',
+        'html.elvo-contrast .device-row, html.elvo-contrast .topbar, html.elvo-contrast .sidebar {',
+        '  border-color: rgba(255,255,255,.24) !important; }',
+        'html.elvo-contrast .hint, html.elvo-contrast .pane-head p, html.elvo-contrast .notif-item .txt span {',
+        '  color: #cbd5e1 !important; }',
+        'html.elvo-glass .glass-card, html.elvo-glass .metric-card, html.elvo-glass .card,',
+        'html.elvo-glass .sidebar, html.elvo-glass .okte-sidebar, html.elvo-glass .header,',
+        'html.elvo-glass .nav-tabs-container {',
+        '  background: rgba(12,18,34,.42) !important;',
+        '  -webkit-backdrop-filter: blur(30px) saturate(160%) !important;',
+        '  backdrop-filter: blur(30px) saturate(160%) !important;',
+        '  border-color: rgba(255,255,255,.18) !important;',
+        '  box-shadow: 0 18px 50px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.10) !important;',
+        '}',
+        'html.elvo-glass .header { background: rgba(8,12,24,.55) !important; }',
+        'html.elvo-light.elvo-glass .glass-card, html.elvo-light.elvo-glass .metric-card,',
+        'html.elvo-light.elvo-glass .card, html.elvo-light.elvo-glass .sidebar,',
+        'html.elvo-light.elvo-glass .okte-sidebar, html.elvo-light.elvo-glass .header,',
+        'html.elvo-light.elvo-glass .nav-tabs-container {',
+        '  background: rgba(255,255,255,.55) !important;',
+        '  border-color: rgba(15,23,42,.12) !important;',
+        '  box-shadow: 0 18px 40px rgba(15,23,42,.12) !important;',
+        '}',
+        'html.elvo-glass-clear .glass-card, html.elvo-glass-clear .metric-card, html.elvo-glass-clear .card,',
+        'html.elvo-glass-clear .sidebar, html.elvo-glass-clear .okte-sidebar, html.elvo-glass-clear .header,',
+        'html.elvo-glass-clear .nav-tabs-container {',
+        '  background: rgba(12,18,34,.26) !important;',
+        '  -webkit-backdrop-filter: saturate(150%) brightness(1.10) !important;',
+        '  backdrop-filter: saturate(150%) brightness(1.10) !important;',
+        '  border-color: rgba(255,255,255,.24) !important;',
+        '  box-shadow: 0 14px 34px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.18) !important;',
+        '}',
+        'html.elvo-glass-clear .header { background: rgba(8,12,24,.42) !important; }',
+        'html.elvo-light.elvo-glass-clear .glass-card, html.elvo-light.elvo-glass-clear .metric-card,',
+        'html.elvo-light.elvo-glass-clear .card, html.elvo-light.elvo-glass-clear .sidebar,',
+        'html.elvo-light.elvo-glass-clear .okte-sidebar, html.elvo-light.elvo-glass-clear .header,',
+        'html.elvo-light.elvo-glass-clear .nav-tabs-container {',
+        '  background: rgba(255,255,255,.42) !important;',
+        '  border-color: rgba(15,23,42,.14) !important;',
+        '}',
+        'html.elvo-glass-clear .bg-fve, html.elvo-glass-clear div[style*="Fotovoltika1"] { transform: scale(1.12); }',
+        'html.elvo-solid .glass-card, html.elvo-solid .sidebar, html.elvo-solid .topbar,',
+        'html.elvo-solid .metric-card, html.elvo-solid .user-dropdown-card {',
+        '  backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }',
+        'html.elvo-solid .glass-card, html.elvo-solid .sidebar { background: #0a1020 !important; }',
+        'html.elvo-underline a { text-decoration: underline !important; text-underline-offset: 2px; }',
+        'html.elvo-light { color-scheme: light;',
+        '  --bg-primary: #eef2f7; --bg-card: rgba(255,255,255,.8); --border-card: rgba(15,23,42,.10);',
+        '  --border-color: rgba(15,23,42,.14); --text-primary: #0f172a; --text-secondary: #475569;',
+        '  --text-muted: #64748b; }',
+        'html.elvo-light body { background-color: #eef2f7; color: #0f172a; }',
+        'html.elvo-light .topbar { background: rgba(255,255,255,.88) !important; border-bottom-color: rgba(15,23,42,.1) !important; }',
+        'html.elvo-light .glass-card { background: rgba(255,255,255,.86) !important; border-color: rgba(15,23,42,.1) !important; box-shadow: 0 12px 32px rgba(15,23,42,.08) !important; }',
+        'html.elvo-light .sidebar { background: rgba(255,255,255,.9) !important; box-shadow: 0 12px 32px rgba(15,23,42,.08) !important; }',
+        'html.elvo-light .input-styled { background: #fff !important; color: #0f172a !important; border-color: rgba(15,23,42,.16) !important; }',
+        'html.elvo-light .channel-select { background: #fff !important; color: #0f172a !important; }',
+        'html.elvo-light .channel-select option { background: #fff; color: #0f172a; }',
+        'html.elvo-light .btn-ghost { background: rgba(15,23,42,.04) !important; color: #0f172a !important; }',
+        'html.elvo-light .notif-item, html.elvo-light .device-row { background: rgba(15,23,42,.03) !important; }',
+        'html.elvo-light .toggle-track.off { background: rgba(15,23,42,.15); }',
+        'html.elvo-light .bg-fve { opacity: .05; }',
+        'html.elvo-light.elvo-solid .glass-card, html.elvo-light.elvo-solid .sidebar, html.elvo-light.elvo-solid .topbar { background: #fff !important; }',
+        'html.elvo-light.elvo-contrast { --text-secondary: #334155; --text-muted: #475569; --border-card: rgba(15,23,42,.28); }',
+        'html.elvo-light .hint, html.elvo-light .pane-head p, html.elvo-light .notif-item .txt span { color: #475569 !important; }',
+        'html.elvo-light.elvo-contrast .hint, html.elvo-light.elvo-contrast .pane-head p,',
+        'html.elvo-light.elvo-contrast .notif-item .txt span { color: #1e293b !important; }',
+        'html.elvo-light .side-item { color: #475569; }',
+        'html.elvo-light .side-item.active { color: #065f46; }'
+    ].join('\n');
+
+    function read(key, fallback) {
+        try {
+            var v = localStorage.getItem(key);
+            return (v === null || v === '') ? fallback : v;
+        } catch (e) { return fallback; }
+    }
+    function write(key, value) {
+        try { localStorage.setItem(key, String(value)); } catch (e) {}
+    }
+    function prefersLight() {
+        try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches); }
+        catch (e) { return false; }
+    }
+
+    function apply() {
+        var html = document.documentElement;
+        if (!html) return;
+
+        var f = parseFloat(read('elvoFontScale', '1'));
+        if (!isFinite(f) || f <= 0) f = 1;
+        html.style.zoom = String(f);
+        html.classList.toggle('elvo-zoomed', f !== 1);
+        html.style.width = '';
+        if (f > 1 && html.scrollWidth > html.clientWidth + 1) {
+            html.style.width = (100 / f) + '%';
+        }
+
+        var theme = read('elvoTheme', 'auto');
+        var light = theme === 'light' || (theme === 'auto' && prefersLight());
+        html.classList.toggle('elvo-light', light);
+        if (document.body) document.body.classList.toggle('light-mode', light);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', light ? '#f0f4f8' : '#02040a');
+
+        var noMotion = read('elvoNoMotion', '0') === '1';
+        html.classList.toggle('elvo-no-motion', noMotion);
+        html.classList.toggle('no-motion', noMotion);
+        html.classList.toggle('elvo-compact', read('elvoCompact', '0') === '1');
+        html.classList.toggle('elvo-contrast', read('elvoContrast', '0') === '1');
+        html.classList.toggle('elvo-solid', read('elvoSolid', '0') === '1');
+        html.classList.toggle('elvo-glass', read('elvoGlass', '0') === '1');
+        html.classList.toggle('elvo-glass-clear', read('elvoGlassClear', '0') === '1');
+        html.classList.toggle('elvo-underline', read('elvoUnderline', '0') === '1');
+
+        var acc = ACCENTS[read('elvoAccent', 'auto')] || ACCENTS.auto;
+        if (!acc.color) {
+            html.style.removeProperty('--accent-battery');
+            html.style.removeProperty('--accent-primary');
+            html.style.removeProperty('--accent');
+            html.style.removeProperty('--accent-grid');
+        } else {
+            html.style.setProperty('--accent-battery', acc.color);
+            html.style.setProperty('--accent-primary', acc.color);
+            html.style.setProperty('--accent', acc.color);
+            html.style.setProperty('--accent-grid', acc.second);
+        }
+    }
+
+    function emit() {
+        try { document.dispatchEvent(new CustomEvent('elvo:appearance')); } catch (e) {}
+    }
+
+    function set(key, value) {
+        write(key, value);
+        if (String(value) === '1' && key === 'elvoGlass') { write('elvoSolid', '0'); write('elvoGlassClear', '0'); }
+        if (String(value) === '1' && key === 'elvoGlassClear') { write('elvoSolid', '0'); write('elvoGlass', '0'); }
+        if (String(value) === '1' && key === 'elvoSolid') { write('elvoGlass', '0'); write('elvoGlassClear', '0'); }
+        apply();
+        emit();
+    }
+
+    function reset() {
+        ['elvoTheme', 'elvoFontScale', 'elvoNoMotion', 'elvoAccent', 'elvoCompact', 'elvoContrast', 'elvoSolid', 'elvoGlass', 'elvoGlassClear', 'elvoUnderline']
+            .forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+        var html = document.documentElement;
+        ['--accent-battery', '--accent-primary', '--accent', '--accent-grid'].forEach(function (v) {
+            html.style.removeProperty(v);
+        });
+        html.style.zoom = '';
+        apply();
+        emit();
+    }
+
+    try {
+        var style = document.createElement('style');
+        style.id = 'elvo-appearance-css';
+        style.textContent = CSS;
+        (document.head || document.documentElement).appendChild(style);
+    } catch (e) {}
+    apply();
+    document.addEventListener('DOMContentLoaded', apply);
+
+    if (window.matchMedia) {
+        try {
+            window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', function () {
+                if (read('elvoTheme', 'auto') === 'auto') apply();
+            });
+        } catch (e) {}
+    }
+    window.addEventListener('storage', function (e) {
+        if (e && e.key && e.key.indexOf('elvo') === 0) apply();
+    });
+
+    window.ElvoAppearance = {
+        apply: apply,
+        set: set,
+        reset: reset,
+        get: read,
+        accents: ACCENTS
+    };
+})();
+</script>
 </head>
 <body>
 
-    <!-- Fotografia FVE v pozadí -->
-    <div style="position:fixed;inset:0;background-image:url('/templates/Fotovoltika1.jpg');background-size:cover;background-position:center;opacity:.12;pointer-events:none;z-index:-1;"></div>
+<div class="bg-fve"></div>
 
-    <!-- NAV -->
-    <nav style="position:sticky;top:0;z-index:100;background:rgba(2,4,10,0.85);backdrop-filter:blur(25px);border-bottom:1px solid var(--border-card);padding:0 24px;">
-        <div style="max-width:1200px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;height:64px;">
-            <div style="display:flex;align-items:center;gap:16px;">
-                <a href="/dashboard" title="ElvoControll" style="display:flex;align-items:center;flex-shrink:0;"><img src="/templates/ElvosolarLogo.png" alt="ElvoControll" style="height:30px;width:auto;border-radius:8px;"></a>
-                <a href="/dashboard" style="display:flex;align-items:center;gap:6px;text-decoration:none;color:var(--text-muted);font-size:12px;font-weight:700;transition:color 0.2s;" onmouseover="this.style.color='var(--text-primary)'" onmouseout="this.style.color='var(--text-muted)'">
-                    <i data-lucide="arrow-left" style="width:16px;height:16px;"></i>
-                    Dashboard
-                </a>
-                <span style="color:var(--text-muted);">|</span>
-                <h1 style="font-size:14px;font-weight:800;color:var(--text-primary);">Môj profil</h1>
-            </div>
-            <a href="/logout" style="display:flex;align-items:center;gap:6px;padding:8px 16px;border-radius:10px;background:rgba(244,63,94,0.08);border:1px solid rgba(244,63,94,0.2);color:var(--accent-warn);font-size:11px;font-weight:800;text-decoration:none;transition:all 0.2s;">
-                <i data-lucide="log-out" style="width:14px;height:14px;"></i>
-                Odhlásiť sa
-            </a>
+<!-- HORNA LISTA -->
+<div class="topbar">
+    <div class="topbar-in">
+        <div class="topbar-left">
+            <a href="/dashboard" title="ElvoControll"><img src="/templates/ElvosolarLogo.png" alt="ElvoControll"></a>
+            <a href="/dashboard" class="backlink"><i data-lucide="arrow-left" style="width:16px;height:16px;"></i> Dashboard</a>
+            <span class="vline">|</span>
+            <h1 class="page-title">Nastavenia</h1>
         </div>
-    </nav>
+        <a href="/logout" class="logout-btn">
+            <i data-lucide="log-out" style="width:14px;height:14px;"></i>
+            Odhlásiť sa
+        </a>
+    </div>
+</div>
 
-    <main style="max-width:1200px;margin:0 auto;padding:32px 24px;">
+<div class="shell">
 
-        <div class="profile-grid">
-
-            <!-- LEFT COLUMN -->
-            <div style="display:flex;flex-direction:column;gap:24px;">
-
-                <!-- Avatar + Profile Info -->
-                <div class="glass-card" style="margin-bottom:0;">
-                    <div style="display:flex;align-items:center;gap:16px;">
-                        <div class="avatar-container" onclick="document.getElementById('avatarInput').click()">
-                            <div id="avatarDisplay" class="avatar-letter">A</div>
-                            <div class="avatar-overlay">
-                                <i data-lucide="camera" style="width:20px;height:20px;color:white;"></i>
-                            </div>
-                            <img id="avatarImg" class="avatar-img hidden" alt="Avatar">
-                        </div>
-                        <input type="file" id="avatarInput" accept="image/*" style="display:none;" onchange="uploadAvatar(event)">
-                        <div>
-                            <h2 style="font-size:16px;font-weight:900;color:var(--text-primary);margin-bottom:2px;" id="profileName">Načítavam...</h2>
-                            <p style="font-size:11px;color:var(--text-secondary);" id="profileEmail">...</p>
-                            <p style="font-size:9px;color:var(--text-muted);margin-top:3px;">Člen od <span id="memberSince" class="font-mono">...</span></p>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Moje zariadenia (left) -->
-                <div class="glass-card" style="margin-bottom:0;">
-                                    <div class="card" style="background:var(--bg-card);border:1px solid var(--border-color);border-radius:20px;padding:20px;margin-bottom:16px;">
-                    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
-                        <i data-lucide="palette" style="width:20px;height:20px;color:#a78bfa;"></i>
-                        <h3 style="font-size:15px;font-weight:800;color:var(--text-primary);letter-spacing:0.5px;">VZHĽAD</h3>
-                    </div>
-                    <p style="font-size:11px;color:var(--text-secondary);margin-bottom:12px;">Automatický režim sa prispôsobí nastaveniu telefónu (svetlý/tmavý systém).</p>
-                    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;" id="themeOptions">
-                        <button type="button" onclick="setElvoTheme('auto')" data-t="auto" style="padding:12px 8px;border-radius:12px;border:2px solid var(--border-color);background:transparent;color:var(--text-primary);font-size:11px;font-weight:800;cursor:pointer;transition:all .2s;">🌗<br>Auto</button>
-                        <button type="button" onclick="setElvoTheme('light')" data-t="light" style="padding:12px 8px;border-radius:12px;border:2px solid var(--border-color);background:transparent;color:var(--text-primary);font-size:11px;font-weight:800;cursor:pointer;transition:all .2s;">☀️<br>Svetlý</button>
-                        <button type="button" onclick="setElvoTheme('dark')" data-t="dark" style="padding:12px 8px;border-radius:12px;border:2px solid var(--border-color);background:transparent;color:var(--text-primary);font-size:11px;font-weight:800;cursor:pointer;transition:all .2s;">🌙<br>Tmavý</button>
-                    </div>
-                </div>
-
-                <div class="card <div class="card-header">
-                        <span class="card-title"><i data-lucide="cpu" style="width:14px;height:14px;color:var(--accent-solar);"></i> Moje zariadenia</span>
-                    </div>
-                    <div id="devicesListLeft" style="display:flex;flex-direction:column;gap:10px;">
-                        <p style="text-align:center;color:var(--text-muted);font-size:11px;padding:16px;">Načítavam...</p>
-                    </div>
-                </div>
-
-                <!-- KANÁLY: Email / Push -->
-                <div class="glass-card" style="margin-bottom:14px;">
-                    <div class="card-header">
-                        <span class="card-title"><i data-lucide="bell-ring" style="width:14px;height:14px;color:#38bdf8;"></i> Spôsob doručenia</span>
-                    </div>
-                    <p style="font-size:10px;color:var(--text-muted);margin:0 0 12px 0;">Vyber, ako ti majú chodiť upozornenia — emailom, notifikáciou do zariadenia, obojím, alebo ničím.</p>
-                    <p id="pushStateInfo" style="font-size:10px;color:var(--text-muted);margin:0 0 10px 0;"></p>
-                    <div style="display:flex;flex-direction:column;gap:10px;">
-                        <div class="notif-item">
-                            <div>
-                                <span style="font-size:12px;font-weight:700;color:var(--text-primary);display:block;">📧 Email</span>
-                                <span style="font-size:10px;color:var(--text-muted);">Upozornenia prídu na tvoj e-mail</span>
-                            </div>
-                            <div class="toggle-track on" id="trackNotifEmail" onclick="toggleNotif(this, 'notifEmail')"><div class="toggle-knob"></div></div>
-                            <input type="checkbox" id="notifEmail" checked style="display:none;">
-                        </div>
-                        <div class="notif-item">
-                            <div>
-                                <span style="font-size:12px;font-weight:700;color:var(--text-primary);display:block;">🔔 Notifikácie do zariadenia (Push)</span>
-                                <span style="font-size:10px;color:var(--text-muted);">Systémové notifikácie — chodia aj keď je appka zatvorená</span>
-                            </div>
-                            <div class="toggle-track off" id="trackNotifPush" onclick="toggleNotif(this, 'notifPush')"><div class="toggle-knob"></div></div>
-                            <input type="checkbox" id="notifPush" style="display:none;">
-                        </div>
-                    </div>
-                    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
-                        <button onclick="testEmailChannel()" class="btn-primary" style="flex:1;min-width:140px;padding:10px;">Otestovať email</button>
-                        <button onclick="testPushChannel()" class="btn-primary" style="flex:1;min-width:140px;padding:10px;">Otestovať notifikáciu</button>
-                    </div>
-                </div>
-
-                <!-- Mesačný report -->
-                <div class="glass-card" style="margin-bottom:0;">
-                    <div class="card-header">
-                        <span class="card-title"><i data-lucide="file-text" style="width:14px;height:14px;color:var(--accent-battery);"></i> Mesačný report</span>
-                    </div>
-                    <p style="font-size:10px;color:var(--text-muted);margin:0 0 12px 0;">
-                        Prehľad výroby za posledný mesiac — otvorí sa ako A4 stránka, ktorú uložíš ako PDF.
-                    </p>
-                    <a href="<?php echo htmlspecialchars($base_path ?? ''); ?>/report" class="btn-primary" style="display:inline-block;text-align:center;text-decoration:none;padding:10px 18px;">Otvoriť report</a>
-                </div>
-
-                <!-- Email notifikácie -->
-                <div class="glass-card" style="margin-bottom:0;">
-                    <div class="card-header">
-                        <span class="card-title"><i data-lucide="mail" style="width:14px;height:14px;color:var(--accent-grid);"></i> Email notifikácie</span>
-                    </div>
-                    <div style="display:flex;flex-direction:column;gap:10px;">
-                        <div class="notif-item">
-                            <div>
-                                <span style="font-size:12px;font-weight:700;color:var(--text-primary);display:block;">Nové zariadenie</span>
-                                <span style="font-size:10px;color:var(--text-muted);">Oznamenie keď sa pridá nové zariadenie</span>
-                            </div>
-                            <select id="chNewDevice" onchange="onChannelChange('notifNewDevice', this.value)" class="channel-select">
-                                <option value="both">Oboje</option><option value="push">Iba push</option><option value="email">Iba email</option><option value="none">Žiadne</option>
-                            </select>
-                            <input type="checkbox" id="notifNewDevice" checked style="display:none;">
-                        </div>
-                        <div class="notif-item">
-                            <div>
-                                <span style="font-size:12px;font-weight:700;color:var(--text-primary);display:block;">Porucha zariadenia</span>
-                                <span style="font-size:10px;color:var(--text-muted);">Upozornenie pri chybe alebo offline stave</span>
-                            </div>
-                            <select id="chError" onchange="onChannelChange('notifError', this.value)" class="channel-select">
-                                <option value="both">Oboje</option><option value="push">Iba push</option><option value="email">Iba email</option><option value="none">Žiadne</option>
-                            </select>
-                            <input type="checkbox" id="notifError" checked style="display:none;">
-                        </div>
-                        <div class="notif-item">
-                            <div>
-                                <span style="font-size:12px;font-weight:700;color:var(--text-primary);display:block;">Denný report</span>
-                                <span style="font-size:10px;color:var(--text-muted);">Súhrn výroby a spotreby za deň</span>
-                            </div>
-                            <select id="chDaily" onchange="onChannelChange('notifDaily', this.value)" class="channel-select">
-                                <option value="both">Oboje</option><option value="push">Iba push</option><option value="email">Iba email</option><option value="none">Žiadne</option>
-                            </select>
-                            <input type="checkbox" id="notifDaily" style="display:none;">
-                        </div>
-                        <div class="notif-item">
-                            <div>
-                                <span style="font-size:12px;font-weight:700;color:var(--text-primary);display:block;">Negatívna cena OKTE</span>
-                                <span style="font-size:10px;color:var(--text-muted);">Upozornenie keď je cena elektriny záporná</span>
-                            </div>
-                            <select id="chNegPrice" onchange="onChannelChange('notifNegPrice', this.value)" class="channel-select">
-                                <option value="both">Oboje</option><option value="push">Iba push</option><option value="email">Iba email</option><option value="none">Žiadne</option>
-                            </select>
-                            <input type="checkbox" id="notifNegPrice" checked style="display:none;">
-                        </div>
-                        <button onclick="saveNotifications()" class="btn-primary" style="margin-top:8px;">Uložiť nastavenia</button>
-                    </div>
-                </div>
-
+    <!-- SIDE MENU -->
+    <aside class="sidebar" aria-label="Kategórie nastavení">
+        <div class="side-label">Nastavenia</div>
+        <button type="button" class="side-item active" data-pane="ucet">
+            <i data-lucide="user"></i> Účet
+        </button>
+        <button type="button" class="side-item" data-pane="notifikacie">
+            <i data-lucide="bell"></i> Notifikácie
+        </button>
+        <button type="button" class="side-item" data-pane="zariadenia">
+            <i data-lucide="cpu"></i> Zariadenia
+        </button>
+        <button type="button" class="side-item" data-pane="vzhlad">
+            <i data-lucide="palette"></i> Vzhľad
+        </button>
+        <button type="button" class="side-item" data-pane="zabezpecenie">
+            <i data-lucide="shield-check"></i> Zabezpečenie
+        </button>
+        <?php if (($_SESSION['role'] ?? '') === 'admin'): ?>
+        <a href="<?php echo htmlspecialchars($base_path ?? ''); ?>/security" class="side-item" style="text-decoration:none;">
+            <i data-lucide="shield-alert"></i> Security
+        </a>
+        <a href="<?php echo htmlspecialchars($base_path ?? ''); ?>/users" class="side-item" style="text-decoration:none;">
+            <i data-lucide="users"></i> Users
+        </a>
+        <?php endif; ?>
+        <button type="button" class="side-item" data-pane="report">
+            <i data-lucide="file-text"></i> Report
+        </button>
+        <div class="side-foot">
+            <div class="mini-ava"><span id="miniAvatar">A</span></div>
+            <div class="who">
+                <b id="miniName">Načítavam...</b>
+                <span id="miniEmail">...</span>
             </div>
-
-            <!-- RIGHT COLUMN -->
-            <div style="display:flex;flex-direction:column;gap:24px;">
-
-                <!-- Nastavenie + Pridať zariadenie -->
-                <div class="glass-card" style="margin-bottom:0;">
-                    <div class="card-header">
-                        <span class="card-title"><i data-lucide="settings" style="width:14px;height:14px;color:var(--accent-battery);"></i> Nastavenie</span>
-                        <a href="/setup" style="display:flex;align-items:center;gap:4px;padding:6px 12px;border-radius:8px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);color:var(--accent-battery);font-size:10px;font-weight:800;text-decoration:none;transition:all 0.2s;">
-                            <i data-lucide="plus" style="width:12px;height:12px;"></i> Pridať zariadenie
-                        </a>
-                    </div>
-                    <div id="devicesListRight" style="display:flex;flex-direction:column;gap:10px;">
-                        <p style="text-align:center;color:var(--text-muted);font-size:11px;padding:16px;">Načítavam...</p>
-                    </div>
-                </div>
-
-                <!-- Zmena hesla -->
-                <div class="glass-card" style="margin-bottom:0;">
-                    <div class="card-header">
-                        <span class="card-title"><i data-lucide="lock" style="width:14px;height:14px;color:var(--accent-battery);"></i> Zmena hesla</span>
-                    </div>
-                    <div style="display:flex;flex-direction:column;gap:12px;">
-                        <input type="password" id="currentPassword" placeholder="Aktuálne heslo" class="input-styled">
-                        <input type="password" id="newPassword" placeholder="Nové heslo (min. 6 znakov)" class="input-styled">
-                        <input type="password" id="confirmPassword" placeholder="Zopakujte nové heslo" class="input-styled">
-                        <button onclick="changePassword()" class="btn-primary">Zmeniť heslo</button>
-                    </div>
-                    <div id="passwordMsg" class="hidden" style="margin-top:12px;font-size:11px;font-weight:700;text-align:center;border-radius:10px;padding:10px;"></div>
-                </div>
-
-            </div>
-
         </div>
+    </aside>
 
-    </main>
+    <!-- OBSAH -->
+    <div class="panes">
 
-    <script>
-        let userProfile = {};
+        <!-- ================= UCET ================= -->
+        <section class="pane active" id="pane-ucet">
+            <div class="pane-head">
+                <div>
+                    <h2>Účet</h2>
+                    <p>Vaše údaje a rýchly prehľad zariadení.</p>
+                </div>
+            </div>
 
-        // Bezpecny JSON fetch — ak server vrati HTML (gate/warning), jasna hlaska
-        // silent=true => ZIADNY banner (pozadie: load notifications, push reg) — chyby len do konzoly.
-        // Banner (vrcko) sa zobrazuje IBA pri akciach, ktore spusti user (uloz, test).
-        async function safeJson(url, opts, silent) {
-            let res;
-            try {
-                res = await fetch(url, opts || { credentials: 'same-origin' });
-            } catch (netErr) {
-                if (!silent) console.log('[API] Ziadne spojenie:', url);
-                return { status: 'error', message: 'Žiadne spojenie so serverom. Skontroluj internet.' };
+            <div class="glass-card">
+                <div class="account-card">
+                    <div class="avatar-container" onclick="document.getElementById('avatarInput').click()">
+                        <div id="avatarDisplay" class="avatar-letter">A</div>
+                        <div class="avatar-overlay">
+                            <i data-lucide="camera" style="width:20px;height:20px;color:#fff;"></i>
+                        </div>
+                        <img id="avatarImg" class="avatar-img hidden" alt="Avatar">
+                    </div>
+                    <input type="file" id="avatarInput" accept="image/*" style="display:none;" onchange="uploadAvatar(event)">
+                    <div class="account-meta">
+                        <h3 id="profileName">Načítavam...</h3>
+                        <p class="mail" id="profileEmail">...</p>
+                        <p class="since">Člen od <span id="memberSince" class="font-mono">...</span></p>
+                    </div>
+                    <a href="/setup" class="btn-add"><i data-lucide="plus" style="width:12px;height:12px;"></i> Pridať zariadenie</a>
+                </div>
+            </div>
+
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="mail" style="width:14px;height:14px;color:var(--accent-grid);"></i> Kontaktný e-mail</span>
+                </div>
+                <p class="hint" style="margin-bottom:12px;">Na tento e-mail chodia upozornenia, overovacie kódy a reporty. Novú adresu potvrdíte kódom, ktorý príde na ňu.</p>
+                <div class="field-stack">
+                    <input type="email" id="newEmail" class="input-styled" placeholder="Nový e-mail" autocomplete="email">
+                    <input type="password" id="emailPassword" class="input-styled" placeholder="Aktuálne heslo" autocomplete="current-password">
+                    <button type="button" class="btn-primary" onclick="requestEmailChange()">Poslať kód na nový e-mail</button>
+                </div>
+                <div id="emailCodeBox" class="field-stack hidden" style="margin-top:12px;">
+                    <p class="hint" id="emailCodeInfo"></p>
+                    <input type="text" id="emailCode" class="input-styled font-mono" placeholder="6-miestny kód" inputmode="numeric" maxlength="6">
+                    <button type="button" class="btn-primary" onclick="confirmEmailChange()">Potvrdiť nový e-mail</button>
+                </div>
+                <div id="emailMsg" class="msg-box hidden"></div>
+            </div>
+
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="shield-check" style="width:14px;height:14px;color:var(--accent-solar);"></i> Vek a pravidlá</span>
+                </div>
+                <p class="hint">Aplikáciu môžu používať len osoby, ktoré dovŕšili <strong style="color:#cbd5e1;">18 rokov</strong>. Pri registrácii to potvrdzujete. Podrobnosti sú v dokumente <a href="/templates/ochrana-osobnych-udajov.pdf" target="_blank" style="color:#7dd3fc;">Ochrana osobných údajov</a>.</p>
+            </div>
+        </section>
+
+        <!-- ================= NOTIFIKACIE ================= -->
+        <section class="pane" id="pane-notifikacie">
+            <div class="pane-head">
+                <div>
+                    <h2>Notifikácie</h2>
+                    <p>Vyberte, ako a kedy vás budeme upozorňovať.</p>
+                </div>
+            </div>
+
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="bell-ring" style="width:14px;height:14px;color:#38bdf8;"></i> Spôsob doručenia</span>
+                </div>
+                <p class="push-state" id="pushStateInfo"></p>
+                <div class="notif-list">
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>📧 E-mail</b>
+                            <span>Upozornenia prídu na váš e-mail</span>
+                        </div>
+                        <div class="toggle-track on" id="trackNotifEmail" onclick="toggleNotif(this, 'notifEmail')"><div class="toggle-knob"></div></div>
+                        <input type="checkbox" id="notifEmail" checked style="display:none;">
+                    </div>
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>🔔 Push do zariadenia</b>
+                            <span>Systémová notifikácia — príde aj keď je appka zatvorená</span>
+                        </div>
+                        <div class="toggle-track off" id="trackNotifPush" onclick="toggleNotif(this, 'notifPush')"><div class="toggle-knob"></div></div>
+                        <input type="checkbox" id="notifPush" style="display:none;">
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button type="button" class="btn-primary" onclick="testEmailChannel()">Otestovať e-mail</button>
+                    <button type="button" class="btn-primary" onclick="testPushChannel()">Otestovať notifikáciu</button>
+                </div>
+            </div>
+
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="sliders-horizontal" style="width:14px;height:14px;color:var(--accent-solar);"></i> Ktoré upozornenia chcete</span>
+                </div>
+                <div class="notif-list">
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>Porucha zariadenia</b>
+                            <span>Chyba, výpadok alebo offline stav</span>
+                        </div>
+                        <select id="chError" onchange="onChannelChange('notifError', this.value)" class="channel-select" aria-label="Kanál pre poruchu zariadenia">
+                            <option value="both">Oboje</option><option value="push">Iba push</option><option value="email">Iba e-mail</option><option value="none">Žiadne</option>
+                        </select>
+                        <input type="checkbox" id="notifError" checked style="display:none;">
+                    </div>
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>Nové zariadenie</b>
+                            <span>Oznamenie keď sa pridá nové zariadenie</span>
+                        </div>
+                        <select id="chNewDevice" onchange="onChannelChange('notifNewDevice', this.value)" class="channel-select" aria-label="Kanál pre nové zariadenie">
+                            <option value="both">Oboje</option><option value="push">Iba push</option><option value="email">Iba e-mail</option><option value="none">Žiadne</option>
+                        </select>
+                        <input type="checkbox" id="notifNewDevice" checked style="display:none;">
+                    </div>
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>Denný report</b>
+                            <span>Súhrn výroby a spotreby za deň</span>
+                        </div>
+                        <select id="chDaily" onchange="onChannelChange('notifDaily', this.value)" class="channel-select" aria-label="Kanál pre denný report">
+                            <option value="both">Oboje</option><option value="push">Iba push</option><option value="email">Iba e-mail</option><option value="none">Žiadne</option>
+                        </select>
+                        <input type="checkbox" id="notifDaily" style="display:none;">
+                    </div>
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>Negatívna cena OKTE</b>
+                            <span>Upozornenie keď je cena elektriny záporná</span>
+                        </div>
+                        <select id="chNegPrice" onchange="onChannelChange('notifNegPrice', this.value)" class="channel-select" aria-label="Kanál pre negatívnu cenu">
+                            <option value="both">Oboje</option><option value="push">Iba push</option><option value="email">Iba e-mail</option><option value="none">Žiadne</option>
+                        </select>
+                        <input type="checkbox" id="notifNegPrice" checked style="display:none;">
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button type="button" class="btn-primary" onclick="saveNotifications()">Uložiť nastavenia</button>
+                </div>
+            </div>
+
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="info" style="width:14px;height:14px;color:var(--text-muted);"></i> Odhlásenie z e-mailov</span>
+                </div>
+                <p class="hint">Každý e-mail o poruche alebo novom zariadení má na konci odkaz <strong style="color:#cbd5e1;">„Odhlásiť odber“</strong>. Jeden klik vypne tieto e-maily — bez prihlásenia. Späť ich zapnete tu v nastaveniach.</p>
+            </div>
+        </section>
+
+        <!-- ================= ZARIADENIA ================= -->
+        <section class="pane" id="pane-zariadenia">
+            <div class="pane-head">
+                <div>
+                    <h2>Zariadenia</h2>
+                    <p>Prehľad zariadení na vašom účte.</p>
+                </div>
+                <a href="/setup" class="btn-add"><i data-lucide="plus" style="width:12px;height:12px;"></i> Pridať zariadenie</a>
+            </div>
+            <div class="glass-card">
+                <div class="dev-list" id="devicesListLeft">
+                    <p class="empty-note">Načítavam...</p>
+                </div>
+            </div>
+            <div class="glass-card" id="ledSettingsCard">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="lightbulb" style="width:14px;height:14px;color:#fbbf24;"></i> LED pásek zariadenia</span>
+                </div>
+                <p class="hint" style="margin-bottom:12px;">Nastav jas LED pásku, baterku a informačnú LED. Príkaz sa pošle do CM5 do 5 s.</p>
+                <div class="field-stack">
+                    <select id="ledDeviceSelect" class="input-styled" onchange="loadProfileLedState()"></select>
+                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:var(--text-secondary);margin-top:4px;">
+                        <span>Jas LED pásku</span>
+                        <span id="profileLedBrightnessVal" class="font-mono" style="color:#fbbf24;">100 %</span>
+                    </div>
+                    <input id="profileLedBrightness" type="range" min="5" max="100" step="5" value="100" oninput="onProfileLedBrightness(this.value)" style="width:100%;accent-color:#fbbf24;cursor:pointer;">
+                    <div class="notif-item" style="margin-top:4px;">
+                        <div class="txt">
+                            <b>LED informácia</b>
+                            <span>Modrá = SmartLogger, zelená = aplikácia</span>
+                        </div>
+                        <div class="toggle-track on" id="trackLedInfo" onclick="toggleProfileLedInfo()"><div class="toggle-knob"></div></div>
+                    </div>
+                    <div class="btn-row">
+                        <button type="button" class="btn-primary" id="profileLedTorchBtn" onclick="toggleProfileLedTorch()">Zapnúť baterku</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= VZHLAD ================= -->
+        <section class="pane" id="pane-vzhlad">
+            <div class="pane-head">
+                <div>
+                    <h2>Vzhľad</h2>
+                    <p>Všetky voľby sa uložia a platia v celej aplikácii — aj na dashboarde.</p>
+                </div>
+            </div>
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="palette" style="width:14px;height:14px;color:#a78bfa;"></i> Téma</span>
+                </div>
+                <p class="hint" style="margin-bottom:12px;">Automatický režim sa prispôsobí nastaveniu telefónu (svetlý alebo tmavý systém).</p>
+                <div class="theme-grid" id="themeOptions">
+                    <button type="button" class="theme-btn" onclick="setElvoTheme('auto')" data-t="auto">🌗<br>Auto</button>
+                    <button type="button" class="theme-btn" onclick="setElvoTheme('light')" data-t="light">☀️<br>Svetlý</button>
+                    <button type="button" class="theme-btn" onclick="setElvoTheme('dark')" data-t="dark">🌙<br>Tmavý</button>
+                </div>
+            </div>
+
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="droplet" style="width:14px;height:14px;color:#22d3ee;"></i> Farba zvýraznenia</span>
+                </div>
+                <p class="hint" style="margin-bottom:12px;">Farba tlačidiel, ikon a grafov. Uloží sa pre celú aplikáciu.</p>
+                <div class="accent-grid" id="accentOptions">
+                    <button type="button" class="accent-dot" data-a="auto" title="Auto (pôvodné farby)" aria-label="Auto" style="background:linear-gradient(135deg,#10b981,#3b82f6,#8b5cf6)" onclick="setElvoAccent('auto')"></button>
+                    <button type="button" class="accent-dot" data-a="green" title="Zelená" aria-label="Zelená" style="background:#10b981" onclick="setElvoAccent('green')"></button>
+                    <button type="button" class="accent-dot" data-a="blue" title="Modrá" aria-label="Modrá" style="background:#3b82f6" onclick="setElvoAccent('blue')"></button>
+                    <button type="button" class="accent-dot" data-a="violet" title="Fialová" aria-label="Fialová" style="background:#8b5cf6" onclick="setElvoAccent('violet')"></button>
+                    <button type="button" class="accent-dot" data-a="amber" title="Oranžová" aria-label="Oranžová" style="background:#f59e0b" onclick="setElvoAccent('amber')"></button>
+                    <button type="button" class="accent-dot" data-a="rose" title="Ružová" aria-label="Ružová" style="background:#f43f5e" onclick="setElvoAccent('rose')"></button>
+                    <button type="button" class="accent-dot" data-a="cyan" title="Tyrkysová" aria-label="Tyrkysová" style="background:#06b6d4" onclick="setElvoAccent('cyan')"></button>
+                </div>
+            </div>
+
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="type" style="width:14px;height:14px;color:#38bdf8;"></i> Veľkosť písma</span>
+                </div>
+                <p class="hint" style="margin-bottom:12px;">Zmení veľkosť textu v celej aplikácii. Voľba sa uloží v tomto zariadení.</p>
+                <div class="theme-grid four" id="fontOptions">
+                    <button type="button" class="theme-btn" onclick="setElvoFont(0.9)" data-f="0.9">A−<br>Menšia</button>
+                    <button type="button" class="theme-btn" onclick="setElvoFont(1)" data-f="1">A<br>Normálna</button>
+                    <button type="button" class="theme-btn" onclick="setElvoFont(1.1)" data-f="1.1">A+<br>Väčšia</button>
+                    <button type="button" class="theme-btn" onclick="setElvoFont(1.2)" data-f="1.2">A++<br>Najväčšia</button>
+                </div>
+            </div>
+
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="sliders-horizontal" style="width:14px;height:14px;color:#34d399;"></i> Ďalšie možnosti</span>
+                </div>
+                <div class="notif-list">
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>Kompaktné zobrazenie</b>
+                            <span>Menšie okraje — viac informácií na obrazovke</span>
+                        </div>
+                        <div class="toggle-track off" id="trackCompact" onclick="toggleElvoPref('elvoCompact', this)"><div class="toggle-knob"></div></div>
+                    </div>
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>Vysoký kontrast</b>
+                            <span>Výraznejší text a okraje</span>
+                        </div>
+                        <div class="toggle-track off" id="trackContrast" onclick="toggleElvoPref('elvoContrast', this)"><div class="toggle-knob"></div></div>
+                    </div>
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>Sklenený efekt</b>
+                            <span>Priehľadné karty s rozostrením pozadia</span>
+                        </div>
+                        <div class="toggle-track off" id="trackGlass" onclick="toggleElvoPref('elvoGlass', this)"><div class="toggle-knob"></div></div>
+                    </div>
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>Číre sklo</b>
+                            <span>Bez rozostrenia — pozadie zostane ostré a jemne zväčšené</span>
+                        </div>
+                        <div class="toggle-track off" id="trackGlassClear" onclick="toggleElvoPref('elvoGlassClear', this)"><div class="toggle-knob"></div></div>
+                    </div>
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>Menej priehľadnosti</b>
+                            <span>Pevné pozadie kariet bez rozostrenia</span>
+                        </div>
+                        <div class="toggle-track off" id="trackSolid" onclick="toggleElvoPref('elvoSolid', this)"><div class="toggle-knob"></div></div>
+                    </div>
+                    <div class="notif-item">
+                        <div class="txt">
+                            <b>Podčiarknuté odkazy</b>
+                            <span>Lepšie vidieť, čo sa dá otvoriť</span>
+                        </div>
+                        <div class="toggle-track off" id="trackUnderline" onclick="toggleElvoPref('elvoUnderline', this)"><div class="toggle-knob"></div></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="move" style="width:14px;height:14px;color:#a78bfa;"></i> Animácie</span>
+                </div>
+                <div class="notif-item">
+                    <div class="txt">
+                        <b>Menej animácií</b>
+                        <span>Vypne prechody a pohyb na stránke</span>
+                    </div>
+                    <div class="toggle-track off" id="trackNoMotion" onclick="toggleNoMotion(this)"><div class="toggle-knob"></div></div>
+                </div>
+            </div>
+
+            <div class="glass-card">
+                <div class="btn-row">
+                    <button type="button" class="btn-primary" style="background:rgba(255,255,255,.06);border:1px solid var(--border-color);" onclick="resetAppearance()">Obnoviť pôvodný vzhľad</button>
+                </div>
+                <p class="hint" style="margin-top:10px;">Vzhľad sa ukladá v tomto zariadení. Po prihlásení na inom zariadení si ho nastavíte znova.</p>
+            </div>
+        </section>
+
+        <!-- ================= ZABEZPECENIE ================= -->
+        <section class="pane" id="pane-zabezpecenie">
+            <div class="pane-head">
+                <div>
+                    <h2>Zabezpečenie</h2>
+                    <p>Zmena hesla a bezpečné ukončenie relácie.</p>
+                </div>
+            </div>
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="lock" style="width:14px;height:14px;color:var(--accent-battery);"></i> Zmena hesla</span>
+                </div>
+                <div class="field-stack">
+                    <input type="password" id="currentPassword" placeholder="Aktuálne heslo" class="input-styled" autocomplete="current-password">
+                    <input type="password" id="newPassword" placeholder="Nové heslo (min. 10 znakov, veľké+malé+číslo+znak)" class="input-styled" autocomplete="new-password">
+                    <input type="password" id="confirmPassword" placeholder="Zopakujte nové heslo" class="input-styled" autocomplete="new-password">
+                    <button type="button" class="btn-primary" onclick="changePassword()">Zmeniť heslo</button>
+                </div>
+                <div id="passwordMsg" class="msg-box hidden"></div>
+            </div>
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="log-out" style="width:14px;height:14px;color:var(--accent-warn);"></i> Relácia</span>
+                </div>
+                <p class="hint">Ak odídete z tohto zariadenia, odhláste sa. Pri novom prihlásení príde na e-mail overovací kód.</p>
+                <div class="btn-row">
+                    <a href="/logout" class="btn-primary" style="text-align:center;text-decoration:none;background:rgba(244,63,94,.14);border:1px solid rgba(244,63,94,.35);color:#fda4af;">Odhlásiť sa</a>
+                </div>
+            </div>
+            <div class="glass-card" style="border-color:rgba(244,63,94,.28);">
+                <div class="card-header">
+                    <span class="card-title" style="color:#fda4af;"><i data-lucide="trash-2" style="width:14px;height:14px;"></i> Zrušiť účet</span>
+                </div>
+                <p class="hint" style="margin-bottom:12px;">Účet a všetky jeho zariadenia sa natrvalo odstránia. Tento krok sa nedá vrátiť.</p>
+                <div class="field-stack">
+                    <input type="password" id="deletePassword" class="input-styled" placeholder="Aktuálne heslo" autocomplete="current-password">
+                    <input type="text" id="deleteConfirm" class="input-styled" placeholder="Napíšte ZMAZAŤ" autocomplete="off">
+                    <button type="button" class="btn-primary" style="background:linear-gradient(135deg,#f43f5e,#be123c);" onclick="deleteAccount()">Zrušiť účet natrvalo</button>
+                </div>
+                <div id="deleteMsg" class="msg-box hidden"></div>
+                <p class="hint" style="margin-top:12px;">Postup na webe (bez prihlásenia v appke): <a href="/zmazat-ucet" target="_blank" style="color:#7dd3fc;">zmazanie účtu</a></p>
+            </div>
+        </section>
+
+        <!-- ================= REPORT ================= -->
+        <section class="pane" id="pane-report">
+            <div class="pane-head">
+                <div>
+                    <h2>Report</h2>
+                    <p>Prehľad výroby za posledný mesiac.</p>
+                </div>
+            </div>
+            <div class="glass-card">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="file-text" style="width:14px;height:14px;color:var(--accent-battery);"></i> Mesačný report</span>
+                </div>
+                <p class="hint" style="margin-bottom:14px;">Otvorí sa ako A4 stránka, ktorú uložíte ako PDF.</p>
+                <a href="<?php echo htmlspecialchars($base_path ?? ''); ?>/report" class="btn-primary" style="display:inline-block;text-decoration:none;">Otvoriť report</a>
+            </div>
+        </section>
+
+    </div>
+</div>
+
+<script>
+    /* ---------- KATEGORIE (side menu) ---------- */
+    var PANES = ['ucet', 'notifikacie', 'zariadenia', 'vzhlad', 'zabezpecenie', 'report'];
+    function showPane(name, keepHash) {
+        if (PANES.indexOf(name) === -1) name = 'ucet';
+        PANES.forEach(function (p) {
+            var pane = document.getElementById('pane-' + p);
+            if (pane) pane.classList.toggle('active', p === name);
+        });
+        document.querySelectorAll('.side-item').forEach(function (btn) {
+            btn.classList.toggle('active', btn.getAttribute('data-pane') === name);
+        });
+        if (keepHash !== true) {
+            try { history.replaceState(null, '', '#' + name); } catch (e) {}
+        }
+        if (window.lucide) lucide.createIcons();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    document.querySelectorAll('.side-item').forEach(function (btn) {
+        btn.addEventListener('click', function () { showPane(btn.getAttribute('data-pane')); });
+    });
+    var startPane = (location.hash || '').replace('#', '').toLowerCase();
+    if (startPane === 'nastavenia' || startPane === '') startPane = 'ucet';
+    showPane(PANES.indexOf(startPane) !== -1 ? startPane : 'ucet', true);
+
+    /* ---------- POMOCNE ---------- */
+    let userProfile = {};
+
+    async function safeJson(url, opts, silent) {
+        let res;
+        try {
+            res = await fetch(url, opts || { credentials: 'same-origin' });
+        } catch (netErr) {
+            if (!silent) console.log('[API] Ziadne spojenie:', url);
+            return { status: 'error', message: 'Žiadne spojenie so serverom. Skontroluj internet.' };
+        }
+        const text = await res.text();
+        try {
+            const data = JSON.parse(text);
+            if (data.gate === true || (res.status === 401 && url.indexOf('/api/push/vapid') === -1)) {
+                return { status: 'error', expired: true, message: 'Relácia vypršala. Prihlás sa znova.' };
             }
-            const text = await res.text();
-            try {
-                const data = JSON.parse(text);
-                // Gate 401 (relacia vyprsala) -> hned na login, ziadne visiace chyby
-                if (data.gate === true || (res.status === 401 && url.indexOf('/api/push/vapid') === -1)) {
-                    return { status: 'error', expired: true, message: 'Relácia vypršala. Prihlás sa znova.' };
-                }
-                return data;
-            } catch (e) {
-                // ZIADNY banner — len konzola (telefon so starym SW dostane HTML;
-                // po SW update sa to samo opravi, banner by len zbytocne rusil)
-                console.log('[API] Neočakávaná odpoveď (HTML?) z', url);
-                return { status: 'error', message: 'Neočakávaná odpoveď servera. Obnov stránku (F5).' };
-            }
+            return data;
+        } catch (e) {
+            console.log('[API] Neočakávaná odpoveď (HTML?) z', url);
+            return { status: 'error', message: 'Neočakávaná odpoveď servera. Obnov stránku (F5).' };
         }
+    }
 
-        // VRTKO: informativny banner dole (zeleny=OK / modry=info / cerveny=chyba)
-        function showVrcko(message, type, ms) {
-            type = type || 'info';
-            const old = document.getElementById('elvoVrcko');
-            if (old) old.remove();
-            const colors = { ok: ['#10b981', '✅'], info: ['#3b82f6', 'ℹ️'], error: ['#f43f5e', '🚨'] };
-            const [bg, icon] = colors[type] || colors.info;
-            const v = document.createElement('div');
-            v.id = 'elvoVrcko';
-            v.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:99999;' +
-                'display:flex;align-items:center;gap:10px;padding:14px 22px;border-radius:14px;' +
-                'background:' + bg + ';color:#fff;font-size:12.5px;font-weight:800;max-width:90vw;' +
-                'box-shadow:0 12px 40px rgba(0,0,0,0.4);animation:vrckoIn .3s ease;';
-            v.innerHTML = '<span style="font-size:16px;">' + icon + '</span><span>' + message + '</span>';
-            document.body.appendChild(v);
-            const life = (typeof ms === 'number') ? ms : (type === 'error' ? 5000 : 3000);
-            setTimeout(() => { v.style.transition = 'opacity .4s'; v.style.opacity = '0'; setTimeout(() => v.remove(), 400); }, life);
-        }
-        const st = document.createElement('style');
-        st.textContent = '@keyframes vrckoIn{from{opacity:0;transform:translateX(-50%) translateY(20px);}to{opacity:1;transform:translateX(-50%) translateY(0);}}';
-        document.head.appendChild(st);
+    function escP(v) {
+        return String(v === null || v === undefined ? '' : v)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
 
-        // Push registracia aj na profile — subscription sa ulozi hned — TICHO (ziadne bannery)
-        async function registerPushOnProfile() {
-            try {
-                if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-                const reg = await navigator.serviceWorker.register('/sw.js');
-                await navigator.serviceWorker.ready;
-                const vk = await safeJson('/api/push/vapid', null, true);
-                if (!vk.pub) return;
-                let sub = await reg.pushManager.getSubscription();
-                if (!sub) {
-                    // OPRAVA: subscribe bez kliku Chrome zamietne (permission denied) — len ak uz granted
-                    if ('Notification' in window && Notification.permission !== 'granted') {
-                        console.log('[PUSH] profile: cakam na povolenie (klik pouzivatela)');
-                        return;
-                    }
-                    const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-                    let key = vk.pub; while (key.length % 4) key += '=';
-                    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(key).buffer });
-                }
-                await safeJson('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub.toJSON()) }, true);
-                localStorage.setItem('elvo_push_endpoint', sub.endpoint);
-                console.log('[PUSH] subscribed (profile)');
-            } catch (e) { console.log('[PUSH] profile err:', e.message); }
-        }
+    function showVrcko(message, type, ms) {
+        type = type || 'info';
+        const old = document.getElementById('elvoVrcko');
+        if (old) old.remove();
+        const colors = { ok: ['#10b981', '✅'], info: ['#3b82f6', 'ℹ️'], error: ['#f43f5e', '🚨'] };
+        const [bg, icon] = colors[type] || colors.info;
+        const v = document.createElement('div');
+        v.id = 'elvoVrcko';
+        v.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:99999;' +
+            'display:flex;align-items:center;gap:10px;padding:14px 22px;border-radius:14px;' +
+            'background:' + bg + ';color:#fff;font-size:12.5px;font-weight:800;max-width:90vw;' +
+            'box-shadow:0 12px 40px rgba(0,0,0,0.4);animation:vrckoIn .3s ease;';
+        v.innerHTML = '<span style="font-size:16px;">' + icon + '</span><span></span>';
+        v.lastElementChild.textContent = String(message === null || message === undefined ? '' : message);
+        document.body.appendChild(v);
+        const life = (typeof ms === 'number') ? ms : (type === 'error' ? 5000 : 3000);
+        setTimeout(() => { v.style.transition = 'opacity .4s'; v.style.opacity = '0'; setTimeout(() => v.remove(), 400); }, life);
+    }
+    const st = document.createElement('style');
+    st.textContent = '@keyframes vrckoIn{from{opacity:0;transform:translateX(-50%) translateY(20px);}to{opacity:1;transform:translateX(-50%) translateY(0);}}';
+    document.head.appendChild(st);
 
-        // Nahraj ulozene notifikacne nastavenia (vratane kanalov) — TICHO, ziadne bannery
-        async function loadUserNotifications() {
-            try {
-                const d = await safeJson('/api/user/notifications', null, true);
-                if (d.status === 'success') {
-                    const n = d.notifications;
-                    const map = { notifNewDevice: 'new_device', notifError: 'error', notifDaily: 'daily_report', notifNegPrice: 'negative_price', notifEmail: 'notif_email', notifPush: 'notif_push' };
-                    for (const [cbId, key] of Object.entries(map)) {
-                        const cb = document.getElementById(cbId);
-                        if (!cb) continue;
-                        cb.checked = !!n[key];
-                        const tr = document.getElementById('track' + cbId.replace('notif', 'Notif'));
-                        if (tr) tr.className = 'toggle-track ' + (cb.checked ? 'on' : 'off');
-                    }
-                    // Push toggle musi ukazovat REALNY stav tohto zariadenia, nie ulozenu preferenciu
-                    await reflectPushState();
-                    // Kanaly (select): zmeni aj viditelnost toggle-track podla kanala
-                    const chMap = { chNewDevice: 'new_device_channel', chError: 'error_channel', chDaily: 'daily_report_channel', chNegPrice: 'negative_price_channel' };
-                    for (const [selId, key] of Object.entries(chMap)) {
-                        const sel = document.getElementById(selId);
-                        if (sel) sel.value = n[key] || 'both';
-                    }
-                    syncChannelToggles();
-                }
-            } catch (e) { /* defaulty */ }
-        }
-
-        // Zmena kanala -> synchronizuj toggle (on = both/push/email, off = none)
-        function onChannelChange(checkboxId, val) {
-            const cb = document.getElementById(checkboxId);
-            cb.checked = (val !== 'none');
-            // najdi toggle-track v tom istom notif-item a prefarbi
-            const item = cb.closest('.notif-item');
-            const tr = item && item.querySelector('.toggle-track');
-            if (tr) tr.className = 'toggle-track ' + (cb.checked ? 'on' : 'off');
-        }
-
-        // Pri nacitani: podla kanala nastav checkbox + farbu toggle (toggle uz nie je klikaci pre typy s kanalom)
-        function syncChannelToggles() {
-            const pairs = [['notifNewDevice', 'chNewDevice'], ['notifError', 'chError'], ['notifDaily', 'chDaily'], ['notifNegPrice', 'chNegPrice']];
-            for (const [cbId, selId] of pairs) {
-                const sel = document.getElementById(selId);
-                const cb = document.getElementById(cbId);
-                if (!sel || !cb) continue;
-                cb.checked = (sel.value !== 'none');
-                const item = cb.closest('.notif-item');
-                const tr = item && item.querySelector('.toggle-track');
-                if (tr) tr.className = 'toggle-track ' + (cb.checked ? 'on' : 'off');
-            }
-        }
-
-        // Test email kanalu
-        async function testEmailChannel() {
-            showVrcko('Odosielam test email...', 'info');
-            try {
-                const d = await safeJson('/api/user/test-email', { method: 'POST', credentials: 'same-origin' });
-                showVrcko(d.status === 'success' ? 'Test email odoslaný — skontroluj schránku' : (d.message || 'Email sa nepodarilo odoslať'), d.status === 'success' ? 'ok' : 'error');
-            } catch (e) { showToast('Chyba: ' + e.message, true); }
-        }
-
-        // Test push kanalu — najprv overi ze toto zariadenie JE prihlasene, inak neklame
-        async function testPushChannel() {
-            try {
-                let myEndpoint = null;
-                try {
-                    const reg = await navigator.serviceWorker.getRegistration();
-                    const sub = reg && await reg.pushManager.getSubscription();
-                    if (sub) myEndpoint = sub.endpoint;
-                } catch (e) {}
-                if (!myEndpoint) {
-                    showVrcko('Toto zariadenie nie je prihlásené na push — zapni prepínač 🔔 hore a potom testuj', 'error');
+    /* ---------- PUSH ---------- */
+    async function registerPushOnProfile() {
+        try {
+            if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+            const reg = await navigator.serviceWorker.register('/sw.js');
+            await navigator.serviceWorker.ready;
+            const vk = await safeJson('/api/push/vapid', null, true);
+            if (!vk.pub) return;
+            let sub = await reg.pushManager.getSubscription();
+            if (!sub) {
+                if ('Notification' in window && Notification.permission !== 'granted') {
+                    console.log('[PUSH] profile: cakam na povolenie (klik pouzivatela)');
                     return;
                 }
-                const d = await safeJson('/api/push/test', { method: 'POST', credentials: 'same-origin' });
-                if (d.status === 'success') {
-                    const devs = Array.isArray(d.devices) && d.devices.length ? d.devices.join('  ·  ') : '';
-                    showVrcko((d.message || 'Notifikácia odoslaná') + (devs ? ' — ' + devs : ''), 'ok', 8000);
-                } else {
-                    const devs = Array.isArray(d.devices) && d.devices.length ? ' (' + d.devices.join(' · ') + ')' : '';
-                    showVrcko((d.message || 'Push sa nepodarilo odoslať') + devs, 'error', 8000);
-                }
-            } catch (e) { showToast('Chyba: ' + e.message, true); }
-        }
-
-        // Toggle notification — zapnutie Push toggle NASKUTOCNE ziada povolenie a uklada subscription
-        function toggleNotif(el, checkboxId) {
-            const cb = document.getElementById(checkboxId);
-            cb.checked = !cb.checked;
-            el.className = 'toggle-track ' + (cb.checked ? 'on' : 'off');
-            if (checkboxId === 'notifPush') {
-                if (cb.checked) enablePushOnToggle(el);
-                else disablePushOnToggle(el);
+                const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+                let key = vk.pub; while (key.length % 4) key += '=';
+                sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(key).buffer });
             }
-        }
+            await safeJson('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub.toJSON()) }, true);
+            localStorage.setItem('elvo_push_endpoint', sub.endpoint);
+            console.log('[PUSH] subscribed (profile)');
+        } catch (e) { console.log('[PUSH] profile err:', e.message); }
+    }
 
-        // Vypne push: odhlasi subscription v prehliadaci aj na serveri
-        async function disablePushOnToggle(el) {
-            const cb = document.getElementById('notifPush');
-            try {
-                if ('serviceWorker' in navigator) {
-                    const reg = await navigator.serviceWorker.getRegistration();
-                    const sub = reg && await reg.pushManager.getSubscription();
-                    if (sub) {
-                        await safeJson('/api/push/unsubscribe', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ endpoint: sub.endpoint })
-                        }, true);
-                        await sub.unsubscribe();
-                    }
-                }
-                localStorage.removeItem('elvo_push_endpoint');
-                cb.checked = false;
-                el.className = 'toggle-track off';
-                updatePushStateInfo(false);
-                showVrcko('🔕 Push notifikácie sú na tomto zariadení vypnuté', 'info');
-            } catch (e) {
-                console.log('[PUSH] off err:', e.message);
+    function updatePushStateInfo(active) {
+        const el = document.getElementById('pushStateInfo');
+        if (!el) return;
+        el.textContent = active
+            ? '✅ Push je na tomto zariadení aktívny'
+            : ('Notification' in window && Notification.permission === 'denied')
+                ? '⚠ Notifikácie sú v prehliadači zablokované — povoľ ich v nastaveniach stránky'
+                : 'Push na tomto zariadení ešte nie je zapnutý';
+    }
+
+    async function reflectPushState() {
+        const cb = document.getElementById('notifPush');
+        const tr = document.getElementById('trackNotifPush');
+        if (!cb || !tr) return;
+        let active = false;
+        try {
+            if ('Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
+                const reg = await navigator.serviceWorker.getRegistration();
+                const sub = reg && await reg.pushManager.getSubscription();
+                active = !!sub;
             }
-        }
+        } catch (e) { active = false; }
+        cb.checked = active;
+        tr.className = 'toggle-track ' + (active ? 'on' : 'off');
+        updatePushStateInfo(active);
+    }
 
-        // Prepni toggle podla skutocneho stavu push (prihlaseny subscription + povolenie)
-        async function reflectPushState() {
-            const cb = document.getElementById('notifPush');
-            const tr = document.getElementById('trackNotifPush');
-            if (!cb || !tr) return;
-            let active = false;
-            try {
-                if ('Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
-                    const reg = await navigator.serviceWorker.getRegistration();
-                    const sub = reg && await reg.pushManager.getSubscription();
-                    active = !!sub;
-                }
-            } catch (e) { active = false; }
-            cb.checked = active;
-            tr.className = 'toggle-track ' + (active ? 'on' : 'off');
-            updatePushStateInfo(active);
-        }
-
-        function updatePushStateInfo(active) {
-            const el = document.getElementById('pushStateInfo');
-            if (!el) return;
-            el.textContent = active
-                ? '✅ Push je na tomto zariadení aktívny'
-                : ('Notification' in window && Notification.permission === 'denied')
-                    ? '⚠ Notifikácie sú v prehliadači zablokované — povoľ ich v nastaveniach stránky'
-                    : 'Push na tomto zariadení ešte nie je zapnutý';
-        }
-
-        // Zapne push: poziada o povolenie (az na klik — Chrome to vyzaduje) a ulozi subscription na server
-        async function enablePushOnToggle(el) {
-            const cb = document.getElementById('notifPush');
-            try {
-                if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-                    showVrcko('Tento prehliadač nepodporuje push notifikácie', 'error');
-                    cb.checked = false; el.className = 'toggle-track off'; return;
-                }
-                let perm = Notification.permission;
-                if (perm === 'denied') {
-                    showVrcko('⚠ Notifikácie sú zablokované — klikni na 🔒 v adresnom riadku → Notifikácie → Povoliť', 'error');
-                    cb.checked = false; el.className = 'toggle-track off'; return;
-                }
-                if (perm === 'default') {
-                    perm = await Notification.requestPermission();
-                }
-                if (perm !== 'granted') {
-                    showVrcko('Povolenie nezadané — skús to znova', 'error');
-                    cb.checked = false; el.className = 'toggle-track off'; return;
-                }
-                el.className = 'toggle-track on';
-                cb.checked = true;
-                updatePushStateInfo(true);
-                const reg = await navigator.serviceWorker.register('/sw.js');
-                await navigator.serviceWorker.ready;
-                const vk = await safeJson('/api/push/vapid', null, true);
-                if (!vk.pub) throw new Error('Server nevratil VAPID kluc');
-                let sub = await reg.pushManager.getSubscription();
-                if (!sub) {
-                    const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-                    let key = vk.pub; while (key.length % 4) key += '=';
-                    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(key).buffer });
-                }
-                await safeJson('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub.toJSON()) }, true);
-                localStorage.setItem('elvo_push_endpoint', sub.endpoint);
-                showVrcko('🔔 Push zapnuté na tomto zariadení!', 'ok');
-            } catch (e) {
-                console.log('[PUSH] toggle err:', e.message);
-                showVrcko('Push sa nepodarilo zapnúť: ' + e.message, 'error');
-                cb.checked = false; el.className = 'toggle-track off';
-                updatePushStateInfo(false);
+    async function enablePushOnToggle(el) {
+        const cb = document.getElementById('notifPush');
+        try {
+            if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+                showVrcko('Tento prehliadač nepodporuje push notifikácie', 'error');
+                cb.checked = false; el.className = 'toggle-track off'; return;
             }
-        }
-
-        // Avatar upload (local only)
-        function uploadAvatar(event) {
-            const file = event.target.files[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                const dataUrl = e.target.result;
-                localStorage.setItem('elvo_avatar', dataUrl);
-                showAvatar(dataUrl);
-            };
-            reader.readAsDataURL(file);
-        }
-
-        function showAvatar(dataUrl) {
-            const letter = document.getElementById('avatarDisplay');
-            const img = document.getElementById('avatarImg');
-            if (dataUrl) {
-                letter.classList.add('hidden');
-                img.src = dataUrl;
-                img.classList.remove('hidden');
-            } else {
-                img.classList.add('hidden');
-                letter.classList.remove('hidden');
+            let perm = Notification.permission;
+            if (perm === 'denied') {
+                showVrcko('⚠ Notifikácie sú zablokované — klikni na 🔒 v adresnom riadku → Notifikácie → Povoliť', 'error');
+                cb.checked = false; el.className = 'toggle-track off'; return;
             }
+            if (perm === 'default') perm = await Notification.requestPermission();
+            if (perm !== 'granted') {
+                showVrcko('Povolenie nezadané — skús to znova', 'error');
+                cb.checked = false; el.className = 'toggle-track off'; return;
+            }
+            el.className = 'toggle-track on';
+            cb.checked = true;
+            updatePushStateInfo(true);
+            const reg = await navigator.serviceWorker.register('/sw.js');
+            await navigator.serviceWorker.ready;
+            const vk = await safeJson('/api/push/vapid', null, true);
+            if (!vk.pub) throw new Error('Server nevratil VAPID kluc');
+            let sub = await reg.pushManager.getSubscription();
+            if (!sub) {
+                const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+                let key = vk.pub; while (key.length % 4) key += '=';
+                sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(key).buffer });
+            }
+            await safeJson('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub.toJSON()) }, true);
+            localStorage.setItem('elvo_push_endpoint', sub.endpoint);
+            showVrcko('🔔 Push zapnuté na tomto zariadení!', 'ok');
+        } catch (e) {
+            console.log('[PUSH] toggle err:', e.message);
+            showVrcko('Push sa nepodarilo zapnúť: ' + e.message, 'error');
+            cb.checked = false; el.className = 'toggle-track off';
+            updatePushStateInfo(false);
         }
+    }
 
-        function loadAvatar() {
-            const saved = localStorage.getItem('elvo_avatar');
-            showAvatar(saved);
-        }
-
-        async function loadProfile() {
-            try {
-                const res = await fetch('/api/user/me', { credentials: 'same-origin' });
-                const data = await res.json();
-                if (data.status === 'success') {
-                    userProfile = data;
-                    document.getElementById('profileName').textContent = data.username || 'Používateľ';
-                    document.getElementById('profileEmail').textContent = data.email || '';
-                    document.getElementById('avatarDisplay').textContent = (data.username || 'U')[0].toUpperCase();
-                    document.getElementById('memberSince').textContent = data.created_at || '2026';
+    async function disablePushOnToggle(el) {
+        const cb = document.getElementById('notifPush');
+        try {
+            if ('serviceWorker' in navigator) {
+                const reg = await navigator.serviceWorker.getRegistration();
+                const sub = reg && await reg.pushManager.getSubscription();
+                if (sub) {
+                    await safeJson('/api/push/unsubscribe', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ endpoint: sub.endpoint })
+                    }, true);
+                    await sub.unsubscribe();
                 }
-            } catch(e) { console.error(e); }
+            }
+            localStorage.removeItem('elvo_push_endpoint');
+            cb.checked = false;
+            el.className = 'toggle-track off';
+            updatePushStateInfo(false);
+            showVrcko('🔕 Push notifikácie sú na tomto zariadení vypnuté', 'info');
+        } catch (e) {
+            console.log('[PUSH] off err:', e.message);
         }
+    }
 
-        async function loadDevices() {
-            try {
-                const data = await safeJson('/api/user/devices', null, true);
-                const leftList = document.getElementById('devicesListLeft');
-                const rightList = document.getElementById('devicesListRight');
+    function toggleNotif(el, checkboxId) {
+        const cb = document.getElementById(checkboxId);
+        cb.checked = !cb.checked;
+        el.className = 'toggle-track ' + (cb.checked ? 'on' : 'off');
+        if (checkboxId === 'notifPush') {
+            if (cb.checked) enablePushOnToggle(el);
+            else disablePushOnToggle(el);
+        }
+    }
 
-                if (data.status === 'success' && data.devices.length > 0) {
-                    const html = data.devices.map(d => {
-                        const isOnline = d.is_online;
-                        const statusColor = isOnline ? 'online' : 'offline';
-                        const statusText = isOnline ? 'Online' : 'Offline';
-                        return `
-                        <div class="device-row">
-                            <div style="display:flex;align-items:center;gap:10px;">
-                                <span class="pulse-dot ${statusColor}"></span>
-                                <div>
-                                    <a href="/device/${d.id}" style="font-size:12px;font-weight:800;color:var(--text-primary);text-decoration:none;">${d.name}</a>
-                                    <p style="font-size:9px;color:var(--text-muted);font-family:'JetBrains Mono',monospace;">${d.serial_number || '---'} · ${d.brand_id || ''} ${d.model_id || ''}</p>
-                                </div>
-                            </div>
-                            <span style="font-size:10px;font-weight:700;color:${isOnline ? 'var(--accent-battery)' : 'var(--text-muted)'};">${statusText}</span>
-                        </div>`;
-                    }).join('');
-                    leftList.innerHTML = html;
-                    rightList.innerHTML = html;
-                } else {
-                    const empty = `
-                        <div style="text-align:center;padding:20px;">
-                            <p style="color:var(--text-muted);font-size:11px;margin-bottom:8px;">Žiadne zariadenia</p>
-                            <a href="/setup" style="display:inline-flex;align-items:center;gap:4px;padding:8px 16px;border-radius:10px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);color:var(--accent-battery);font-size:10px;font-weight:800;text-decoration:none;">+ Pridať prvé zariadenie</a>
-                        </div>`;
-                    leftList.innerHTML = empty;
-                    rightList.innerHTML = empty;
+    /* ---------- NACITANIE NASTAVENI ---------- */
+    async function loadUserNotifications() {
+        try {
+            const d = await safeJson('/api/user/notifications', null, true);
+            if (d.status === 'success') {
+                const n = d.notifications;
+                const map = { notifNewDevice: 'new_device', notifError: 'error', notifDaily: 'daily_report', notifNegPrice: 'negative_price', notifEmail: 'notif_email', notifPush: 'notif_push' };
+                for (const [cbId, key] of Object.entries(map)) {
+                    const cb = document.getElementById(cbId);
+                    if (!cb) continue;
+                    cb.checked = !!n[key];
+                    const tr = document.getElementById('track' + cbId.replace('notif', 'Notif'));
+                    if (tr) tr.className = 'toggle-track ' + (cb.checked ? 'on' : 'off');
                 }
-            } catch(e) { console.error(e); }
-        }
+                await reflectPushState();
+                const chMap = { chNewDevice: 'new_device_channel', chError: 'error_channel', chDaily: 'daily_report_channel', chNegPrice: 'negative_price_channel' };
+                for (const [selId, key] of Object.entries(chMap)) {
+                    const sel = document.getElementById(selId);
+                    if (sel) sel.value = n[key] || 'both';
+                }
+                syncChannelToggles();
+            }
+        } catch (e) { /* defaulty */ }
+    }
 
-        async function saveNotifications() {
-            const settings = {
-                new_device: document.getElementById('notifNewDevice').checked,
-                error: document.getElementById('notifError').checked,
-                daily_report: document.getElementById('notifDaily').checked,
-                negative_price: document.getElementById('notifNegPrice').checked,
-                notif_email: document.getElementById('notifEmail').checked,
-                notif_push: document.getElementById('notifPush').checked,
-                new_device_channel: document.getElementById('chNewDevice').value,
-                error_channel: document.getElementById('chError').value,
-                daily_report_channel: document.getElementById('chDaily').value,
-                negative_price_channel: document.getElementById('chNegPrice').value,
-            };
-            try {
-                const d = await safeJson('/api/user/notifications', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    credentials: 'same-origin',
-                    body: JSON.stringify(settings)
-                });
-                if (d.status === 'success') showVrcko('Nastavenia uložené', 'ok');
-                else showVrcko(d.message || 'Uloženie zlyhalo', 'error');
-            } catch(e) { showToast('Chyba: ' + e.message, true); }
-        }
+    function onChannelChange(checkboxId, val) {
+        const cb = document.getElementById(checkboxId);
+        cb.checked = (val !== 'none');
+        const item = cb.closest('.notif-item');
+        const tr = item && item.querySelector('.toggle-track');
+        if (tr) tr.className = 'toggle-track ' + (cb.checked ? 'on' : 'off');
+    }
 
-        async function changePassword() {
-            const cur = document.getElementById('currentPassword').value;
-            const newP = document.getElementById('newPassword').value;
-            const conf = document.getElementById('confirmPassword').value;
-            const msg = document.getElementById('passwordMsg');
-            if (newP !== conf) { msg.style.background='rgba(244,63,94,0.1)'; msg.style.color='var(--accent-warn)'; msg.textContent='Heslá sa nezhodujú'; msg.classList.remove('hidden'); return; }
-            if (newP.length < 6) { msg.style.background='rgba(244,63,94,0.1)'; msg.style.color='var(--accent-warn)'; msg.textContent='Heslo musí mať aspoň 6 znakov'; msg.classList.remove('hidden'); return; }
-            try {
-                const res = await fetch('/api/user/change-password', {
-                    method: 'POST', headers: {'Content-Type': 'application/json'}, credentials: 'same-origin',
-                    body: JSON.stringify({ current_password: cur, new_password: newP })
-                });
-                const data = await res.json();
-                const ok = data.status === 'success';
-                msg.style.background = ok ? 'rgba(16,185,129,0.1)' : 'rgba(244,63,94,0.1)';
-                msg.style.color = ok ? 'var(--accent-battery)' : 'var(--accent-warn)';
-                msg.textContent = data.message;
-                msg.classList.remove('hidden');
-            } catch(e) { showToast('Chyba: ' + e.message, true); }
+    function syncChannelToggles() {
+        const pairs = [['notifNewDevice', 'chNewDevice'], ['notifError', 'chError'], ['notifDaily', 'chDaily'], ['notifNegPrice', 'chNegPrice']];
+        for (const [cbId, selId] of pairs) {
+            const sel = document.getElementById(selId);
+            const cb = document.getElementById(cbId);
+            if (!sel || !cb) continue;
+            cb.checked = (sel.value !== 'none');
         }
+    }
 
-        async function testEmail() {
-            const msg = document.getElementById('testEmailMsg');
-            try {
-                const res = await fetch('/api/user/test-email', { method: 'POST', credentials: 'same-origin' });
-                const data = await res.json();
-                const ok = data.status === 'success';
-                msg.style.background = ok ? 'rgba(16,185,129,0.1)' : 'rgba(244,63,94,0.1)';
-                msg.style.color = ok ? 'var(--accent-battery)' : 'var(--accent-warn)';
-                msg.textContent = data.message;
-                msg.classList.remove('hidden');
-            } catch(e) { showToast('Chyba: ' + e.message, true); }
-        }
-
-        function showToast(msg, isError) {
-            const t = document.createElement('div');
-            t.style.cssText = `position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:12px 24px;border-radius:12px;font-size:12px;font-weight:800;z-index:9999;backdrop-filter:blur(10px);`;
-            t.style.background = isError ? 'rgba(244,63,94,0.9)' : 'rgba(16,185,129,0.9)';
-            t.style.color = 'white';
-            t.textContent = msg;
-            document.body.appendChild(t);
-            setTimeout(() => t.remove(), 3000);
-        }
-
-        // Theme (auto/light/dark) - zjednotene s dashboardom
-        function setElvoTheme(t) {
-            localStorage.setItem('elvoTheme', t);
-            highlightTheme();
-            showToast('Téma uložená: ' + ({auto:'Automatická', light:'Svetlá', dark:'Tmavá'})[t]);
-        }
-        function highlightTheme() {
-            const cur = localStorage.getItem('elvoTheme') || 'auto';
-            document.querySelectorAll('#themeOptions button').forEach(function(b) {
-                const active = b.getAttribute('data-t') === cur;
-                b.style.borderColor = active ? '#10b981' : 'var(--border-color)';
-                b.style.background = active ? 'rgba(16,185,129,0.12)' : 'transparent';
-                b.style.boxShadow = active ? '0 0 0 3px rgba(16,185,129,0.15)' : 'none';
+    async function saveNotifications() {
+        const settings = {
+            new_device: document.getElementById('notifNewDevice').checked,
+            error: document.getElementById('notifError').checked,
+            daily_report: document.getElementById('notifDaily').checked,
+            negative_price: document.getElementById('notifNegPrice').checked,
+            notif_email: document.getElementById('notifEmail').checked,
+            notif_push: document.getElementById('notifPush').checked,
+            new_device_channel: document.getElementById('chNewDevice').value,
+            error_channel: document.getElementById('chError').value,
+            daily_report_channel: document.getElementById('chDaily').value,
+            negative_price_channel: document.getElementById('chNegPrice').value,
+        };
+        try {
+            const d = await safeJson('/api/user/notifications', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                credentials: 'same-origin',
+                body: JSON.stringify(settings)
             });
-        }
-        highlightTheme();
+            if (d.status === 'success') showVrcko('Nastavenia uložené', 'ok');
+            else showVrcko(d.message || 'Uloženie zlyhalo', 'error');
+        } catch(e) { showToast('Chyba: ' + e.message, true); }
+    }
 
-        // === SELF-CLEAN: vymaz stare Service Workery + cache (raz, kontrola verzii) ===
-        (async function selfCleanStaleSW() {
+    async function testEmailChannel() {
+        showVrcko('Odosielam test email...', 'info');
+        try {
+            const d = await safeJson('/api/user/test-email', { method: 'POST', credentials: 'same-origin' });
+            showVrcko(d.status === 'success' ? 'Test email odoslaný — skontroluj schránku' : (d.message || 'Email sa nepodarilo odoslať'), d.status === 'success' ? 'ok' : 'error');
+        } catch (e) { showToast('Chyba: ' + e.message, true); }
+    }
+
+    async function testPushChannel() {
+        try {
+            let myEndpoint = null;
             try {
-                const BUILD = '2026-09-23-swfix';  // verzia buildu
-                const seen = localStorage.getItem('elvo_build');
-                if (seen === BUILD) return;  // tento build uz bezal — nic
-                if ('serviceWorker' in navigator) {
-                    const regs = await navigator.serviceWorker.getRegistrations();
-                    for (const r of regs) { try { await r.unregister(); } catch (e) {} }
-                }
-                if (window.caches && caches.keys) {
-                    const keys = await caches.keys();
-                    for (const k of keys) { try { await caches.delete(k); } catch (e) {} }
-                }
-                localStorage.setItem('elvo_build', BUILD);
-                console.log('[SELF-CLEAN] Stare SW + cache vymazane, build:', BUILD);
-                // hned reload — nacita vsetko cerstve
-                setTimeout(() => location.reload(), 300);
-            } catch (e) { console.log('[SELF-CLEAN] err', e); }
-        })();
+                const reg = await navigator.serviceWorker.getRegistration();
+                const sub = reg && await reg.pushManager.getSubscription();
+                if (sub) myEndpoint = sub.endpoint;
+            } catch (e) {}
+            if (!myEndpoint) {
+                showVrcko('Toto zariadenie nie je prihlásené na push — zapni prepínač 🔔 hore a potom testuj', 'error');
+                return;
+            }
+            const d = await safeJson('/api/push/test', { method: 'POST', credentials: 'same-origin' });
+            if (d.status === 'success') {
+                const devs = Array.isArray(d.devices) && d.devices.length ? d.devices.join('  ·  ') : '';
+                showVrcko((d.message || 'Notifikácia odoslaná') + (devs ? ' — ' + devs : ''), 'ok', 8000);
+            } else {
+                const devs = Array.isArray(d.devices) && d.devices.length ? ' (' + d.devices.join(' · ') + ')' : '';
+                showVrcko((d.message || 'Push sa nepodarilo odoslať') + devs, 'error', 8000);
+            }
+        } catch (e) { showToast('Chyba: ' + e.message, true); }
+    }
 
-        // Init
-        loadAvatar();
-        loadProfile();
-        loadDevices();
-        loadUserNotifications();
-        registerPushOnProfile().then(function () { reflectPushState(); });
-        if (window.lucide) lucide.createIcons();
-    </script>
+    /* ---------- PROFIL + AVATAR ---------- */
+    function uploadAvatar(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const dataUrl = e.target.result;
+            localStorage.setItem('elvo_avatar', dataUrl);
+            showAvatar(dataUrl);
+            updateMiniAvatar();
+        };
+        reader.readAsDataURL(file);
+    }
+
+    function showAvatar(dataUrl) {
+        const letter = document.getElementById('avatarDisplay');
+        const img = document.getElementById('avatarImg');
+        if (!letter || !img) return;
+        if (dataUrl) {
+            letter.classList.add('hidden');
+            img.src = dataUrl;
+            img.classList.remove('hidden');
+        } else {
+            img.classList.add('hidden');
+            letter.classList.remove('hidden');
+        }
+    }
+
+    function updateMiniAvatar() {
+        const mini = document.getElementById('miniAvatar');
+        if (!mini) return;
+        const saved = localStorage.getItem('elvo_avatar');
+        if (saved && /^(data:image\/|https?:\/|\/)/i.test(saved)) {
+            const im = document.createElement('img');
+            im.src = saved; im.alt = 'Avatar';
+            mini.innerHTML = '';
+            mini.appendChild(im);
+        } else if (saved) {
+            mini.textContent = ((userProfile.username || 'U')[0] || 'U').toUpperCase();
+        } else {
+            mini.textContent = ((userProfile.username || 'U')[0] || 'U').toUpperCase();
+        }
+    }
+
+    function loadAvatar() {
+        showAvatar(localStorage.getItem('elvo_avatar'));
+    }
+
+    async function loadProfile() {
+        try {
+            const res = await fetch('/api/user/me', { credentials: 'same-origin' });
+            const data = await res.json();
+            if (data.status === 'success') {
+                userProfile = data;
+                const name = data.username || 'Používateľ';
+                document.getElementById('profileName').textContent = name;
+                document.getElementById('profileEmail').textContent = data.email || '';
+                document.getElementById('avatarDisplay').textContent = (name[0] || 'U').toUpperCase();
+                document.getElementById('memberSince').textContent = data.created_at || '2026';
+                document.getElementById('miniName').textContent = name;
+                document.getElementById('miniEmail').textContent = data.email || '';
+                updateMiniAvatar();
+            }
+        } catch(e) { console.error(e); }
+    }
+
+    /* ---------- ZARIADENIA ---------- */
+    let profileLedOn = false;
+    let profileLedBrightness = 100;
+    let profileLedTimer = null;
+
+    function profileLedDevId() {
+        const sel = document.getElementById('ledDeviceSelect');
+        return sel && sel.value ? sel.value : '';
+    }
+    function profileLedStateKey() { return 'elvo_led_' + (profileLedDevId() || 'default'); }
+    function profileLedInfoKey() { return 'elvo_led_info_' + (profileLedDevId() || 'default'); }
+
+    function updateProfileLedUi(on, pct) {
+        profileLedOn = !!on;
+        profileLedBrightness = Math.max(5, Math.min(100, parseInt(pct, 10) || 100));
+        const val = document.getElementById('profileLedBrightnessVal');
+        const range = document.getElementById('profileLedBrightness');
+        if (val) val.textContent = profileLedBrightness + ' %';
+        if (range && parseInt(range.value, 10) !== profileLedBrightness) range.value = profileLedBrightness;
+        const torch = document.getElementById('profileLedTorchBtn');
+        if (torch) {
+            torch.textContent = profileLedOn ? 'Vypnúť baterku' : 'Zapnúť baterku';
+            torch.style.background = profileLedOn ? '#f59e0b' : '';
+            torch.style.borderColor = profileLedOn ? '#f59e0b' : '';
+        }
+        const info = document.getElementById('trackLedInfo');
+        if (info) {
+            let inf = '1';
+            try { inf = localStorage.getItem(profileLedInfoKey()) || '1'; } catch (e) {}
+            info.className = 'toggle-track ' + (inf !== '0' ? 'on' : 'off');
+        }
+        try { localStorage.setItem(profileLedStateKey(), JSON.stringify({ on: profileLedOn, brightness: profileLedBrightness })); } catch (e) {}
+    }
+
+    async function sendProfileLed(mode, brightness) {
+        const id = profileLedDevId();
+        if (!id) return null;
+        try {
+            const r = await fetch('/api/device/' + id + '/led', {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mode: mode, brightness: brightness })
+            });
+            return await r.json();
+        } catch (e) { return null; }
+    }
+
+    async function loadProfileLedState() {
+        const id = profileLedDevId();
+        if (!id) return;
+        let on = false;
+        let pct = 100;
+        try {
+            const saved = JSON.parse(localStorage.getItem(profileLedStateKey()) || 'null');
+            if (saved && typeof saved === 'object') {
+                on = saved.on === true;
+                pct = parseInt(saved.brightness, 10) || 100;
+            }
+        } catch (e) {}
+        try {
+            const r = await fetch('/api/device/' + id + '/data', { credentials: 'same-origin' });
+            const d = await r.json();
+            if (d && d.status === 'success') {
+                if (d.led_on !== null && d.led_on !== undefined) on = (d.led_on === true || Number(d.led_on) === 1);
+                if (d.led_brightness !== null && d.led_brightness !== undefined) pct = parseInt(d.led_brightness, 10) || pct;
+            }
+        } catch (e) {}
+        updateProfileLedUi(on, pct);
+    }
+
+    function onProfileLedBrightness(v) {
+        updateProfileLedUi(profileLedOn, v);
+        clearTimeout(profileLedTimer);
+        profileLedTimer = setTimeout(async function () {
+            const d = await sendProfileLed('brightness', profileLedBrightness);
+            if (!d || d.status !== 'success') showToast('Jas LED sa nepodarilo uložiť', true);
+        }, 250);
+    }
+
+    async function toggleProfileLedInfo() {
+        let cur = '1';
+        try { cur = localStorage.getItem(profileLedInfoKey()) || '1'; } catch (e) {}
+        const nextOn = cur === '0';
+        try { localStorage.setItem(profileLedInfoKey(), nextOn ? '1' : '0'); } catch (e) {}
+        updateProfileLedUi(profileLedOn, profileLedBrightness);
+        const d = await sendProfileLed(nextOn ? 'info_on' : 'info_off', profileLedBrightness);
+        if (!d || d.status !== 'success') {
+            try { localStorage.setItem(profileLedInfoKey(), nextOn ? '0' : '1'); } catch (e) {}
+            updateProfileLedUi(profileLedOn, profileLedBrightness);
+            showToast('LED informácia sa nepodarila uložiť', true);
+        }
+    }
+
+    async function toggleProfileLedTorch() {
+        const nextOn = !profileLedOn;
+        updateProfileLedUi(nextOn, profileLedBrightness);
+        const d = await sendProfileLed(nextOn ? 'flashlight' : 'off', profileLedBrightness);
+        if (!d || d.status !== 'success') {
+            updateProfileLedUi(!nextOn, profileLedBrightness);
+            showToast('Baterku sa nepodarilo prepnúť', true);
+        }
+    }
+
+    async function loadDevices() {
+        try {
+            const data = await safeJson('/api/user/devices', null, true);
+            const leftList = document.getElementById('devicesListLeft');
+            const rightList = document.getElementById('devicesListRight');
+            const ledSel = document.getElementById('ledDeviceSelect');
+            const devArr = (data.status === 'success' && Array.isArray(data.devices)) ? data.devices : [];
+            if (ledSel) {
+                if (devArr.length > 0) {
+                    ledSel.innerHTML = devArr.map(function (d) {
+                        return '<option value="' + escP(d.id) + '">' + escP(d.name || d.serial_number || ('Zariadenie ' + d.id)) + '</option>';
+                    }).join('');
+                    loadProfileLedState();
+                } else {
+                    ledSel.innerHTML = '<option value="">Žiadne zariadenie</option>';
+                }
+            }
+
+            if (data.status === 'success' && data.devices.length > 0) {
+                const html = data.devices.map(d => {
+                    const isOnline = d.is_online;
+                    const statusColor = isOnline ? 'online' : 'offline';
+                    const statusText = isOnline ? 'Online' : 'Offline';
+                    return `
+                    <div class="device-row">
+                        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                            <span class="pulse-dot ${statusColor}"></span>
+                            <div style="min-width:0;">
+                                <a href="/device/${encodeURIComponent(d.id)}" style="font-size:12px;font-weight:800;color:var(--text-primary);text-decoration:none;">${escP(d.name)}</a>
+                                <p style="font-size:9px;color:var(--text-muted);font-family:'JetBrains Mono',monospace;">${escP(d.serial_number || '---')} · ${escP(d.brand_id || '')} ${escP(d.model_id || '')}</p>
+                            </div>
+                        </div>
+                        <span style="font-size:10px;font-weight:700;color:${isOnline ? 'var(--accent-battery)' : 'var(--text-muted)'};">${statusText}</span>
+                    </div>`;
+                }).join('');
+                leftList.innerHTML = html;
+                if (rightList) rightList.innerHTML = html;
+            } else {
+                const empty = `
+                    <div style="text-align:center;padding:20px;">
+                        <p style="color:var(--text-muted);font-size:11px;margin-bottom:8px;">Žiadne zariadenia</p>
+                        <a href="/setup" class="btn-add">+ Pridať prvé zariadenie</a>
+                    </div>`;
+                leftList.innerHTML = empty;
+                if (rightList) rightList.innerHTML = empty;
+            }
+        } catch(e) { console.error(e); }
+    }
+
+    /* ---------- HESLO ---------- */
+    async function changePassword() {
+        const cur = document.getElementById('currentPassword').value;
+        const newP = document.getElementById('newPassword').value;
+        const conf = document.getElementById('confirmPassword').value;
+        const msg = document.getElementById('passwordMsg');
+        const fail = function (text) {
+            msg.style.background = 'rgba(244,63,94,0.1)';
+            msg.style.color = 'var(--accent-warn)';
+            msg.textContent = text;
+            msg.classList.remove('hidden');
+        };
+        if (newP !== conf) { fail('Heslá sa nezhodujú'); return; }
+        if (newP.length < 10) { fail('Heslo musí mať aspoň 10 znakov'); return; }
+        if (!/\p{Lu}/u.test(newP) || !/\p{Ll}/u.test(newP) || !/[0-9]/.test(newP) || !/[^\p{L}\p{N}\s]/u.test(newP) || /\s/.test(newP) || /(.)\1{2,}/u.test(newP)) {
+            fail('Heslo musí obsahovať veľké aj malé písmeno, číslo a špeciálny znak (bez medzier a bez 3 rovnakých znakov za sebou).'); return;
+        }
+        try {
+            const res = await fetch('/api/user/change-password', {
+                method: 'POST', headers: {'Content-Type': 'application/json'}, credentials: 'same-origin',
+                body: JSON.stringify({ current_password: cur, new_password: newP })
+            });
+            const data = await res.json();
+            const ok = data.status === 'success';
+            msg.style.background = ok ? 'rgba(16,185,129,0.1)' : 'rgba(244,63,94,0.1)';
+            msg.style.color = ok ? 'var(--accent-battery)' : 'var(--accent-warn)';
+            msg.textContent = data.message;
+            msg.classList.remove('hidden');
+            if (ok) {
+                document.getElementById('currentPassword').value = '';
+                document.getElementById('newPassword').value = '';
+                document.getElementById('confirmPassword').value = '';
+            }
+        } catch(e) { showToast('Chyba: ' + e.message, true); }
+    }
+
+    /* ---------- ZMENA E-MAILU ---------- */
+    function emailMsg(text, ok) {
+        const box = document.getElementById('emailMsg');
+        box.style.background = ok ? 'rgba(16,185,129,0.1)' : 'rgba(244,63,94,0.1)';
+        box.style.color = ok ? 'var(--accent-battery)' : 'var(--accent-warn)';
+        box.textContent = text;
+        box.classList.remove('hidden');
+    }
+
+    async function requestEmailChange() {
+        const newEmail = (document.getElementById('newEmail').value || '').trim();
+        const pass = document.getElementById('emailPassword').value || '';
+        if (!newEmail) { emailMsg('Zadaj nový e-mail.', false); return; }
+        if (!pass) { emailMsg('Zadaj aktuálne heslo.', false); return; }
+        const d = await safeJson('/api/user/change-email', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            credentials: 'same-origin',
+            body: JSON.stringify({ new_email: newEmail, password: pass })
+        });
+        if (d.status === 'success') {
+            document.getElementById('emailCodeBox').classList.remove('hidden');
+            document.getElementById('emailCodeInfo').textContent = d.message || ('Kód sme poslali na ' + newEmail + '.');
+            emailMsg(d.message || 'Kód odoslaný.', true);
+        } else {
+            emailMsg(d.message || 'Zmena e-mailu zlyhala.', false);
+        }
+    }
+
+    async function confirmEmailChange() {
+        const code = (document.getElementById('emailCode').value || '').replace(/\D/g, '');
+        if (code.length !== 6) { emailMsg('Zadaj 6-miestny kód.', false); return; }
+        const d = await safeJson('/api/user/verify-email-change', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            credentials: 'same-origin',
+            body: JSON.stringify({ code: code })
+        });
+        if (d.status === 'success') {
+            document.getElementById('emailCodeBox').classList.add('hidden');
+            document.getElementById('newEmail').value = '';
+            document.getElementById('emailPassword').value = '';
+            document.getElementById('emailCode').value = '';
+            emailMsg(d.message || 'E-mail zmenený.', true);
+            loadProfile();
+        } else {
+            emailMsg(d.message || 'Kód nesedí.', false);
+        }
+    }
+
+    /* ---------- ZRUSENIE UCTU ---------- */
+    async function deleteAccount() {
+        const pass = document.getElementById('deletePassword').value || '';
+        const confirm = (document.getElementById('deleteConfirm').value || '').trim().toUpperCase();
+        const box = document.getElementById('deleteMsg');
+        const fail = function (text) {
+            box.style.background = 'rgba(244,63,94,0.1)';
+            box.style.color = 'var(--accent-warn)';
+            box.textContent = text;
+            box.classList.remove('hidden');
+        };
+        if (confirm !== 'ZMAZAŤ') { fail('Pre potvrdenie napíšte ZMAZAŤ.'); return; }
+        if (!pass) { fail('Zadaj aktuálne heslo.'); return; }
+        const d = await safeJson('/api/user/delete-account', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            credentials: 'same-origin',
+            body: JSON.stringify({ password: pass, confirm: confirm })
+        });
+        if (d.status === 'success') {
+            try { localStorage.clear(); } catch (e) {}
+            window.location.href = '/login';
+        } else {
+            fail(d.message || 'Účet sa nepodarilo zrušiť.');
+        }
+    }
+
+    function showToast(msg, isError) {
+        const t = document.createElement('div');
+        t.style.cssText = `position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:12px 24px;border-radius:12px;font-size:12px;font-weight:800;z-index:9999;backdrop-filter:blur(10px);`;
+        t.style.background = isError ? 'rgba(244,63,94,0.9)' : 'rgba(16,185,129,0.9)';
+        t.style.color = 'white';
+        t.textContent = msg;
+        document.body.appendChild(t);
+        setTimeout(() => t.remove(), 3000);
+    }
+
+    /* ---------- TEMA A VZHĽAD (platí v celej aplikácii) ---------- */
+    function elvoPref(key, fallback) {
+        try {
+            const v = localStorage.getItem(key);
+            return (v === null || v === '') ? fallback : v;
+        } catch (e) { return fallback; }
+    }
+    function setElvoTheme(t) {
+        if (window.ElvoAppearance) ElvoAppearance.set('elvoTheme', t);
+        highlightTheme();
+        showVrcko('Téma uložená: ' + ({auto:'Automatická', light:'Svetlá', dark:'Tmavá'})[t], 'ok');
+    }
+    function setElvoFont(scale) {
+        if (window.ElvoAppearance) ElvoAppearance.set('elvoFontScale', String(scale));
+        highlightFont();
+        showVrcko('Veľkosť písma uložená', 'ok');
+    }
+    function applyElvoFont() {
+        if (window.ElvoAppearance) ElvoAppearance.apply();
+    }
+    function highlightFont() {
+        const cur = String(parseFloat(elvoPref('elvoFontScale', '1')));
+        document.querySelectorAll('#fontOptions button').forEach(function(b) {
+            const active = String(parseFloat(b.getAttribute('data-f'))) === cur;
+            b.style.borderColor = active ? '#3b82f6' : 'var(--border-color)';
+            b.style.background = active ? 'rgba(59,130,246,0.12)' : 'transparent';
+        });
+    }
+    function setElvoAccent(key) {
+        if (window.ElvoAppearance) ElvoAppearance.set('elvoAccent', key);
+        highlightAccent();
+        showVrcko('Farba zvýraznenia uložená', 'ok');
+    }
+    function highlightAccent() {
+        const cur = elvoPref('elvoAccent', 'auto');
+        document.querySelectorAll('#accentOptions .accent-dot').forEach(function(b) {
+            const active = b.getAttribute('data-a') === cur;
+            b.style.borderColor = active ? 'var(--text-primary)' : 'transparent';
+            b.style.transform = active ? 'scale(1.06)' : 'none';
+        });
+    }
+    function paintToggle(id, on) {
+        const el = document.getElementById(id);
+        if (el) el.className = 'toggle-track ' + (on ? 'on' : 'off');
+    }
+    function applyNoMotion() {
+        paintToggle('trackNoMotion', elvoPref('elvoNoMotion', '0') === '1');
+        paintToggle('trackCompact', elvoPref('elvoCompact', '0') === '1');
+        paintToggle('trackContrast', elvoPref('elvoContrast', '0') === '1');
+        paintToggle('trackSolid', elvoPref('elvoSolid', '0') === '1');
+        paintToggle('trackGlass', elvoPref('elvoGlass', '0') === '1');
+        paintToggle('trackGlassClear', elvoPref('elvoGlassClear', '0') === '1');
+        paintToggle('trackUnderline', elvoPref('elvoUnderline', '0') === '1');
+    }
+    function toggleElvoPref(key, el) {
+        const on = elvoPref(key, '0') === '1';
+        // sklenený efekt a menej priehľadnosti nejdú spolu
+        if (!on && key === 'elvoGlass' && window.ElvoAppearance) { ElvoAppearance.set('elvoSolid', '0'); ElvoAppearance.set('elvoGlassClear', '0'); }
+        if (!on && key === 'elvoGlassClear' && window.ElvoAppearance) { ElvoAppearance.set('elvoSolid', '0'); ElvoAppearance.set('elvoGlass', '0'); }
+        if (!on && key === 'elvoSolid' && window.ElvoAppearance) { ElvoAppearance.set('elvoGlass', '0'); ElvoAppearance.set('elvoGlassClear', '0'); }
+        if (window.ElvoAppearance) ElvoAppearance.set(key, on ? '0' : '1');
+        applyNoMotion();
+        showVrcko('Zmena uložená', 'ok');
+    }
+    function toggleNoMotion(el) {
+        toggleElvoPref('elvoNoMotion', el);
+    }
+    function resetAppearance() {
+        if (window.ElvoAppearance) ElvoAppearance.reset();
+        highlightTheme();
+        highlightFont();
+        highlightAccent();
+        applyNoMotion();
+        showVrcko('Pôvodný vzhľad obnovený', 'ok');
+    }
+
+    function highlightTheme() {
+        const cur = elvoPref('elvoTheme', 'auto');
+        document.querySelectorAll('#themeOptions button').forEach(function(b) {
+            const active = b.getAttribute('data-t') === cur;
+            b.style.borderColor = active ? '#10b981' : 'var(--border-color)';
+            b.style.background = active ? 'rgba(16,185,129,0.12)' : 'transparent';
+            b.style.boxShadow = active ? '0 0 0 3px rgba(16,185,129,0.15)' : 'none';
+        });
+    }
+    highlightTheme();
+    applyElvoFont();
+    highlightFont();
+    highlightAccent();
+    applyNoMotion();
+
+    /* ---------- SELF-CLEAN: stare Service Workery + cache ---------- */
+    (async function selfCleanStaleSW() {
+        try {
+            const BUILD = '2026-12-12-appearance';
+            const seen = localStorage.getItem('elvo_build');
+            if (seen === BUILD) return;
+            if ('serviceWorker' in navigator) {
+                const regs = await navigator.serviceWorker.getRegistrations();
+                for (const r of regs) { try { await r.unregister(); } catch (e) {} }
+            }
+            if (window.caches && caches.keys) {
+                const keys = await caches.keys();
+                for (const k of keys) { try { await caches.delete(k); } catch (e) {} }
+            }
+            localStorage.setItem('elvo_build', BUILD);
+            console.log('[SELF-CLEAN] Stare SW + cache vymazane, build:', BUILD);
+            setTimeout(() => location.reload(), 300);
+        } catch (e) { console.log('[SELF-CLEAN] err', e); }
+    })();
+
+    /* ---------- START ---------- */
+    loadAvatar();
+    loadProfile();
+    loadDevices();
+    loadUserNotifications();
+    registerPushOnProfile().then(function () { reflectPushState(); });
+    if (window.lucide) lucide.createIcons();
+</script>
 </body>
 </html>

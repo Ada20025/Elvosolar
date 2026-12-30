@@ -1820,6 +1820,7 @@ def cloud_sync_loop():
             except: pass
 
             resp = None
+            _poll_err_txt = ''
             for _retry in range(3):
                 try:
                     # SN SmartLoggera posielame pri kazdej kontrole (z cache) — cloud tak vie,
@@ -1871,7 +1872,8 @@ def cloud_sync_loop():
                         except Exception:
                             pass
                         break
-                except Exception:
+                except Exception as _e_poll:
+                    _poll_err_txt = str(_e_poll)[:120]
                     if _retry < 2:
                         time.sleep(3)
                     continue
@@ -1879,6 +1881,8 @@ def cloud_sync_loop():
                 # Diagnostika: prečo sa box nedostane do cloudu (401 = nesedí token)
                 try:
                     _perr = resp.status_code if resp is not None else 'bez odpovede'
+                    if _poll_err_txt and resp is None:
+                        _perr = f"{_perr} ({_poll_err_txt})"
                     if getattr(cloud_sync_loop, '_last_poll_err', None) != _perr:
                         cloud_sync_loop._last_poll_err = _perr
                         log_message(f"[CLOUD SYNC] Poll zlyhal: {_perr} — cloud neprijal požiadavku (skontroluj CM5_API_TOKEN na serveri aj v boxe)")
