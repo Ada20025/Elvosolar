@@ -911,15 +911,31 @@ class SolarBackgroundService:
             soc_val = float(read_soc[0]) / 10.0
 
         # Aktualne nastavena regulacia vykonu na SmartLoggere (reg 40428, I16, gain 10).
-        # Unit 0 = SmartLogger (rovnaky unit, na ktory sa zapisuje vykon).
+        # POZOR: citanie SN/modelu pred tym mohlo zhodit TCP socket (SmartLogger po
+        # exception spojenie zatvara). Bez reconnectu vratilo citanie 40428 None a
+        # dashboard ukazoval "Max vykon - %". Preto reconnect a skus aj data unit.
         power_adjust_pct = None
         try:
-            _pa = self.tcp_read_holding_registers(device_id, 0, 40428, 1)
-            if _pa:
-                _raw_pa = _pa[0]
-                if _raw_pa > 32767:
-                    _raw_pa -= 65536
-                power_adjust_pct = round(_raw_pa / 10.0, 1)
+            _pa_units = []
+            for _u in (getattr(self, 'tcp_data_unit', {}).get(device_id), slave_id, 0):
+                try:
+                    _u = int(_u)
+                except Exception:
+                    continue
+                if _u not in _pa_units:
+                    _pa_units.append(_u)
+            for _u in _pa_units:
+                _c_pa = self.tcp_connections.get(str(device_id)) or {}
+                if not _c_pa.get('sock'):
+                    if not self.tcp_connect(device_id, tcp_ip, tcp_port):
+                        break
+                _pa = self.tcp_read_holding_registers(device_id, _u, 40428, 1)
+                if _pa:
+                    _raw_pa = _pa[0]
+                    if _raw_pa > 32767:
+                        _raw_pa -= 65536
+                    power_adjust_pct = round(_raw_pa / 10.0, 1)
+                    break
         except Exception:
             power_adjust_pct = None
         
@@ -1946,6 +1962,7 @@ class SolarBackgroundService:
                     self.log_to_terminal(
                         f"[MERANIE] {status_msg} | unit={data_unit} | P={power_val:.0f} W "
                         f"(reg {read_p}) | SOC={soc_val:.0f} % (reg {read_soc}) | "
+                        f"ADJ={(str(tcp_result.get('power_adjust_pct')) + chr(37)) if tcp_result.get('power_adjust_pct') is not None else '-'} | "
                         f"SN={(tcp_result.get('smartlogger_sn') or '-')}"
                     )
                 except Exception:

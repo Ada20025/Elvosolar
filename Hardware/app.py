@@ -2546,9 +2546,11 @@ def cloud_sync_loop():
                     sl_ip = _valid_ip(config.get('ip', ''))
                     sl_port = int(config.get('port', 502) or 502)
                     sl_unit = int(config.get('unit_id', 0) or 0)
-                    # IP/port/unit z DB ak neprišli v príkaze
+                    # IP/port/unit z DB ak neprišli v príkaze (prednostne riadok s vyplnenou IP)
                     if not sl_ip:
-                        rows = db_execute("SELECT smartlogger_ip, smartlogger_port, modbus_slave_id FROM devices LIMIT 1")
+                        rows = db_execute("SELECT smartlogger_ip, smartlogger_port, modbus_slave_id FROM devices WHERE smartlogger_ip IS NOT NULL AND smartlogger_ip != '' LIMIT 1")
+                        if not rows:
+                            rows = db_execute("SELECT smartlogger_ip, smartlogger_port, modbus_slave_id FROM devices LIMIT 1")
                         if rows:
                             sl_ip = str(rows[0].get('smartlogger_ip') or '')
                             sl_port = int(rows[0].get('smartlogger_port') or 502)
@@ -2584,7 +2586,9 @@ def cloud_sync_loop():
                     sl_port = int(config.get('port', 502) or 502)
                     sl_unit = int(config.get('unit_id', 0) or 0)
                     if not sl_ip:
-                        rows = db_execute("SELECT smartlogger_ip, smartlogger_port, modbus_slave_id FROM devices LIMIT 1")
+                        rows = db_execute("SELECT smartlogger_ip, smartlogger_port, modbus_slave_id FROM devices WHERE smartlogger_ip IS NOT NULL AND smartlogger_ip != '' LIMIT 1")
+                        if not rows:
+                            rows = db_execute("SELECT smartlogger_ip, smartlogger_port, modbus_slave_id FROM devices LIMIT 1")
                         if rows:
                             sl_ip = str(rows[0].get('smartlogger_ip') or '')
                             sl_port = int(rows[0].get('smartlogger_port') or 502)
