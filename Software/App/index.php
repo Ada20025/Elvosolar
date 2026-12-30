@@ -54,6 +54,7 @@ session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'secure' => $elvo_htt
 session_start(); if (isset($_COOKIE[session_name()])) { setcookie(session_name(), session_id(), ['expires' => 0, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']); }
 require_once 'config.php';
 require_once __DIR__ . '/security_limits.php';
+require_once __DIR__ . '/webauthn_helper.php';
 // MQTT most (web -> stroj): klient, CSRF, audit a limit pokusov.
 require_once __DIR__ . '/mqtt_lib.php';
 
@@ -918,7 +919,7 @@ $elvo_open = (bool)(preg_match('#^/(sw\.js|manifest\.json|favicon\.ico|healthche
     || preg_match('#^/api/push/(vapid|test|subscribe|unsubscribe)$#', $elvo_uri)
     || preg_match('#^/api/user/(test-email|mail-diag|change-password|delete-account)$#', $elvo_uri)
     || preg_match('#^/api/device/\d+/(telemetry|control|rename)$#', $elvo_uri)
-    || in_array($elvo_uri, ['/api/cm5/poll', '/api/cm5/result', '/api/cm5/register', '/api/cloud/sync-telemetry', '/api/report-ip', '/api/user/claim-device', '/api/cron/notifications'], true));
+    || in_array($elvo_uri, ['/api/cm5/poll', '/api/cm5/result', '/api/cm5/register', '/api/cloud/sync-telemetry', '/api/report-ip', '/api/user/claim-device', '/api/cron/notifications', '/api/auth/webauthn/login-options', '/api/auth/webauthn/login'], true));
 $elvo_gate_ok = false;
 if (!empty($_SESSION['user_id'])) {
     // prihlásený → obnov cookie
@@ -1333,7 +1334,7 @@ if (!function_exists('elvo_bot_guard')) {
     // Prihlásených používateľov a strojové API (CM5, cloud, cron, OAuth) necháva.
     function elvo_bot_guard($pdo, $path) {
         if (!empty($_SESSION['user_id'])) return;
-        foreach (['/api/cm5/', '/api/cloud/', '/api/cron/', '/api/report-ip', '/api/user/claim-device', '/healthcheck', '/health', '/auth/'] as $ex) {
+        foreach (['/api/cm5/', '/api/cloud/', '/api/cron/', '/api/report-ip', '/api/user/claim-device', '/api/auth/webauthn/', '/healthcheck', '/health', '/auth/'] as $ex) {
             if (strpos((string)$path, $ex) === 0) return;
         }
         $kind = elvo_sec_bot_kind();
@@ -1558,7 +1559,7 @@ if ($path === '/access' && $method === 'GET') {
 // (odstránené: „Zostať prihlásený“ — po zatvorení prehliadača sa vždy odhlási)
 $timeout_seconds = 300; // 5 minút nečinnosti
 
-$no_timeout_paths = ['/login', '/register', '/forgot-password', '/verify-reset-code', '/setup', '/setup.html', '/api/user/me', '/api/user/devices', '/api/user/claim-device', '/api/cm5/poll', '/api/cm5/result', '/api/cloud/sync-telemetry', '/api/report-ip', '/api/cm5/register', '/healthcheck'];
+$no_timeout_paths = ['/login', '/register', '/forgot-password', '/verify-reset-code', '/setup', '/setup.html', '/api/user/me', '/api/user/devices', '/api/user/claim-device', '/api/cm5/poll', '/api/cm5/result', '/api/cloud/sync-telemetry', '/api/report-ip', '/api/cm5/register', '/api/auth/webauthn/', '/healthcheck'];
 $apply_timeout = true;
 foreach ($no_timeout_paths as $ntp) {
     if (strpos($path, $ntp) === 0) { $apply_timeout = false; break; }
@@ -1931,11 +1932,17 @@ ELVOJS;
             }
             // PWA: po zatvorení appky sa prihlásenie zruší (sessionStorage sa pri zatvorení vymaže)
             $elvo_pwa_js = '<script>(function(){try{'
-                . 'if(!(window.matchMedia("(display-mode: standalone)").matches||window.navigator.standalone===true))return;'
+                . 'var isStandalone=(window.matchMedia("(display-mode: standalone)").matches||window.navigator.standalone===true);'
+                . 'var ua=navigator.userAgent||"";'
+                . 'var isMobile=/Android|iPhone|iPad|iPod|Mobile|Mobi/i.test(ua)||((navigator.maxTouchPoints||0)>1&&window.matchMedia&&window.matchMedia("(pointer: coarse)").matches);'
+                // Mobil v prehliadaci: neodhlasuje pri prejdení — vracia sa cez odtlačok / tvár.
+                // PC prehliadač aj PWA: po zatvorení alebo prejdení preč sa odhlási.
+                . 'if(!isStandalone&&isMobile)return;'
                 . 'var elvoSeen=false;try{elvoSeen=!!sessionStorage.getItem("elvo_pwa_launch");sessionStorage.setItem("elvo_pwa_launch","1");}catch(e){}'
                 . 'var bp=' . json_encode((string)($base_path ?? '')) . ';'
-                . 'var p=location.pathname;if(!elvoSeen&&p!==bp+"/login"&&p!==bp+"/logout"&&p!==bp+"/register"&&p!==bp+"/forgot-password"&&p!==bp+"/verify-login"&&p.indexOf(bp+"/auth/")!==0){location.replace(bp+"/logout");return;}'
-                . 'var navUntil=0;function markNav(){navUntil=Date.now()+5000;}if(window.navigation&&window.navigation.addEventListener){try{window.navigation.addEventListener("navigate",markNav);}catch(e){}}document.addEventListener("click",function(e){var t=e.target;if(!t||!t.closest)return;var a=t.closest("a[href]");if(a){var h=a.getAttribute("href")||"";if(h&&h.charAt(0)!=="#"&&a.target!=="_blank")markNav();}else{var oc=t.closest("[onclick]");if(oc&&/location|pairNewDevice/.test(oc.getAttribute("onclick")||""))markNav();}},true);document.addEventListener("submit",markNav,true);window.addEventListener("popstate",markNav);'
+                . 'var p=location.pathname;if(isStandalone&&!elvoSeen&&p!==bp+"/login"&&p!==bp+"/logout"&&p!==bp+"/register"&&p!==bp+"/forgot-password"&&p!==bp+"/verify-login"&&p.indexOf(bp+"/auth/")!==0){location.replace(bp+"/logout");return;}'
+                . 'if(p===bp+"/login"||p===bp+"/logout"||p===bp+"/register"||p===bp+"/forgot-password"||p===bp+"/verify-login"||p.indexOf(bp+"/auth/")===0)return;'
+                . 'var navUntil=0;function markNav(){navUntil=Date.now()+5000;}if(window.navigation&&window.navigation.addEventListener){try{window.navigation.addEventListener("navigate",markNav);}catch(e){}}document.addEventListener("click",function(e){var t=e.target;if(!t||!t.closest)return;var a=t.closest("a[href]");if(a){var h=a.getAttribute("href")||"";var internal=false;try{var u=new URL(a.href,location.href);internal=(u.origin===location.origin);}catch(err){}if(h&&h.charAt(0)!=="#"&&a.target!=="_blank"&&internal)markNav();}else{var oc=t.closest("[onclick]");if(oc&&/location|pairNewDevice/.test(oc.getAttribute("onclick")||""))markNav();}},true);document.addEventListener("submit",markNav,true);window.addEventListener("popstate",markNav);'
                 . 'var sent=false;function doOut(){if(sent||Date.now()<navUntil)return;sent=true;try{if(navigator.sendBeacon){navigator.sendBeacon(bp+"/logout");}else{fetch(bp+"/logout",{method:"POST",credentials:"same-origin",keepalive:true});}}catch(e){}}document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden"){doOut();}else if(sent){location.replace(bp+"/login");}});window.addEventListener("pagehide",doOut);'
                 . '}catch(e){}})();</script>';
             if (stripos($elvo_html, '</body>') !== false) {
@@ -3949,6 +3956,208 @@ elseif (preg_match('#^/auth/(google|apple|microsoft)(/callback)?$#', $path, $mOa
     flash('Vitajte, ' . htmlspecialchars((string)$oauthUser['username']) . '! (prihlásenie cez ' . ucfirst($oauthProv) . ')', 'success');
     header('Location: ' . $base_path . '/');
     exit;
+}
+
+// --- WEBAUTHN (odtlačok prsta / Face ID) — registrácia a prihlásenie ---
+elseif ($path === '/api/auth/webauthn/status' && $method === 'GET') {
+    if (empty($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
+    elvo_wa_ensure_table($pdo);
+    $cnt = 0;
+    try {
+        $st = $pdo->prepare("SELECT COUNT(*) FROM webauthn_credentials WHERE user_id = ?");
+        $st->execute([(int)$_SESSION['user_id']]);
+        $cnt = (int)$st->fetchColumn();
+    } catch (Throwable $e) { /* ostane 0 */ }
+    send_json(['status' => 'success', 'count' => $cnt]);
+}
+
+elseif ($path === '/api/auth/webauthn/register-options' && $method === 'POST') {
+    if (empty($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
+    elvo_wa_ensure_table($pdo);
+    $ctx = elvo_wa_context();
+    $challenge = elvo_wa_b64url_encode(random_bytes(32));
+    $_SESSION['elvo_wa_reg'] = [
+        'challenge' => $challenge,
+        'expires' => time() + 300,
+        'origin' => $ctx['origin'],
+        'rpId' => $ctx['rpId'],
+    ];
+    $st = $pdo->prepare("SELECT id, username, email FROM users WHERE id = ? LIMIT 1");
+    $st->execute([(int)$_SESSION['user_id']]);
+    $u = $st->fetch();
+    if (!$u) send_json(['status' => 'error', 'message' => 'Účet nenájdený'], 404);
+    $exclude = [];
+    try {
+        $stE = $pdo->prepare("SELECT credential_id, transports FROM webauthn_credentials WHERE user_id = ?");
+        $stE->execute([(int)$_SESSION['user_id']]);
+        foreach ($stE->fetchAll() as $r) {
+            $tr = array_values(array_filter(array_map('trim', explode(',', (string)($r['transports'] ?? '')))));
+            $item = ['type' => 'public-key', 'id' => (string)$r['credential_id']];
+            if ($tr) $item['transports'] = $tr;
+            $exclude[] = $item;
+        }
+    } catch (Throwable $e) { /* exclude je volitelne */ }
+    send_json(['status' => 'success', 'options' => [
+        'challenge' => $challenge,
+        'rp' => ['name' => 'ElvoControll', 'id' => $ctx['rpId']],
+        'user' => [
+            'id' => elvo_wa_b64url_encode((string)$u['id']),
+            'name' => (string)$u['email'],
+            'displayName' => (string)$u['username'],
+        ],
+        'pubKeyCredParams' => [
+            ['type' => 'public-key', 'alg' => -7],
+            ['type' => 'public-key', 'alg' => -257],
+        ],
+        'authenticatorSelection' => [
+            'authenticatorAttachment' => 'platform',
+            'residentKey' => 'required',
+            'requireResidentKey' => true,
+            'userVerification' => 'required',
+        ],
+        'timeout' => 60000,
+        'attestation' => 'none',
+        'excludeCredentials' => $exclude,
+    ]]);
+}
+
+elseif ($path === '/api/auth/webauthn/register' && $method === 'POST') {
+    if (empty($_SESSION['user_id'])) send_json(['status' => 'error', 'message' => 'Neprihlásený'], 401);
+    $sess = $_SESSION['elvo_wa_reg'] ?? null;
+    unset($_SESSION['elvo_wa_reg']);
+    if (!is_array($sess) || empty($sess['challenge']) || (int)($sess['expires'] ?? 0) < time()) {
+        send_json(['status' => 'error', 'message' => 'Platnosť registrácie vypršala — skús znova.'], 400);
+    }
+    try {
+        elvo_wa_ensure_table($pdo);
+        $data = get_json_input();
+        $resp = is_array($data['response'] ?? null) ? $data['response'] : [];
+        $clientDataJSON = elvo_wa_b64url_decode((string)($resp['clientDataJSON'] ?? ''));
+        $attObj = elvo_wa_b64url_decode((string)($resp['attestationObject'] ?? ''));
+        if ($clientDataJSON === '' || $attObj === '') throw new Exception('Chýbajú dáta zariadenia.');
+        $cd = json_decode($clientDataJSON, true);
+        if (!is_array($cd) || ($cd['type'] ?? '') !== 'webauthn.create') throw new Exception('Neplatný typ registrácie.');
+        if (!hash_equals((string)$sess['challenge'], (string)($cd['challenge'] ?? ''))) throw new Exception('Neplatná výzva.');
+        $ctx = elvo_wa_context();
+        if (rtrim((string)($cd['origin'] ?? ''), '/') !== rtrim((string)$sess['origin'], '/')) throw new Exception('Neplatný pôvod požiadavky.');
+        $pos = 0;
+        $att = elvo_wa_cbor_decode($attObj, $pos);
+        if (!is_array($att) || !isset($att['authData'])) throw new Exception('Neplatné attestation dáta.');
+        $authData = (string)$att['authData'];
+        $ad = elvo_wa_parse_authdata($authData);
+        if (!hash_equals(hash('sha256', (string)$sess['rpId'], true), $ad['rpIdHash'])) throw new Exception('Nesedí doména (RP ID).');
+        if (!($ad['flags'] & 0x01) || !($ad['flags'] & 0x04) || !($ad['flags'] & 0x40)) throw new Exception('Zariadenie nevykonalo overenie používateľa.');
+        if ($ad['credId'] === '' || $ad['publicKeyCose'] === '') throw new Exception('Chýba verejný kľúč.');
+        $credId = elvo_wa_b64url_encode($ad['credId']);
+        $pubKeyB64 = elvo_wa_b64url_encode($ad['publicKeyCose']);
+        // Over, že kľúč sa dá načítať (ES256/RS256)
+        $tmpPos = 0;
+        $tmpKey = elvo_wa_cbor_decode($ad['publicKeyCose'], $tmpPos);
+        elvo_wa_cose_to_pem($tmpKey);
+        $transports = '';
+        if (is_array($data['transports'] ?? null)) {
+            $transports = substr(implode(',', array_map(function ($t) { return preg_replace('/[^a-z]/', '', strtolower((string)$t)); }, $data['transports'])), 0, 64);
+        } elseif (isset($resp['transports']) && is_array($resp['transports'])) {
+            $transports = substr(implode(',', array_map(function ($t) { return preg_replace('/[^a-z]/', '', strtolower((string)$t)); }, $resp['transports'])), 0, 64);
+        }
+        $uid = (int)$_SESSION['user_id'];
+        $exists = null;
+        try {
+            $stX = $pdo->prepare("SELECT id, user_id FROM webauthn_credentials WHERE credential_id = ? LIMIT 1");
+            $stX->execute([$credId]);
+            $exists = $stX->fetch();
+        } catch (Throwable $eX) { $exists = null; }
+        if ($exists) {
+            if ((int)$exists['user_id'] !== $uid) throw new Exception('Tento odtlačok patrí inému účtu.');
+            $pdo->prepare("UPDATE webauthn_credentials SET public_key = ?, sign_count = ?, transports = ?, device_name = ? WHERE id = ?")
+                ->execute([$pubKeyB64, (int)$ad['signCount'], $transports, substr((string)($_SERVER['HTTP_USER_AGENT'] ?? 'Zariadenie'), 0, 120), (int)$exists['id']]);
+        } else {
+            $pdo->prepare("INSERT INTO webauthn_credentials (user_id, credential_id, public_key, sign_count, transports, device_name) VALUES (?, ?, ?, ?, ?, ?)")
+                ->execute([$uid, $credId, $pubKeyB64, (int)$ad['signCount'], $transports, substr((string)($_SERVER['HTTP_USER_AGENT'] ?? 'Zariadenie'), 0, 120)]);
+        }
+        if (function_exists('elvo_sec_log')) elvo_sec_log($pdo, 'webauthn_registered', 'user#' . $uid);
+        send_json(['status' => 'success', 'message' => 'Odtlačok / tvár bol uložený. Nabudúce sa prihlásiš bez hesla.']);
+    } catch (Throwable $eWr) {
+        send_json(['status' => 'error', 'message' => $eWr->getMessage()], 400);
+    }
+}
+
+elseif ($path === '/api/auth/webauthn/login-options' && $method === 'POST') {
+    elvo_wa_ensure_table($pdo);
+    $ctx = elvo_wa_context();
+    $challenge = elvo_wa_b64url_encode(random_bytes(32));
+    $_SESSION['elvo_wa_login'] = [
+        'challenge' => $challenge,
+        'expires' => time() + 300,
+        'origin' => $ctx['origin'],
+        'rpId' => $ctx['rpId'],
+    ];
+    send_json(['status' => 'success', 'options' => [
+        'challenge' => $challenge,
+        'rpId' => $ctx['rpId'],
+        'timeout' => 60000,
+        'userVerification' => 'required',
+        'allowCredentials' => [],
+    ]]);
+}
+
+elseif ($path === '/api/auth/webauthn/login' && $method === 'POST') {
+    $sess = $_SESSION['elvo_wa_login'] ?? null;
+    unset($_SESSION['elvo_wa_login']);
+    if (!is_array($sess) || empty($sess['challenge']) || (int)($sess['expires'] ?? 0) < time()) {
+        send_json(['status' => 'error', 'message' => 'Platnosť prihlásenia vypršala — skús znova.'], 400);
+    }
+    try {
+        elvo_wa_ensure_table($pdo);
+        $data = get_json_input();
+        $credId = (string)($data['id'] ?? '');
+        if ($credId === '') throw new Exception('Chýba ID odtlačku.');
+        $st = $pdo->prepare("SELECT * FROM webauthn_credentials WHERE credential_id = ? LIMIT 1");
+        $st->execute([$credId]);
+        $cred = $st->fetch();
+        if (!$cred) throw new Exception('Tento odtlačok / tvár nie je zaregistrovaný. Prihlás sa heslom a zapni ho v Nastaveniach.');
+        $resp = is_array($data['response'] ?? null) ? $data['response'] : [];
+        $clientDataJSON = elvo_wa_b64url_decode((string)($resp['clientDataJSON'] ?? ''));
+        $authData = elvo_wa_b64url_decode((string)($resp['authenticatorData'] ?? ''));
+        $sig = elvo_wa_b64url_decode((string)($resp['signature'] ?? ''));
+        if ($clientDataJSON === '' || $authData === '' || $sig === '') throw new Exception('Chýbajú dáta overenia.');
+        $cd = json_decode($clientDataJSON, true);
+        if (!is_array($cd) || ($cd['type'] ?? '') !== 'webauthn.get') throw new Exception('Neplatný typ prihlásenia.');
+        if (!hash_equals((string)$sess['challenge'], (string)($cd['challenge'] ?? ''))) throw new Exception('Neplatná výzva.');
+        if (rtrim((string)($cd['origin'] ?? ''), '/') !== rtrim((string)$sess['origin'], '/')) throw new Exception('Neplatný pôvod požiadavky.');
+        $ad = elvo_wa_parse_authdata($authData);
+        if (!hash_equals(hash('sha256', (string)$sess['rpId'], true), $ad['rpIdHash'])) throw new Exception('Nesedí doména (RP ID).');
+        if (!($ad['flags'] & 0x01) || !($ad['flags'] & 0x04)) throw new Exception('Neprebehlo overenie odtlačkom / tvárou.');
+        $oldCount = (int)$cred['sign_count'];
+        if ($ad['signCount'] > 0 && $oldCount > 0 && $ad['signCount'] <= $oldCount) throw new Exception('Neplatný počítadlo podpisu — použi znova registrované zariadenie.');
+        $clientDataHash = hash('sha256', $clientDataJSON, true);
+        if (!elvo_wa_verify_signature((string)$cred['public_key'], $authData, $clientDataHash, $sig)) {
+            throw new Exception('Podpis sa neoveril.');
+        }
+        $uid = (int)$cred['user_id'];
+        $stU = $pdo->prepare("SELECT * FROM users WHERE id = ? LIMIT 1");
+        $stU->execute([$uid]);
+        $user = $stU->fetch();
+        $roleAllowed = $user && in_array((string)($user['role'] ?? ''), ['admin', 'editor', 'user', 'demo'], true);
+        if (!$user || !$roleAllowed) throw new Exception('Tento účet je zablokovaný.');
+        try { $user = elvo_promote_admin_if_listed($pdo, $user); } catch (Throwable $eP) {}
+        try { $user = elvo_ensure_some_admin($pdo, $user); } catch (Throwable $eA) {}
+        $pdo->prepare("UPDATE webauthn_credentials SET sign_count = ?, last_used = ? WHERE id = ?")
+            ->execute([max($oldCount, (int)$ad['signCount']), date('Y-m-d H:i:s'), (int)$cred['id']]);
+        unset($_SESSION['pending_login']);
+        session_regenerate_id(true);
+        $_SESSION['user_id'] = (int)$user['id'];
+        $_SESSION['username'] = (string)$user['username'];
+        $_SESSION['email'] = (string)($user['email'] ?? '');
+        $_SESSION['role'] = (string)($user['role'] ?? (($user['role'] ?? 'user')));
+        $_SESSION['last_activity'] = time();
+        $_SESSION['kill_epoch'] = elvo_kill_at($pdo);
+        $_SESSION['session_ver'] = (int)elvo_user_session_ver($pdo, (int)$user['id']);
+        try { elvo_sec_log($pdo, 'login_ok', (string)($user['email'] ?? '') . ' (webauthn)'); } catch (Throwable $eL) {}
+        send_json(['status' => 'success', 'redirect' => $base_path . '/']);
+    } catch (Throwable $eWl) {
+        send_json(['status' => 'error', 'message' => $eWl->getMessage()], 401);
+    }
 }
 
 elseif ($path === '/login') {

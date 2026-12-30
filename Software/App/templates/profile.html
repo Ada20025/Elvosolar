@@ -952,6 +952,16 @@
                     <p>Zmena hesla a bezpečné ukončenie relácie.</p>
                 </div>
             </div>
+            <div class="glass-card" id="biometricCard" style="display:none;">
+                <div class="card-header">
+                    <span class="card-title"><i data-lucide="fingerprint" style="width:14px;height:14px;color:#34d399;"></i> Prihlásenie odtlačkom / tvárou</span>
+                </div>
+                <p class="hint" id="biometricStatus" style="margin-bottom:12px;">Na tomto mobile môžeš prihlásenie na webe odomknúť odtlačkom prsta alebo tvárou (Face ID).</p>
+                <div class="btn-row">
+                    <button type="button" class="btn-primary" id="btnEnrollBiometric" onclick="enrollBiometric()">Zapnúť odtlačok / tvár</button>
+                </div>
+                <div id="biometricEnrollMsg" class="msg-box hidden"></div>
+            </div>
             <div class="glass-card">
                 <div class="card-header">
                     <span class="card-title"><i data-lucide="lock" style="width:14px;height:14px;color:var(--accent-battery);"></i> Zmena hesla</span>
@@ -1531,6 +1541,98 @@
         } catch(e) { console.error(e); }
     }
 
+    /* ---------- BIOMETRICKÉ PRIHLÁSENIE (odtlačok / tvár) ---------- */
+    var ELVO_BP = <?php echo json_encode($base_path ?? ''); ?>;
+    function profileB64uToBytes(s) {
+        s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+        while (s.length % 4) s += '=';
+        var bin = atob(s);
+        var out = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+    }
+    function profileBytesToB64u(buf) {
+        var bytes = new Uint8Array(buf || new ArrayBuffer(0));
+        var bin = '';
+        for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    }
+    async function initBiometricCard() {
+        var card = document.getElementById('biometricCard');
+        if (!card) return;
+        try {
+            var ua = navigator.userAgent || '';
+            var isMobile = /Android|iPhone|iPad|iPod|Mobile|Mobi/i.test(ua) || ((navigator.maxTouchPoints || 0) > 1 && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+            var supported = !!(isMobile && window.PublicKeyCredential && navigator.credentials);
+            if (supported && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+                try { supported = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch (e) { supported = false; }
+            }
+            if (!supported) { card.style.display = 'none'; return; }
+            card.style.display = '';
+            var r = await fetch(ELVO_BP + '/api/auth/webauthn/status', { credentials: 'same-origin' });
+            var d = await r.json();
+            if (d && d.status === 'success' && d.count > 0) {
+                var st = document.getElementById('biometricStatus');
+                var btn = document.getElementById('btnEnrollBiometric');
+                if (st) st.textContent = 'Odtlačok / tvár je zapnutý na tomto účte (' + d.count + '). Na prihlásenie stačí odtlačok alebo tvár.';
+                if (btn) btn.textContent = 'Pridať ďalší odtlačok / tvár';
+            }
+        } catch (e) { card.style.display = 'none'; }
+    }
+    async function enrollBiometric() {
+        var msg = document.getElementById('biometricEnrollMsg');
+        var btn = document.getElementById('btnEnrollBiometric');
+        function showMsg(text, ok) {
+            if (!msg) return;
+            msg.style.background = ok ? 'rgba(16,185,129,0.1)' : 'rgba(244,63,94,0.1)';
+            msg.style.color = ok ? 'var(--accent-battery)' : 'var(--accent-warn)';
+            msg.textContent = text;
+            msg.classList.remove('hidden');
+        }
+        if (!window.PublicKeyCredential || !navigator.credentials) { showMsg('Tento prehliadač nepodporuje odtlačok / tvár.', false); return; }
+        if (btn) btn.disabled = true;
+        try {
+            var ro = await fetch(ELVO_BP + '/api/auth/webauthn/register-options', {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' }, body: '{}'
+            });
+            var rd = await ro.json();
+            if (!rd || rd.status !== 'success') throw new Error((rd && rd.message) || 'Server neodpovedal.');
+            var opts = rd.options;
+            opts.challenge = profileB64uToBytes(opts.challenge);
+            if (opts.user && opts.user.id) opts.user.id = profileB64uToBytes(opts.user.id);
+            opts.excludeCredentials = (opts.excludeCredentials || []).map(function (c) {
+                return { type: c.type || 'public-key', id: profileB64uToBytes(c.id), transports: c.transports };
+            });
+            var cred = await navigator.credentials.create({ publicKey: opts });
+            if (!cred) throw new Error('Zariadenie nevrátilo žiadny kľúč.');
+            var transports = [];
+            try { if (cred.response.getTransports) transports = cred.response.getTransports(); } catch (e) {}
+            var rr = await fetch(ELVO_BP + '/api/auth/webauthn/register', {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    id: cred.id, rawId: profileBytesToB64u(cred.rawId), type: cred.type, transports: transports,
+                    response: {
+                        clientDataJSON: profileBytesToB64u(cred.response.clientDataJSON),
+                        attestationObject: profileBytesToB64u(cred.response.attestationObject)
+                    }
+                })
+            });
+            var d = await rr.json();
+            if (!d || d.status !== 'success') throw new Error((d && d.message) || 'Registrácia zlyhala.');
+            showMsg(d.message || 'Odtlačok / tvár bol uložený.', true);
+            initBiometricCard();
+        } catch (e) {
+            var text = (e && e.name === 'NotAllowedError')
+                ? 'Overenie bolo zrušené alebo zlyhalo. Skús znova.'
+                : (e && e.message ? e.message : 'Registrácia zlyhala.');
+            showMsg(text, false);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
     /* ---------- HESLO ---------- */
     async function changePassword() {
         const cur = document.getElementById('currentPassword').value;
@@ -1769,6 +1871,7 @@
     loadAvatar();
     loadProfile();
     loadDevices();
+    initBiometricCard();
     loadUserNotifications();
     registerPushOnProfile().then(function () { reflectPushState(); });
     if (window.lucide) lucide.createIcons();

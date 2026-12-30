@@ -10,7 +10,7 @@
     <meta name="theme-color" content="#020617">
     <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/templates/fonts.css">
     <style>
         *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -393,10 +393,6 @@
                     </div>
                 </div>
 
-                <div style="display:flex;align-items:center;gap:10px;margin-top:4px;">
-                    <input type="checkbox" id="stay_logged_in" name="stay_logged_in" value="1" style="width:16px;height:16px;accent-color:#6366f1;cursor:pointer;">
-                    <label for="stay_logged_in" style="font-size:12px;font-weight:600;color:#64748b;cursor:pointer;">Zostať prihlásený (90 dní)</label>
-                </div>
                 <?php if (!empty($ts_site ?? '')): ?>
                 <!-- Cloudflare Turnstile: políčko „nie som robot“ (zobrazí sa len ak sú nastavené kľúče) -->
                 <div class="cf-turnstile" data-sitekey="<?php echo htmlspecialchars($ts_site); ?>" data-theme="dark" data-size="flexible" style="margin:0 0 14px 0;"></div>
@@ -404,6 +400,18 @@
                 <?php endif; ?>
                 <button type="submit" class="submit-btn">Prihlásiť sa</button>
             </form>
+
+            <!-- Biometrické prihlásenie (odtlačok prsta / Face ID) — iba mobil s podporou -->
+            <div id="biometricLoginBox" class="hidden" style="margin-top:16px;">
+                <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#64748b;">
+                    <span style="flex:1;height:1px;background:rgba(148,163,184,0.25);"></span>alebo<span style="flex:1;height:1px;background:rgba(148,163,184,0.25);"></span>
+                </div>
+                <button type="button" id="btnBiometricLogin" onclick="elvoBiometricLogin()" style="width:100%;padding:15px;border-radius:14px;border:1px solid rgba(16,185,129,0.45);background:rgba(16,185,129,0.14);color:#34d399;font-size:14px;font-weight:800;font-family:'Plus Jakarta Sans',sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:10px;">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 11a2 2 0 012 2v3a6 6 0 01-.3 2"/><path d="M8.5 12a3.5 3.5 0 017 0v3a10 10 0 01-.5 3"/><path d="M5 12a7 7 0 0110.5-6"/><path d="M12 5a7 7 0 017 7v2"/><path d="M5.5 15a12 12 0 00.5 3"/></svg>
+                    Prihlásiť sa odtlačkom / tvárou
+                </button>
+                <div id="biometricMsg" class="flash-msg flash-error hidden" style="margin-top:12px;"></div>
+            </div>
 
             <?php $oauthBtns = $oauth ?? []; if (!empty($oauthBtns)): ?>
             <div class="oauth-sep"><span>alebo cez</span></div>
@@ -436,7 +444,9 @@
             <?php endif; ?>
 
             <div class="form-links">
+                <?php if (!defined('ELVO_ALLOW_REGISTRATION') || ELVO_ALLOW_REGISTRATION): ?>
                 <a href="<?php echo $base_path; ?>/register" class="form-link">Vytvoriť profil</a>
+                <?php endif; ?>
                 <a href="<?php echo $base_path; ?>/forgot-password" class="form-link">Zabudli ste heslo?</a>
             </div>
         </div>
@@ -506,6 +516,86 @@
                 pw.type = 'password';
                 open.classList.remove('hidden');
                 closed.classList.add('hidden');
+            }
+        }
+
+        /* ---------- BIOMETRICKÉ PRIHLÁSENIE (WebAuthn: odtlačok / tvár) ---------- */
+        var ELVO_BP = <?php echo json_encode($base_path ?? ''); ?>;
+        function elvoB64uToBytes(s) {
+            s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+            while (s.length % 4) s += '=';
+            var bin = atob(s);
+            var out = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+            return out;
+        }
+        function elvoBytesToB64u(buf) {
+            var bytes = new Uint8Array(buf || new ArrayBuffer(0));
+            var bin = '';
+            for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+        }
+        (async function elvoInitBiometricLogin() {
+            try {
+                var ua = navigator.userAgent || '';
+                var isMobile = /Android|iPhone|iPad|iPod|Mobile|Mobi/i.test(ua) || ((navigator.maxTouchPoints || 0) > 1 && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+                if (!isMobile || !window.PublicKeyCredential || !navigator.credentials) return;
+                if (PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+                    var ok = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+                    if (!ok) return;
+                }
+                var box = document.getElementById('biometricLoginBox');
+                if (box) box.classList.remove('hidden');
+            } catch (e) { /* ostane klasické prihlasovanie */ }
+        })();
+        async function elvoBiometricLogin() {
+            var msg = document.getElementById('biometricMsg');
+            var btn = document.getElementById('btnBiometricLogin');
+            if (msg) { msg.classList.add('hidden'); msg.textContent = ''; }
+            if (!window.PublicKeyCredential || !navigator.credentials) {
+                if (msg) { msg.textContent = 'Tento prehliadač nepodporuje odtlačok / tvár.'; msg.classList.remove('hidden'); }
+                return;
+            }
+            if (btn) btn.disabled = true;
+            try {
+                var ro = await fetch(ELVO_BP + '/api/auth/webauthn/login-options', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' }, body: '{}'
+                });
+                var rd = await ro.json();
+                if (!rd || rd.status !== 'success') throw new Error((rd && rd.message) || 'Server neodpovedal.');
+                var opts = rd.options;
+                opts.challenge = elvoB64uToBytes(opts.challenge);
+                opts.allowCredentials = (opts.allowCredentials || []).map(function (c) {
+                    return { type: c.type || 'public-key', id: elvoB64uToBytes(c.id), transports: c.transports };
+                });
+                var cred = await navigator.credentials.get({ publicKey: opts });
+                var r2 = await fetch(ELVO_BP + '/api/auth/webauthn/login', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        id: cred.id, rawId: elvoBytesToB64u(cred.rawId), type: cred.type,
+                        response: {
+                            clientDataJSON: elvoBytesToB64u(cred.response.clientDataJSON),
+                            authenticatorData: elvoBytesToB64u(cred.response.authenticatorData),
+                            signature: elvoBytesToB64u(cred.response.signature),
+                            userHandle: cred.response.userHandle ? elvoBytesToB64u(cred.response.userHandle) : undefined
+                        }
+                    })
+                });
+                var d2 = await r2.json();
+                if (d2 && d2.status === 'success') {
+                    window.location.href = d2.redirect || (ELVO_BP + '/');
+                    return;
+                }
+                throw new Error((d2 && d2.message) || 'Prihlásenie zlyhalo.');
+            } catch (e) {
+                var text = (e && e.name === 'NotAllowedError')
+                    ? 'Overenie odtlačkom / tvárou bolo zrušené alebo neprešlo.'
+                    : (e && e.message ? e.message : 'Prihlásenie zlyhalo.');
+                if (msg) { msg.textContent = text; msg.classList.remove('hidden'); }
+            } finally {
+                if (btn) btn.disabled = false;
             }
         }
     </script>

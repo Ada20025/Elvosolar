@@ -82,6 +82,11 @@ tail -n 20 ~/Hardware/diagnostics/led.log
   - ak token na serveri nie je nastavený, API beží v kompatibilnom režime a box sa pripojí bez tokenu.
 - Skontroluj log boxu: `elvo-log` — pri chybe tam je HTTP kód (napr. `HTTP 401 — cloud neprijal telemetriu`).
 
+## Prihlásenie a odhlásenie
+- **PC (prehliadač):** po zatvorení karty/okna alebo po prejdení inam sa relácia odhlási.
+- **Mobil s odtlačkom / Face ID:** v Nastavenia účtu → Zabezpečenie zapni „Prihlásenie odtlačkom / tvárou“. Na prihlasovacej stránke sa potom zobrazí tlačidlo na prihlásenie bez hesla.
+- **Mobil v prehliadači:** pri prejdení inam sa neodhlasuje — vrátiš sa cez odtlačok alebo tvár.
+
 ### Častá chyba: `HTTP 401` na telemetrii / `HTTP 403` pri štartovej registrácii
 Príčina je nesedžiaci alebo chýbajúci `CM5_API_TOKEN` medzi serverom a boxom.
 1. Na serveri (hosting) skontroluj premennú prostredia `CM5_API_TOKEN`.
