@@ -4753,15 +4753,21 @@ elseif (preg_match('#^/api/device/(\d+)/led$#', $path, $matches) && $method === 
         $isInfoMode = ($mode === 'info_on' || $mode === 'info_off');
         $isBrightMode = ($mode === 'brightness');
         $prevOn = false;
+        $prevInfo = null;
         try {
             $stP = $pdo->prepare("SELECT `value` FROM system_settings WHERE `key` = ? LIMIT 1");
             $stP->execute(['led_state_' . $target_id]);
             $rowP = $stP->fetch();
-            if ($rowP) { $prev = json_decode((string)$rowP['value'], true); $prevOn = !empty($prev['on']); }
+            if ($rowP) {
+                $prev = json_decode((string)$rowP['value'], true);
+                $prevOn = !empty($prev['on']);
+                $prevInfo = (is_array($prev) && array_key_exists('info', $prev)) ? (bool)$prev['info'] : null;
+            }
         } catch (Exception $eP) { /* ignore */ }
         elvo_set_setting($pdo, 'led_state_' . $target_id, json_encode([
             'on' => ($isInfoMode || $isBrightMode) ? $prevOn : ($mode !== 'off'),
             'brightness' => $brightness,
+            'info' => $isInfoMode ? ($mode === 'info_on') : $prevInfo,
             'at' => date('c'),
         ]));
         send_json([
@@ -5077,6 +5083,7 @@ elseif (preg_match('#^/api/device/(\d+)/telemetry$#', $path, $matches) && $metho
         // stav svetla z DB
         'led_on' => is_array($ledState) ? (bool)($ledState['on'] ?? false) : null,
         'led_brightness' => is_array($ledState) && isset($ledState['brightness']) ? intval($ledState['brightness']) : null,
+        'led_info' => is_array($ledState) && array_key_exists('info', $ledState) ? (bool)$ledState['info'] : null,
         // odpovedalo za posledných 15 min?
         'last_telemetry_at' => $latest ? $latest['timestamp'] : null,
         'comm_ok' => (($elvoCommOk && $elvoSlOk) || $elvoDbOnline),

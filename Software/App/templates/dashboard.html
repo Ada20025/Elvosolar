@@ -3187,8 +3187,8 @@
         function restoreLedInfo() {
             const el = document.getElementById('ledInfoToggle');
             if (!el) return;
-            let v = '1';
-            try { v = localStorage.getItem('elvo_led_info_' + (metaEl ? metaEl.getAttribute('data-device-id') : 'default')) || '1'; } catch (e) {}
+            let v = '0';
+            try { v = localStorage.getItem('elvo_led_info_' + (metaEl ? metaEl.getAttribute('data-device-id') : 'default')) || '0'; } catch (e) {}
             el.checked = (v !== '0');
         }
 
@@ -3410,6 +3410,12 @@
                     const srvBrightness = num(data.led_brightness);
                     updateLedUi(data.led_on === true || Number(data.led_on) === 1,
                         srvBrightness !== null ? srvBrightness : ledBrightness);
+                }
+                if (data.led_info !== null && data.led_info !== undefined) {
+                    const infOn = (data.led_info === true || Number(data.led_info) === 1);
+                    const infoEl = document.getElementById('ledInfoToggle');
+                    if (infoEl) infoEl.checked = infOn;
+                    try { localStorage.setItem('elvo_led_info_' + (metaEl ? metaEl.getAttribute('data-device-id') : 'default'), infOn ? '1' : '0'); } catch (e) {}
                 }
 
                 // Zvyrazni aktivny rezim prevadzky (Zap/Vyp/SmartAI) podla DB

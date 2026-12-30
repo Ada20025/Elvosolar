@@ -1380,6 +1380,7 @@
     /* ---------- ZARIADENIA ---------- */
     let profileLedOn = false;
     let profileLedBrightness = 100;
+    let profileLedInfo = false;
     let profileLedTimer = null;
 
     function profileLedDevId() {
@@ -1403,11 +1404,7 @@
             torch.style.borderColor = profileLedOn ? '#f59e0b' : '';
         }
         const info = document.getElementById('trackLedInfo');
-        if (info) {
-            let inf = '1';
-            try { inf = localStorage.getItem(profileLedInfoKey()) || '1'; } catch (e) {}
-            info.className = 'toggle-track ' + (inf !== '0' ? 'on' : 'off');
-        }
+        if (info) info.className = 'toggle-track ' + (profileLedInfo ? 'on' : 'off');
         try { localStorage.setItem(profileLedStateKey(), JSON.stringify({ on: profileLedOn, brightness: profileLedBrightness })); } catch (e) {}
     }
 
@@ -1429,12 +1426,14 @@
         if (!id) return;
         let on = false;
         let pct = 100;
+        let inf = false;
         try {
             const saved = JSON.parse(localStorage.getItem(profileLedStateKey()) || 'null');
             if (saved && typeof saved === 'object') {
                 on = saved.on === true;
                 pct = parseInt(saved.brightness, 10) || 100;
             }
+            inf = localStorage.getItem(profileLedInfoKey()) === '1';
         } catch (e) {}
         try {
             const r = await fetch('/api/device/' + id + '/data', { credentials: 'same-origin' });
@@ -1442,8 +1441,11 @@
             if (d && d.status === 'success') {
                 if (d.led_on !== null && d.led_on !== undefined) on = (d.led_on === true || Number(d.led_on) === 1);
                 if (d.led_brightness !== null && d.led_brightness !== undefined) pct = parseInt(d.led_brightness, 10) || pct;
+                if (d.led_info !== null && d.led_info !== undefined) inf = (d.led_info === true || Number(d.led_info) === 1);
             }
         } catch (e) {}
+        profileLedInfo = inf;
+        try { localStorage.setItem(profileLedInfoKey(), inf ? '1' : '0'); } catch (e) {}
         updateProfileLedUi(on, pct);
     }
 
@@ -1457,14 +1459,14 @@
     }
 
     async function toggleProfileLedInfo() {
-        let cur = '1';
-        try { cur = localStorage.getItem(profileLedInfoKey()) || '1'; } catch (e) {}
-        const nextOn = cur === '0';
+        const nextOn = !profileLedInfo;
+        profileLedInfo = nextOn;
         try { localStorage.setItem(profileLedInfoKey(), nextOn ? '1' : '0'); } catch (e) {}
         updateProfileLedUi(profileLedOn, profileLedBrightness);
         const d = await sendProfileLed(nextOn ? 'info_on' : 'info_off', profileLedBrightness);
         if (!d || d.status !== 'success') {
-            try { localStorage.setItem(profileLedInfoKey(), nextOn ? '0' : '1'); } catch (e) {}
+            profileLedInfo = !nextOn;
+            try { localStorage.setItem(profileLedInfoKey(), profileLedInfo ? '1' : '0'); } catch (e) {}
             updateProfileLedUi(profileLedOn, profileLedBrightness);
             showToast('LED informácia sa nepodarila uložiť', true);
         }
