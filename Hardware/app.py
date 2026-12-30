@@ -1917,6 +1917,16 @@ def cloud_sync_loop():
                         _pmaxPoll = _ctrlPoll.get("max_power_pct")
                         if _pmaxPoll is not None:
                             bg_service.cloud_max_power_pct = max(0.0, min(100.0, float(_pmaxPoll)))
+                        _poktePoll = _ctrlPoll.get("min_okte_price")
+                        if _poktePoll is not None:
+                            _pokteVal = max(0.0, float(_poktePoll))
+                            if _pokteVal != float(getattr(bg_service, 'cloud_min_okte_price', -1.0)):
+                                log_message(f"[CLOUD SYNC] Poll: min OKTE cena -> {_pokteVal:.0f} €/MWh")
+                            bg_service.cloud_min_okte_price = _pokteVal
+                            try:
+                                db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('last_min_okte_price', ?)", (str(_pokteVal),))
+                            except Exception:
+                                pass
                     except Exception:
                         pass
             except Exception as _ePollCtrl:

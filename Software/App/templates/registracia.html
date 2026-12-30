@@ -10,7 +10,7 @@
     <meta name="theme-color" content="#020617">
     <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/templates/fonts.css">
     <style>
         *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -352,7 +352,7 @@
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
                             </svg>
                         </span>
-                        <input id="pw" type="password" name="password" class="form-input" style="padding-right: 48px;" placeholder="••••••••" required>
+                        <input id="pw" type="password" name="password" class="form-input" style="padding-right: 48px;" placeholder="Silné heslo" minlength="10" autocomplete="new-password" required>
                         <button type="button" onclick="togglePw()" class="toggle-pw">
                             <svg id="eye-open" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
@@ -363,10 +363,26 @@
                             </svg>
                         </button>
                     </div>
+                    <div id="pwHint" style="margin-top:8px;font-size:11px;line-height:1.65;color:#94a3b8;">
+                        <div style="font-weight:800;color:#cbd5e1;margin-bottom:3px;">Heslo musí mať:</div>
+                        <div data-pw-rule="len">• aspoň 10 znakov</div>
+                        <div data-pw-rule="upper">• veľké písmeno (A–Z)</div>
+                        <div data-pw-rule="lower">• malé písmeno (a–z)</div>
+                        <div data-pw-rule="digit">• číslo (0–9)</div>
+                        <div data-pw-rule="special">• špeciálny znak (! ? @ # $ % &amp; *)</div>
+                        <div data-pw-rule="space">• bez medzier a bez 3 rovnakých znakov za sebou</div>
+                        <div style="margin-top:3px;color:#64748b;">Nesmie obsahovať vaše meno, e-mail ani byť bežné heslo.</div>
+                    </div>
+                </div>
+
+                <div class="form-group" style="display:flex;align-items:flex-start;gap:10px;font-size:12px;color:#cbd5e1;line-height:1.6;">
+                    <input type="checkbox" id="age18" name="age18" value="1" required style="margin-top:3px;width:16px;height:16px;flex:0 0 16px;accent-color:#10b981;">
+                    <label for="age18">Mám 18 rokov a viac. Súhlasím so spracovaním osobných údajov a s <a href="/templates/ochrana-osobnych-udajov.pdf" target="_blank" style="color:#7dd3fc;">podmienkami</a>.</label>
                 </div>
 
                 <button type="submit" class="submit-btn">Vytvoriť profil</button>
             </form>
+            <p style="margin-top:14px;font-size:11px;line-height:1.6;color:#94a3b8;text-align:center;">Po vytvorení účtu si môžete hneď zapnúť prihlásenie <strong style="color:#cbd5e1;">odtlačkom prsta / tvárou</strong> (na mobile).</p>
 
             <?php $oauthBtns = $oauth ?? []; if (!empty($oauthBtns)): ?>
             <div class="oauth-sep"><span>alebo sa zaregistrujte cez</span></div>
@@ -411,6 +427,42 @@
     </div>
 
     <script>
+        // Živé podmienky na silné heslo (rovnaké ako na serveri)
+        (function () {
+            var pw = document.getElementById('pw');
+            if (!pw) return;
+            var form = pw.closest('form');
+            function rules(v) {
+                return {
+                    len: v.length >= 10 && v.length <= 128,
+                    upper: /\p{Lu}/u.test(v),
+                    lower: /\p{Ll}/u.test(v),
+                    digit: /[0-9]/.test(v),
+                    special: /[^\p{L}\p{N}\s]/u.test(v),
+                    space: v.length > 0 && !/\s/.test(v) && !/(.)\1{2,}/u.test(v)
+                };
+            }
+            function paint() {
+                var r = rules(pw.value), els = document.querySelectorAll('[data-pw-rule]');
+                for (var i = 0; i < els.length; i++) {
+                    var k = els[i].getAttribute('data-pw-rule');
+                    els[i].style.color = r[k] ? '#34d399' : '#94a3b8';
+                }
+            }
+            pw.addEventListener('input', paint);
+            if (form) form.addEventListener('submit', function (e) {
+                var r = rules(pw.value);
+                for (var k in r) {
+                    if (!r[k]) {
+                        e.preventDefault(); paint(); pw.focus();
+                        alert('Heslo nespĺňa všetky podmienky. Skontroluj zoznam pod heslom.');
+                        return;
+                    }
+                }
+            });
+            paint();
+        })();
+
         function togglePw() {
             const pw = document.getElementById('pw');
             const open = document.getElementById('eye-open');

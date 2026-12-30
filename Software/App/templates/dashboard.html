@@ -3668,6 +3668,8 @@
             if (okteSlider) {
                 const okteVal = parseInt(okteSlider.value) || 0;
                 okteSlider.style.setProperty('--fill', (okteVal / 400 * 100) + '%');
+                const okteLbl = document.getElementById('gearModalOkteVal');
+                if (okteLbl) okteLbl.textContent = okteVal + ' €/MWh';
             }
             document.getElementById('gearScreenMinVal').textContent = minVal;
             document.getElementById('gearScreenMaxVal').textContent = maxVal;
@@ -3704,26 +3706,34 @@
             if (document.getElementById('gearModalMaxVal')) document.getElementById('gearModalMaxVal').textContent = type === 'max' ? pVal : document.getElementById('gearModalMaxVal').textContent;
             updateGearScreenArrow(type, value);
         }
-        function saveGearSettings() {
+        async function saveGearSettings() {
             const minV = Math.max(0, Math.min(100, parseInt(document.getElementById('gearModalMin').value) || 0));
             const maxV = Math.max(0, Math.min(100, parseInt(document.getElementById('gearModalMax').value) || 100));
             const okteEl = document.getElementById('gearModalOkte');
-            const okteV = okteEl ? parseInt(okteEl.value) : 0;
-            // Update display on main dashboard
-            const minEl = document.getElementById('riadenieMinVal');
-            const maxEl = document.getElementById('riadenieMaxVal');
-            if (minEl) { minEl.textContent = minV + '%'; updateGearArrow('min', minV); }
-            if (maxEl) { maxEl.textContent = maxV + '%'; updateGearArrow('max', maxV); }
-            closeGearModal();
+            const okteV = okteEl ? Math.max(0, parseInt(okteEl.value) || 0) : 0;
             // Save to backend
             try {
                 const devId = metaEl.getAttribute('data-device-id');
-                fetch(`${basePath}/api/device/${devId}/power-limits`, {
+                const r = await fetch(`${basePath}/api/device/${devId}/power-limits`, {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({min_power_pct: minV, max_power_pct: maxV, min_okte_price: okteV})
                 });
-            } catch(e) {}
+                const d = await r.json();
+                if (!d || d.status !== 'success') throw new Error((d && (d.message || d.error)) || 'Uloženie zlyhalo');
+                // Update display on main dashboard az po uspesnom ulozeni
+                const minEl = document.getElementById('riadenieMinVal');
+                const maxEl = document.getElementById('riadenieMaxVal');
+                if (minEl) { minEl.textContent = minV + '%'; updateGearArrow('min', minV); }
+                if (maxEl) { maxEl.textContent = maxV + '%'; updateGearArrow('max', maxV); }
+                const ov = document.getElementById('gearModalOkteVal');
+                if (ov) ov.textContent = okteV + ' €/MWh';
+                closeGearModal();
+                if (typeof showToast === 'function') showToast('Nastavenia uložené.');
+            } catch(e) {
+                if (typeof showToast === 'function') showToast('Nastavenia sa nepodarilo uložiť: ' + (e && e.message ? e.message : 'chyba'), true);
+            }
         }
 
         async function setAiModel(id) {
@@ -4925,6 +4935,11 @@
                     const maxEl = document.getElementById('riadenieMaxVal');
                     if (minEl) { minEl.textContent = minPct + '%'; updateGearArrow('min', minPct); }
                     if (maxEl) { maxEl.textContent = maxPct + '%'; updateGearArrow('max', maxPct); }
+                    const oktePct = Math.round(d.min_okte_price ?? 0);
+                    const okteEl = document.getElementById('gearModalOkte');
+                    if (okteEl) { okteEl.value = oktePct; okteEl.style.setProperty('--fill', Math.min(100, oktePct / 400 * 100) + '%'); }
+                    const okteVal = document.getElementById('gearModalOkteVal');
+                    if (okteVal) okteVal.textContent = oktePct + ' €/MWh';
                 }
             } catch(e) {}
         }
@@ -5287,6 +5302,49 @@
     })();
 </script>
 <div id="toastWrap" class="toast-wrap"></div>
+
+<!-- Prompt: existujuci účet bez odtlačku / tváre (iba mobil) -->
+<div id="elvoBioPrompt" style="display:none;position:fixed;left:12px;right:12px;bottom:14px;z-index:9998;background:rgba(15,23,42,.97);border:1px solid rgba(52,211,153,.45);border-radius:16px;padding:14px 16px;box-shadow:0 12px 40px rgba(0,0,0,.55);backdrop-filter:blur(16px);">
+    <div style="font-size:13px;font-weight:800;color:#f8fafc;display:flex;align-items:center;gap:8px;">🔒 Zapnúť prihlásenie odtlačkom / tvárou</div>
+    <div style="font-size:11px;color:#94a3b8;line-height:1.55;margin-top:5px;">Tento účet ešte nemá odtlačok prsta ani tvár. Zapnite si ho a prihlasujte sa rýchlejšie a bezpečnejšie.</div>
+    <div style="display:flex;gap:8px;margin-top:11px;">
+        <a id="elvoBioPromptGo" href="" style="flex:1;text-align:center;padding:10px 12px;border-radius:10px;background:linear-gradient(135deg,#10b981,#3b82f6);color:#fff;font-size:12px;font-weight:800;text-decoration:none;">Zapnúť odtlačok / tvár</a>
+        <button type="button" id="elvoBioPromptLater" style="padding:10px 14px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:#cbd5e1;font-size:12px;font-weight:700;cursor:pointer;">Neskôr</button>
+    </div>
+</div>
+<script>
+(function () {
+    var box = document.getElementById('elvoBioPrompt');
+    if (!box) return;
+    var ua = navigator.userAgent || '';
+    var isMobile = /Android|iPhone|iPad|iPod|Mobile|Mobi/i.test(ua) || ((navigator.maxTouchPoints || 0) > 1 && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    if (!isMobile || !window.PublicKeyCredential || !navigator.credentials) return;
+    var dismissKey = 'elvo_bio_prompt_later';
+    if (location.search.indexOf('biometric=1') !== -1) return;
+    try {
+        var until = parseInt(localStorage.getItem(dismissKey) || '0', 10);
+        if (until > Date.now()) return;
+    } catch (e) {}
+    var go = document.getElementById('elvoBioPromptGo');
+    if (go) go.href = (typeof basePath !== 'undefined' ? basePath : '') + '/profile?biometric=1#zabezpecenie';
+    var later = document.getElementById('elvoBioPromptLater');
+    if (later) later.addEventListener('click', function () {
+        box.style.display = 'none';
+        try { localStorage.setItem(dismissKey, String(Date.now() + 7 * 24 * 3600 * 1000)); } catch (e) {}
+    });
+    (async function () {
+        try {
+            if (PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+                var ok = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+                if (!ok) return;
+            }
+            var r = await fetch((typeof basePath !== 'undefined' ? basePath : '') + '/api/auth/webauthn/status', { credentials: 'same-origin' });
+            var d = await r.json();
+            if (d && d.status === 'success' && (d.count || 0) === 0) box.style.display = 'block';
+        } catch (e) {}
+    })();
+})();
+</script>
 </body>
 </html>
 

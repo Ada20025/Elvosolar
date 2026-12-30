@@ -87,7 +87,7 @@ class SolarBackgroundService:
 
         # Obnova uloženého stavu z local DB (aby po reštarte ostal manuálny režim a model)
         try:
-            rows = db_execute("SELECT key, value FROM system_settings WHERE key IN ('manual_override','active_model','meter_control_mode')")
+            rows = db_execute("SELECT key, value FROM system_settings WHERE key IN ('manual_override','active_model','meter_control_mode','last_min_power_pct','last_max_power_pct','last_min_okte_price')")
             for r in rows:
                 k = r['key']; v = r['value']
                 if k == 'manual_override' and v in ('AUTO', 'ON', 'OFF'):
@@ -96,6 +96,15 @@ class SolarBackgroundService:
                     self.active_model_id = v
                 elif k == 'meter_control_mode' and v:
                     self.smart_meter.control_mode = v
+                elif k == 'last_min_power_pct' and v not in (None, ''):
+                    try: self.cloud_min_power_pct = max(0.0, min(100.0, float(v)))
+                    except Exception: pass
+                elif k == 'last_max_power_pct' and v not in (None, ''):
+                    try: self.cloud_max_power_pct = max(0.0, min(100.0, float(v)))
+                    except Exception: pass
+                elif k == 'last_min_okte_price' and v not in (None, ''):
+                    try: self.cloud_min_okte_price = max(0.0, float(v))
+                    except Exception: pass
         except Exception:
             pass
         try:
@@ -1381,9 +1390,22 @@ class SolarBackgroundService:
                                 if _maxp != float(getattr(self, 'cloud_max_power_pct', -999)):
                                     self.cloud_max_power_pct = _maxp
                                     self.log_to_terminal(f"☁️ Cloud: Max výkon -> {_maxp:.0f}%")
+                                try:
+                                    db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('last_max_power_pct', ?)",
+                                               (str(_maxp),))
+                                except Exception:
+                                    pass
                             if _okte is not None:
                                 # Min OKTE cena je len nezaporna (ziadne -100)
-                                self.cloud_min_okte_price = max(0.0, float(_okte))
+                                _oktev = max(0.0, float(_okte))
+                                if _oktev != float(getattr(self, 'cloud_min_okte_price', -999)):
+                                    self.log_to_terminal(f"☁️ Cloud: Min OKTE cena -> {_oktev:.0f} €/MWh")
+                                self.cloud_min_okte_price = _oktev
+                                try:
+                                    db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('last_min_okte_price', ?)",
+                                               (str(_oktev),))
+                                except Exception:
+                                    pass
                         except Exception:
                             pass
                 except ValueError:
@@ -1697,6 +1719,20 @@ class SolarBackgroundService:
                             target_on = _mt
                         else:
                             target_on = (ai_decision["inverter_target"] == "ON")
+
+                # === MIN OKTE CENA: pod nastavenou hodnotou sa FVE nepredáva do siete ===
+                # (platí v AUTO/SMART; ručný Zap z appky ju obíde)
+                try:
+                    _min_okte = max(0.0, float(getattr(self, 'cloud_min_okte_price', 0.0) or 0.0))
+                    _cur_price = float(getattr(self, 'last_live_okte_price', 0.0) or 0.0)
+                    if (_min_okte > 0 and _cur_price > 0 and _cur_price < _min_okte
+                            and str(getattr(self, 'manual_override', '')).strip().upper() == 'AUTO'):
+                        if target_on:
+                            self.log_to_terminal(
+                                f"☁️ OKTE: cena {_cur_price:.1f} €/MWh < min {_min_okte:.0f} €/MWh — FVE sa nepredáva do siete (Vyp)")
+                        target_on = False
+                except Exception:
+                    pass
 
                 # === ZMENA MODELU ALEBO VYNUTENIA: zapis do DB len pri zmene ===
                 # Box tak drzi v DB to, co naozaj pouziva (model, vynutenie, stav).

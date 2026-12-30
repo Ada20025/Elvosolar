@@ -47,8 +47,8 @@ header('Content-Type: text/html; charset=utf-8');
 date_default_timezone_set('Europe/Bratislava');
 // Verzia webovej casti — vidno ju v pätičke dashboardu (WEB ...). Podľa nej sa dá overiť upload.
 if (!defined('ELVO_WEB_BUILD')) define('ELVO_WEB_BUILD', '2026-12-12');
-// Verejná registrácia je vypnutá; účty vytvára administrátor. Zapnúť sa dá env premennou ELVO_ALLOW_REGISTRATION=1.
-if (!defined('ELVO_ALLOW_REGISTRATION')) define('ELVO_ALLOW_REGISTRATION', getenv('ELVO_ALLOW_REGISTRATION') === '1');
+// Verejná registrácia je ZAPNUTÁ. Vypnúť sa dá env premennou ELVO_ALLOW_REGISTRATION=0.
+if (!defined('ELVO_ALLOW_REGISTRATION')) define('ELVO_ALLOW_REGISTRATION', getenv('ELVO_ALLOW_REGISTRATION') !== '0');
 ini_set('session.gc_maxlifetime', 604800); // 7 dní — po zatvorení prehliadača sa relácia zruší
 session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']); // session cookie — po zatvorení prehliadača sa odhlási
 session_start(); if (isset($_COOKIE[session_name()])) { setcookie(session_name(), session_id(), ['expires' => 0, 'path' => '/', 'secure' => $elvo_https, 'httponly' => true, 'samesite' => 'Lax']); }
@@ -4455,7 +4455,8 @@ elseif ($path === '/register') {
                     elvo_mail_tpl_welcome($username, 'https://' . ($_SERVER['SERVER_NAME'] ?? 'app.elvosolar.sk') . '/login'),
                     '#10b981');
             } catch (Exception $me) { /* mail nie je kritický */ }
-            header("Location: " . $base_path . "/dashboard");
+            // Po registrácii rovno na nastavenie odtlačku / tváre (mobil), potom do aplikácie.
+            header("Location: " . $base_path . "/profile?biometric=1#zabezpecenie");
             exit;
         } catch (PDOException $e) {
             flash('Meno alebo e-mail už existuje.', 'error');
@@ -5697,7 +5698,7 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
     // preto sa Vyp prejavil až po dlhej dobe.
     $pollControl = [];
     try {
-        $cStmt = $pdo->prepare("SELECT manual_override, meter_control_mode, min_power_pct, max_power_pct FROM devices WHERE serial_number = ? ORDER BY id DESC LIMIT 1");
+        $cStmt = $pdo->prepare("SELECT manual_override, meter_control_mode, min_power_pct, max_power_pct, min_okte_price_cz_eur FROM devices WHERE serial_number = ? ORDER BY id DESC LIMIT 1");
         $cStmt->execute([$serial]);
         $cRow = $cStmt->fetch();
         if ($cRow) {
@@ -5711,6 +5712,7 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                 'meter_control_mode' => $pcMcm,
                 'min_power_pct' => max(0, min(100, floatval($cRow['min_power_pct'] ?? 0))),
                 'max_power_pct' => max(0, min(100, floatval($cRow['max_power_pct'] ?? 100))),
+                'min_okte_price' => max(0, floatval($cRow['min_okte_price_cz_eur'] ?? 0)),
             ];
         }
     } catch (Throwable $ePollCtrl) { /* staršia schéma bez stĺpcov */ }
@@ -5721,7 +5723,7 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
     // preto sa Vyp prejavil až po dlhej dobe.
     $pollControl = [];
     try {
-        $cStmt = $pdo->prepare("SELECT manual_override, meter_control_mode, min_power_pct, max_power_pct FROM devices WHERE serial_number = ? ORDER BY id DESC LIMIT 1");
+        $cStmt = $pdo->prepare("SELECT manual_override, meter_control_mode, min_power_pct, max_power_pct, min_okte_price_cz_eur FROM devices WHERE serial_number = ? ORDER BY id DESC LIMIT 1");
         $cStmt->execute([$serial]);
         $cRow = $cStmt->fetch();
         if ($cRow) {
@@ -5735,6 +5737,7 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                 'meter_control_mode' => $pcMcm,
                 'min_power_pct' => max(0, min(100, floatval($cRow['min_power_pct'] ?? 0))),
                 'max_power_pct' => max(0, min(100, floatval($cRow['max_power_pct'] ?? 100))),
+                'min_okte_price' => max(0, floatval($cRow['min_okte_price_cz_eur'] ?? 0)),
             ];
         }
     } catch (Throwable $ePollCtrl) { /* staršia schéma bez stĺpcov */ }
@@ -5745,7 +5748,7 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
     // preto sa Vyp prejavil až po dlhej dobe.
     $pollControl = [];
     try {
-        $cStmt = $pdo->prepare("SELECT manual_override, meter_control_mode, min_power_pct, max_power_pct FROM devices WHERE serial_number = ? ORDER BY id DESC LIMIT 1");
+        $cStmt = $pdo->prepare("SELECT manual_override, meter_control_mode, min_power_pct, max_power_pct, min_okte_price_cz_eur FROM devices WHERE serial_number = ? ORDER BY id DESC LIMIT 1");
         $cStmt->execute([$serial]);
         $cRow = $cStmt->fetch();
         if ($cRow) {
@@ -5759,6 +5762,7 @@ elseif ($path === '/api/cm5/poll' && $method === 'POST') {
                 'meter_control_mode' => $pcMcm,
                 'min_power_pct' => max(0, min(100, floatval($cRow['min_power_pct'] ?? 0))),
                 'max_power_pct' => max(0, min(100, floatval($cRow['max_power_pct'] ?? 100))),
+                'min_okte_price' => max(0, floatval($cRow['min_okte_price_cz_eur'] ?? 0)),
             ];
         }
     } catch (Throwable $ePollCtrl) { /* staršia schéma bez stĺpcov */ }

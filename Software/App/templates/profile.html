@@ -1047,6 +1047,9 @@
     });
     var startPane = (location.hash || '').replace('#', '').toLowerCase();
     if (startPane === 'nastavenia' || startPane === '') startPane = 'ucet';
+    var elvoUrlParams = new URLSearchParams(location.search || '');
+    var elvoBioWanted = elvoUrlParams.get('biometric') === '1';
+    if (elvoBioWanted) startPane = 'zabezpecenie';
     showPane(PANES.indexOf(startPane) !== -1 ? startPane : 'ucet', true);
 
     /* ---------- POMOCNE ---------- */
@@ -1590,6 +1593,14 @@
                 var btn = document.getElementById('btnEnrollBiometric');
                 if (st) st.textContent = 'Odtlačok / tvár je zapnutý na tomto účte (' + d.count + '). Na prihlásenie stačí odtlačok alebo tvár.';
                 if (btn) btn.textContent = 'Pridať ďalší odtlačok / tvár';
+            } else if (elvoBioWanted) {
+                var st2 = document.getElementById('biometricStatus');
+                var btn2 = document.getElementById('btnEnrollBiometric');
+                if (st2) st2.textContent = 'Zapnite si prihlásenie odtlačkom / tvárou. Kliknite na tlačidlo nižšie a potvrďte odtlačok alebo tvár.';
+                if (btn2) { btn2.style.boxShadow = '0 0 0 3px rgba(52,211,153,.45)'; btn2.style.transform = 'scale(1.03)'; }
+            }
+            if (elvoBioWanted) {
+                try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e2) {}
             }
         } catch (e) { card.style.display = 'none'; }
     }
